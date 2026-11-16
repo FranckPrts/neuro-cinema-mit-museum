@@ -191,6 +191,13 @@ the gyro bias came from, and three buttons:
 The same actions are OSC commands: `/nc/cmd/recalibrate`, `/nc/cmd/idle`,
 `/nc/cmd/reset`.
 
+**OSC monitor**: http://127.0.0.1:8081/osc lists every OSC address the engine
+sends (to `osc.destinations`) and receives (commands on 7001, camera bench on
+7004), with its last value, age, rate and count. The dot is freshness (green = sent
+within 2 s, grey = never); a red or amber bar flags what the value says
+(headset not connected or lost, camera lost, -1 = unknown, swap soon...), so a
+fresh `/nc/status` reporting `connected=0` is green-dot, red-bar. JSON at `/api/osc`.
+
 ## Headset manager (proof of concept)
 
 `source.kind = "muse_direct"` connects to the headset inside the engine

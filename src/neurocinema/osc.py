@@ -13,12 +13,14 @@ from pythonosc.osc_server import BlockingOSCUDPServer
 from pythonosc.udp_client import UDPClient
 
 from .config import parse_host_port
+from .oscwatch import CMD, OUT, OscWatch
 
 log = logging.getLogger(__name__)
 
 
 class OscOutput:
-    def __init__(self, destinations: list[str]):
+    def __init__(self, destinations: list[str], watch: OscWatch | None = None):
+        self.watch = watch
         self._clients = []
         for dest in destinations:
             host, port = parse_host_port(dest)
@@ -26,6 +28,8 @@ class OscOutput:
         self._last_error_log = 0.0
 
     def send(self, address: str, *args: object) -> None:
+        if self.watch is not None:
+            self.watch.record(OUT, address, args)
         builder = OscMessageBuilder(address=address)
         for a in args:
             builder.add_arg(a)
@@ -44,7 +48,8 @@ class OscOutput:
 class OscCommandServer:
     """Listens for <prefix>/cmd/<name> [args...] and queues (name, args)."""
 
-    def __init__(self, host: str, port: int, prefix: str):
+    def __init__(self, host: str, port: int, prefix: str, watch: OscWatch | None = None):
+        self.watch = watch
         self._prefix = prefix.rstrip("/") + "/cmd/"
         self._queue: queue.Queue[tuple[str, tuple]] = queue.Queue()
         dispatcher = Dispatcher()
@@ -58,6 +63,8 @@ class OscCommandServer:
         log.info("listening for commands on %s:%d", host, port)
 
     def _handle(self, address: str, *args: object) -> None:
+        if self.watch is not None:
+            self.watch.record(CMD, address, args)
         if address.startswith(self._prefix):
             self._queue.put((address[len(self._prefix):], args))
         else:

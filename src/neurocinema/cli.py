@@ -116,10 +116,17 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(cfg, args.log_level)
     log.info("config: %s", ", ".join(map(str, paths)) or "built-in defaults")
 
-    out = OscOutput(cfg.osc.destinations)
+    from .oscwatch import CAM, CMD, OUT, OscWatch
+
+    watch = OscWatch(cfg.osc.prefix, {
+        OUT: "→ " + ", ".join(cfg.osc.destinations),
+        CMD: f"← {cfg.osc.listen_host}:{cfg.osc.listen_port}",
+        CAM: f"← {cfg.camera.listen_host}:{cfg.camera.listen_port}",
+    })
+    out = OscOutput(cfg.osc.destinations, watch=watch)
     log.info("sending OSC to %s", ", ".join(cfg.osc.destinations))
     try:
-        commands = OscCommandServer(cfg.osc.listen_host, cfg.osc.listen_port, cfg.osc.prefix)
+        commands = OscCommandServer(cfg.osc.listen_host, cfg.osc.listen_port, cfg.osc.prefix, watch=watch)
     except OSError as e:
         log.error("cannot listen on %s:%d (%s); is another engine running?",
                   cfg.osc.listen_host, cfg.osc.listen_port, e)
@@ -129,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
     if cfg.camera.enabled:
         from .camera import CameraRelay
 
-        camera = CameraRelay(out, cfg.osc.prefix, cfg.camera.stale_after_s)
+        camera = CameraRelay(out, cfg.osc.prefix, cfg.camera.stale_after_s, watch=watch)
         try:
             camera.listen(cfg.camera.listen_host, cfg.camera.listen_port)
         except OSError as e:
@@ -166,13 +173,14 @@ def main(argv: list[str] | None = None) -> int:
         managed = cfg.source.kind == "muse_direct"
         try:
             page = StatusPage(source if managed else None, cfg.status_page.host, cfg.status_page.port,
-                              engine=app.page)
+                              engine=app.page, osc=watch)
         except OSError as e:
             log.error("cannot serve the status page on %s:%d (%s)", cfg.status_page.host, cfg.status_page.port, e)
             if managed:
                 return 3  # staff need it to choose headsets
         else:
             page.start()
+            log.info("OSC monitor on %s/osc", page.address)
             closers.append(page.close)
 
     if cfg.source.kind == "sim" and not args.no_keyboard and sys.stdin.isatty():

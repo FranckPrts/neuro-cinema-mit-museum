@@ -29,6 +29,7 @@ from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_server import BlockingOSCUDPServer
 
 from .engine import Output
+from .oscwatch import CAM, OscWatch
 
 log = logging.getLogger(__name__)
 
@@ -38,8 +39,9 @@ FORWARD = ("state", "target", "dwell", "selected", "pose", "event", "calib")
 
 class CameraRelay:
     def __init__(self, out: Output, prefix: str, stale_after_s: float,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, watch: OscWatch | None = None):
         self.out = out
+        self.watch = watch
         self.cam = prefix.rstrip("/") + "/cam/"
         self.stale_after_s = stale_after_s
         self.clock = clock
@@ -62,6 +64,8 @@ class CameraRelay:
 
     def receive(self, address: str, *args: object) -> None:
         """Any thread: queue one message for the main loop."""
+        if self.watch is not None:
+            self.watch.record(CAM, address, args)
         self._queue.put((address, args))
 
     def close(self) -> None:

@@ -1,6 +1,8 @@
 """Local status page for staff: one page, a few buttons, no internet needed.
 
     GET  /             the page
+    GET  /osc          every OSC address in and out, with its last value
+    GET  /api/osc      the same as JSON
     GET  /api/engine   the engine's state, calibration and "put down" numbers (JSON)
     POST /api/engine/recalibrate   calibrate now (visitor looks at the middle screen)
     POST /api/engine/idle          the headset is off (on its stand)
@@ -24,6 +26,7 @@ from importlib.resources import files
 
 from .app import PAGE_COMMANDS, PageLink
 from .headsets import HeadsetManager
+from .oscwatch import OscWatch
 
 log = logging.getLogger(__name__)
 
@@ -31,10 +34,13 @@ MAX_BODY = 1024
 
 
 class StatusPage:
-    def __init__(self, manager: HeadsetManager | None, host: str, port: int, engine: PageLink | None = None):
+    def __init__(self, manager: HeadsetManager | None, host: str, port: int, engine: PageLink | None = None,
+                 osc: OscWatch | None = None):
         self.manager = manager
-        page = files("neurocinema").joinpath("static/status.html").read_bytes()
-        handler = _make_handler(manager, engine, page)
+        static = files("neurocinema").joinpath("static")
+        page = static.joinpath("status.html").read_bytes()
+        osc_page = static.joinpath("osc.html").read_bytes()
+        handler = _make_handler(manager, engine, page, osc, osc_page)
         self.server = ThreadingHTTPServer((host, port), handler)
         self.server.daemon_threads = True
         self.address = f"http://{host}:{self.server.server_address[1]}"
@@ -49,7 +55,8 @@ class StatusPage:
         self.server.server_close()
 
 
-def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page: bytes):
+def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page: bytes,
+                  osc: OscWatch | None = None, osc_page: bytes = b""):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # keep the engine log clean
             log.debug("%s " + fmt, self.address_string(), *args)
@@ -70,6 +77,10 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
                 self._send(200, page, "text/html; charset=utf-8")
             elif self.path == "/api/status":
                 self._json(200, {**manager.snapshot(), "managed": True} if manager else {"managed": False})
+            elif self.path in ("/osc", "/osc/") and osc is not None:
+                self._send(200, osc_page, "text/html; charset=utf-8")
+            elif self.path == "/api/osc" and osc is not None:
+                self._json(200, osc.snapshot())
             elif self.path == "/api/engine" and engine is not None:
                 self._json(200, engine.status())
             else:

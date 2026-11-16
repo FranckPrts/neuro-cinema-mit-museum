@@ -1,0 +1,218 @@
+"""Last value of every OSC address the engine sends and receives, for the /osc page.
+
+The engine's OSC output, its command port and the camera port each call
+`OscWatch.record()`; the status page serves `snapshot()` at /api/osc. Known
+addresses (the OSC reference in the README) are listed from the start, so one
+that never arrived shows as "never" instead of being missing.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+RATE_WINDOW_S = 3.0
+
+# (address after the prefix, argument names, what it is). Argument names label
+# the values on the page; extra values are shown unlabelled.
+OUT = "out"
+CMD = "cmd"
+CAM = "cam"
+
+CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
+    OUT: [
+        ("/heartbeat", ["uptime_s"], "1 Hz, always"),
+        ("/status", ["connected", "packet_age_ms", "rate_hz", "motion_dps"], "2 Hz"),
+        ("/status/stream", ["state", "failures"], "2 Hz, LSL headset mode"),
+        ("/status/error", ["code", "message"], "after repeated stream failures"),
+        ("/headset", ["label", "battery_pct", "minutes_left", "phase", "alert"], "2 Hz, muse_direct"),
+        ("/heart", ["bpm", "quality", "age_s", "moving"], "2 Hz, muse_direct + heart_rate"),
+        ("/state", ["state"], "on change + every second"),
+        ("/phase", ["phase"], "on change + every second"),
+        ("/target", ["column", "row"], "on change + every second"),
+        ("/selected", ["column", "row"], "when a nod selects"),
+        ("/dwell", ["dwell"], "30 Hz in active"),
+        ("/calibration", ["progress"], "30 Hz in calibrating"),
+        ("/pose", ["yaw", "pitch", "roll"], "30 Hz while tracking"),
+        ("/event", ["name"], "events"),
+        ("/calib/imu", ["backend", "bias_source", "bias_dps", "since_s", "yaw_corrected_deg", "clipped"],
+         "every 5 s"),
+        ("/calib/room", ["from_room", "room_hash", "left", "middle", "right", "lo", "l|m", "m|r", "hi"],
+         "every 5 s"),
+        ("/setup", ["name", "left_lo", "left_hi", "mid_lo", "mid_hi", "right_lo", "right_hi",
+                    "left_c", "mid_c", "right_c", "split_pitch", "max_pitch"], "every second"),
+        ("/pong", [], "reply to /cmd/ping"),
+        ("/cam/state", ["state"], "camera, on change + every second"),
+        ("/cam/target", ["column", "row"], "camera, on change + every second"),
+        ("/cam/selected", ["column", "row"], "camera dwell selection"),
+        ("/cam/dwell", ["dwell"], "camera, every frame"),
+        ("/cam/pose", ["yaw", "pitch", "roll"], "camera, every frame"),
+        ("/cam/event", ["name"], "camera events"),
+        ("/cam/calib", ["x", "y", "z", "aim_x", "aim_y", "aim_z", "bearing", "tilt", "eye_height",
+                        "split", "pitch_offset"], "camera, every 5 s"),
+    ],
+    CMD: [
+        ("/cmd/start", [], "start calibration"),
+        ("/cmd/recalibrate", [], "start calibration"),
+        ("/cmd/reset", [], "zero yaw"),
+        ("/cmd/idle", [], "back to attract mode"),
+        ("/cmd/phase", ["phase"], "choosing | watching"),
+        ("/cmd/restart_stream", [], "restart muselsl"),
+        ("/cmd/ping", [], "replies /pong"),
+        ("/cmd/snapshot", [], "re-send state, phase, target"),
+        ("/cmd/setup", ["name"], "switch selection setup"),
+    ],
+    CAM: [
+        ("/cam/heartbeat", [], "from the camera bench"),
+        ("/cam/state", ["state"], "from the camera bench"),
+        ("/cam/target", ["column", "row"], "from the camera bench"),
+        ("/cam/selected", ["column", "row"], "from the camera bench"),
+        ("/cam/dwell", ["dwell"], "from the camera bench"),
+        ("/cam/pose", ["yaw", "pitch", "roll"], "from the camera bench"),
+        ("/cam/event", ["name"], "from the camera bench"),
+        ("/cam/calib", ["x", "y", "z", "aim_x", "aim_y", "aim_z", "bearing", "tilt", "eye_height",
+                        "split", "pitch_offset"], "from the camera bench"),
+    ],
+}
+
+
+# Value health: what a message *says*, separate from how recently it arrived.
+BAD = "bad"
+WARN = "warn"
+
+
+def _num(v: object) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def health(suffix: str, args: tuple) -> dict | None:
+    """{"level": "bad"|"warn", "why": str, "args": [indexes]} when the values report
+    a problem, else None. `suffix` is the address after the prefix (e.g. "/status")."""
+    a = list(args)
+    issues: list[tuple[str, str, int]] = []  # (level, why, arg index)
+
+    def at(i: int) -> object:
+        return a[i] if i < len(a) else None
+
+    def unknown(i: int, what: str) -> None:
+        if _num(at(i)) == -1:
+            issues.append((WARN, f"{what} unknown", i))
+
+    if suffix == "/status":
+        if _num(at(0)) == 0:
+            issues.append((BAD, "headset not connected", 0))
+        if _num(at(1)) == -1:
+            issues.append((WARN, "no packet ever received", 1))
+    elif suffix == "/status/stream":
+        if at(0) is not None and at(0) != "streaming":
+            issues.append((WARN, f"stream {at(0)}", 0))
+    elif suffix == "/status/error":
+        if at(0) not in (None, "ok"):
+            issues.append((BAD, str(at(0)), 0))
+    elif suffix == "/headset":
+        phase, alert = at(3), at(4)
+        if phase == "no_headset":
+            issues.append((BAD, "no headset in use", 3))
+        elif phase == "reconnecting":
+            issues.append((BAD, "headset lost, reconnecting", 3))
+        elif phase in ("connecting", "confirming"):
+            issues.append((WARN, f"headset {phase}", 3))
+        if alert == "offline":
+            issues.append((BAD, "offline", 4))
+        elif alert == "swap_soon":
+            issues.append((WARN, "swap soon", 4))
+        if phase != "no_headset":
+            unknown(1, "battery")
+            unknown(2, "time left")
+    elif suffix == "/heart":
+        unknown(0, "heart rate")
+        if _num(at(3)) == 1:
+            issues.append((WARN, "head moving, paused", 3))
+    elif suffix == "/state":
+        if at(0) == "disconnected":
+            issues.append((BAD, "disconnected", 0))
+    elif suffix == "/calib/imu":
+        if _num(at(3)) == -1:
+            issues.append((WARN, "not calibrated", 3))
+        if (_num(at(5)) or 0) > 0:
+            issues.append((WARN, "gyro clipped since calibration", 5))
+    elif suffix == "/cam/event":
+        if at(0) == "camera_lost":
+            issues.append((BAD, "camera lost", 0))
+
+    if not issues:
+        return None
+    level = BAD if any(lv == BAD for lv, _, _ in issues) else WARN
+    return {"level": level, "why": ", ".join(w for _, w, _ in issues), "args": sorted({i for _, _, i in issues})}
+
+
+@dataclass
+class _Entry:
+    args_names: list[str]
+    note: str
+    known: bool
+    count: int = 0
+    last: tuple = ()
+    last_t: float | None = None
+    times: deque = field(default_factory=lambda: deque(maxlen=256))
+
+
+def _plain(v: object) -> object:
+    if isinstance(v, (bool, int, float, str)) or v is None:
+        return v
+    if isinstance(v, bytes):
+        return f"<{len(v)} bytes>"
+    return str(v)
+
+
+class OscWatch:
+    """Thread-safe: OSC threads record, the status page thread reads."""
+
+    def __init__(self, prefix: str = "/nc", ports: dict[str, str] | None = None,
+                 clock: Callable[[], float] = time.monotonic):
+        self.prefix = prefix.rstrip("/")
+        self.ports = ports or {}
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._entries: dict[str, dict[str, _Entry]] = {d: {} for d in CATALOG}
+        for direction, rows in CATALOG.items():
+            for suffix, names, note in rows:
+                self._entries[direction][self.prefix + suffix] = _Entry(names, note, known=True)
+
+    def record(self, direction: str, address: str, args: tuple) -> None:
+        now = self.clock()
+        with self._lock:
+            entries = self._entries.setdefault(direction, {})
+            e = entries.get(address)
+            if e is None:
+                e = entries[address] = _Entry([], "", known=False)
+            e.count += 1
+            e.last = args
+            e.last_t = now
+            e.times.append(now)
+
+    def snapshot(self) -> dict:
+        now = self.clock()
+        out = {}
+        with self._lock:
+            for direction, entries in self._entries.items():
+                rows = []
+                for address, e in entries.items():
+                    recent = [t for t in e.times if now - t <= RATE_WINDOW_S]
+                    suffix = address[len(self.prefix):] if address.startswith(self.prefix + "/") else address
+                    rows.append({
+                        "address": address,
+                        "args": [_plain(a) for a in e.last],
+                        "names": e.args_names,
+                        "note": e.note,
+                        "known": e.known,
+                        "count": e.count,
+                        "age_s": None if e.last_t is None else round(now - e.last_t, 2),
+                        "rate_hz": round(len(recent) / RATE_WINDOW_S, 1),
+                        "health": health(suffix, e.last) if direction == OUT and e.count else None,
+                    })
+                out[direction] = {"port": self.ports.get(direction, ""), "rows": rows}
+        return out
