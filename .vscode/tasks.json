@@ -174,6 +174,40 @@
       "problemMatcher": []
     },
 
+    // ---- IMU stand recordings (bench/imu, raw ACC + GYRO, muse_direct) ----
+    // Cleanup first: the recorder needs the headset's Bluetooth link, so nc-engine must be off.
+    // Short protocol (put on, 6 targets, 3 nods, 1 shake, free, off) after 60 s on the stand.
+    // The "off" phase is only 10 s: leave the headset on the stand ~60 s more, then Ctrl+C
+    // (the recording is kept, marked aborted). Own terminal group, apart from the engine's.
+    {
+      "label": "IMU record: stand, well placed",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "imu: record good"],
+      "problemMatcher": []
+    },
+    {
+      "label": "IMU record: stand, still moving / badly placed",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "imu: record bad"],
+      "problemMatcher": []
+    },
+    {
+      "label": "imu: record good",
+      "hide": true,
+      "type": "shell",
+      "command": "python bench/imu/record.py --participant stand-good --source muse_direct --quick --stand-s 60",
+      "presentation": { "panel": "dedicated", "group": "imu-rec", "reveal": "always", "focus": true, "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "imu: record bad",
+      "hide": true,
+      "type": "shell",
+      "command": "python bench/imu/record.py --participant stand-bad --source muse_direct --quick --stand-s 60",
+      "presentation": { "panel": "dedicated", "group": "imu-rec", "reveal": "always", "focus": true, "clear": true },
+      "problemMatcher": []
+    },
+
     // ---- Other combinations (no cleanup: they keep the muselsl you started) ----
     {
       "label": "Unmanaged engine + Monitor",
