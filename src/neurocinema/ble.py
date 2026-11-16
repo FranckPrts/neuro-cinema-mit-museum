@@ -287,10 +287,15 @@ class MuselslDriver:
                     on_imu(kind, t_last - (n - 1 - i) / IMU_RATE_HZ, x, y, z)
             return cb
 
-        def ppg(samples, timestamps):
-            # samples: rows ambient, infrared, red; one column per sample.
-            for i in range(samples.shape[1]):
-                on_ppg(float(timestamps[i]), float(samples[0, i]), float(samples[1, i]),
+        def ppg(samples, _timestamps):
+            # samples: rows ambient, infrared, red; one column per sample. muselsl's
+            # timestamps count samples from connection time at a nominal 64 Hz, so
+            # they fall behind real time with every dropped packet; stamp by arrival
+            # instead, spread back over the chunk, as for the IMU.
+            t_last = self.clock()
+            n = samples.shape[1]
+            for i in range(n):
+                on_ppg(t_last - (n - 1 - i) / PPG_RATE_HZ, float(samples[0, i]), float(samples[1, i]),
                        float(samples[2, i]))
 
         def telemetry(t, battery, _fuel_gauge, _adc_volt, _temperature):
@@ -321,6 +326,11 @@ class MuselslDriver:
         if not muse.connect(retries=0):
             raise ConnectError(f"could not connect to {name}")
         muse.start()
+        if on_ppg is not None:
+            # muselsl 2.5.3 only sets up the PPG sample counter on the first EEG
+            # packet; with EEG off every PPG packet raised AttributeError
+            # ('sample_index_ppg') inside its callback and no PPG ever arrived.
+            muse._init_timestamp_correction()
         self._muse = muse
         self._connected_at = self.clock()
         self._got_battery = False
