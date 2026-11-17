@@ -253,6 +253,9 @@ class HeadsetManager:
                 self.worker.request_disconnect()  # a stale request finished late
                 return
             if self.phase == Phase.RECONNECTING or self.auto_adopted:
+                # Forget the last sample from before the loss: the new link gets
+                # `stale_after_s` from now to start streaming, not from then.
+                self._last_receive = None
                 self._set_phase(Phase.ACTIVE, now, f"Headset {label} connected.")
             else:
                 self._confirm_deadline = now + self.cfg.confirm_timeout_s

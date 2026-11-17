@@ -21,11 +21,12 @@ class Clock:
 
 
 class Harness:
-    def __init__(self, batteries=None, lifted_after_s=3.0, **cfg):
+    def __init__(self, batteries=None, lifted_after_s=3.0, first_data_after_s=0.0, **cfg):
         self.clock = Clock()
         self.driver = FakeDriver(
             batteries or {"Muse-AAAA": 90.0, "Muse-BBBB": 80.0, "Muse-ZZZZ": 50.0},
             clock=self.clock, realtime=False, lifted_after_s=lifted_after_s,
+            first_data_after_s=first_data_after_s,
         )
         self.worker = BleWorker(self.driver, start_thread=False)
         self.cfg = HeadsetsConfig(registry=cfg.pop("registry", REGISTRY), **cfg)
@@ -110,6 +111,26 @@ def test_lost_link_reconnects_the_same_headset():
     assert h.m.phase == Phase.ACTIVE
     assert h.m.current == "A"
     assert h.m.headset_id() == "A"  # same headset: the engine keeps its idle bias
+
+
+def test_reconnect_waits_for_first_data_instead_of_dropping_it_again():
+    # A real Muse sends its first sample a few hundred ms after the link is up.
+    # The last sample from before the loss must not count, or the new link is
+    # declared stale at once and dropped, over and over (seen on 2026-11-16).
+    h = Harness(reconnect_interval_s=2.0, first_data_after_s=0.5)
+    h.use("A")
+    h.driver.link_up = False
+    h.driver.switched_on.discard("Muse-AAAA")
+    h.run(6.0)
+    assert h.m.phase == Phase.RECONNECTING
+    h.driver.switched_on.add("Muse-AAAA")
+    connects = []
+    real_connect = h.driver.connect
+    h.driver.connect = lambda *a, **k: (connects.append(h.clock.t), real_connect(*a, **k))[1]
+    h.run(6.0)
+    assert h.m.phase == Phase.ACTIVE
+    assert h.m.connected()
+    assert len(connects) == 1  # connected once and stayed connected
 
 
 def test_failed_connects_give_up_with_a_message():

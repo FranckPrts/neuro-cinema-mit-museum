@@ -368,7 +368,8 @@ class FakeDriver:
     streams a virtual head at 52 Hz and drains its battery `drain_per_min`
     percent per minute. `lifted_after_s` simulates staff picking it up. With
     PPG on, it also streams a 64 Hz pulse at a steady heart rate per headset
-    (`heart_bpm`), with some noise.
+    (`heart_bpm`), with some noise. `first_data_after_s` delays the first
+    sample after connecting, as a real Muse does.
     """
 
     def __init__(
@@ -379,6 +380,7 @@ class FakeDriver:
         drain_per_min: float = 0.33,
         lifted_after_s: float | None = 3.0,
         battery_every_s: float = 10.0,
+        first_data_after_s: float = 0.0,
     ):
         from .sim.head import VirtualHead
 
@@ -389,6 +391,7 @@ class FakeDriver:
         self.drain_per_min = drain_per_min
         self.lifted_after_s = lifted_after_s
         self.battery_every_s = battery_every_s
+        self.first_data_after_s = first_data_after_s
         self.fail_connect: set[str] = set()
         self._head_cls = VirtualHead
         self._name: str | None = None
@@ -423,8 +426,8 @@ class FakeDriver:
         self._on_imu, self._on_battery, self._on_ppg = on_imu, on_battery, on_ppg
         now = self.clock()
         self._connected_at = now
-        self._t_next = now
-        self._t_next_ppg = now
+        self._t_next = now + self.first_data_after_s
+        self._t_next_ppg = now + self.first_data_after_s
         self._next_battery = now
         self._last_drain = now
         self.link_up = True
