@@ -8,7 +8,8 @@ About 6 minutes (`quick` is about 2 minutes, for a dry run):
   gestures  face a target and nod (a selection), or face the middle and shake (a reset)
   free      look around freely, no nods or shakes (false gestures, drift)
   check     face the middle screen (yaw drift after free looking)
-  off       take the headset off and put it back on its stand
+  off       take the headset off and put it back on its stand (`--off-s` long,
+            to see it settle)
 
 Ground-truth angles come from the target layout: the screens' yaw from
 `[targets]` (or `--yaw`), and `top_pitch` / `bottom_pitch` above / below the
@@ -64,7 +65,9 @@ class Layout:
         return yaw, pitch
 
 
-def build(layout: Layout, stand_s: float = 120.0, quick: bool = False) -> list[Step]:
+def build(layout: Layout, stand_s: float = 120.0, quick: bool = False,
+          off_s: float | None = None) -> list[Step]:
+    """`off_s`: time back on the stand at the end (default 20 s, 10 s with `quick`)."""
     steps: list[Step] = []
     t = 0.0
 
@@ -97,7 +100,9 @@ def build(layout: Layout, stand_s: float = 120.0, quick: bool = False) -> list[S
         prompt("shake", "face the middle, and shake your head", "middle", "")
     phase("free", "Look around freely for a minute. No nods, no shakes.", 20.0 if quick else 60.0)
     prompt("face", "middle top", "middle", "top")
-    phase("off", "Take the headset off and put it back on its stand.", 10.0 if quick else 20.0)
+    if off_s is None:
+        off_s = 10.0 if quick else 20.0
+    phase("off", "Take the headset off and put it back on its stand.", off_s)
     steps.append(Step(t, "phase", "end", "Done, thank you."))
     return steps
 

@@ -177,8 +177,8 @@
     // ---- IMU stand recordings (bench/imu, raw ACC + GYRO, muse_direct) ----
     // Cleanup first: the recorder needs the headset's Bluetooth link, so nc-engine must be off.
     // Short protocol (put on, 6 targets, 3 nods, 1 shake, free, off) after 60 s on the stand.
-    // The "off" phase is only 10 s: leave the headset on the stand ~60 s more, then Ctrl+C
-    // (the recording is kept, marked aborted). Own terminal group, apart from the engine's.
+    // The final "off" phase lasts 90 s: put the headset down and leave it to settle.
+    // Own terminal group, apart from the engine's.
     {
       "label": "IMU record: stand, well placed",
       "dependsOrder": "sequence",
@@ -195,7 +195,7 @@
       "label": "imu: record good",
       "hide": true,
       "type": "shell",
-      "command": "python bench/imu/record.py --participant stand-good --source muse_direct --quick --stand-s 60",
+      "command": "python bench/imu/record.py --participant stand-good --source muse_direct --headset ${input:imuHeadset} --quick --stand-s 60 --off-s 90",
       "presentation": { "panel": "dedicated", "group": "imu-rec", "reveal": "always", "focus": true, "clear": true },
       "problemMatcher": []
     },
@@ -203,7 +203,7 @@
       "label": "imu: record bad",
       "hide": true,
       "type": "shell",
-      "command": "python bench/imu/record.py --participant stand-bad --source muse_direct --quick --stand-s 60",
+      "command": "python bench/imu/record.py --participant stand-bad --source muse_direct --headset ${input:imuHeadset} --quick --stand-s 60 --off-s 90",
       "presentation": { "panel": "dedicated", "group": "imu-rec", "reveal": "always", "focus": true, "clear": true },
       "problemMatcher": []
     },
@@ -225,6 +225,15 @@
       "command": "pytest",
       "group": { "kind": "test", "isDefault": true },
       "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "imuHeadset",
+      "type": "pickString",
+      "description": "Headset to record (label from [headsets] registry in config/local.toml)",
+      "options": ["A", "B", "C"],
+      "default": "A"
     }
   ]
 }

@@ -58,7 +58,8 @@ height). The screen yaws come from `[targets]` in the config, or pass
    6. **check**: "middle top";
    7. **off**: put the headset back on its stand.
 
-Do a dry run first with `--quick` (about 2 minutes). Ctrl-C stops early; the
+Do a dry run first with `--quick` (about 2 minutes). `--off-s 90` keeps the
+final stand phase going for 90 s, to see the headset settle after the put-down. Ctrl-C stops early; the
 partial recording is kept and marked `aborted`. `--fake-headset` records a
 simulated headset through the `muse_direct` path, to try the recorder without
 a Muse (it does not follow the prompts).
