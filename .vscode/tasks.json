@@ -11,12 +11,38 @@
   //
   // "Try: ..." tasks first run "Cleanup" (stops whatever this repo left running, frees the
   // ports), then start their parts side by side. Components can also be started one by one.
+  //
+  // First time on this machine (or after pulling new dependencies): run "Environment Setup/Update".
+  // Every other task runs inside the repo's .venv: the shell below activates it before each
+  // command, and stops with a pointer to the setup task when .venv does not exist yet.
   "version": "2.0.0",
   "options": {
-    "env": { "PATH": "${workspaceFolder}/.venv/bin:${env:PATH}" }
+    "cwd": "${workspaceFolder}",
+    "shell": { "executable": "${workspaceFolder}/scripts/nc-venv-shell.sh", "args": ["-c"] }
   },
   "presentation": { "panel": "dedicated", "group": "nc", "clear": true },
   "tasks": [
+    // ---- Environment ----
+    {
+      "label": "Environment Setup/Update",
+      "icon": { "id": "package", "color": "terminal.ansiGreen" },
+      "type": "shell",
+      // Creates .venv if missing, then installs/updates neurocinema[muse,dev] + camera bench deps.
+      // Plain bash, not the venv shell: this is the task that makes the venv.
+      "command": "bash scripts/nc-setup-env.sh",
+      "options": { "shell": { "executable": "/bin/bash", "args": ["-c"] } },
+      "presentation": { "panel": "dedicated", "reveal": "always", "focus": true, "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Environment: rebuild from scratch",
+      "type": "shell",
+      "command": "bash scripts/nc-setup-env.sh --fresh",
+      "options": { "shell": { "executable": "/bin/bash", "args": ["-c"] } },
+      "presentation": { "panel": "dedicated", "reveal": "always", "focus": true, "clear": true },
+      "problemMatcher": []
+    },
+
     // ---- Components ----
     {
       "label": "Engine: headset",
@@ -34,6 +60,7 @@
     },
     {
       "label": "Engine: sim (keyboard)",
+      "icon": { "id": "code", "color": "terminal.ansiBlue" },
       "type": "shell",
       "command": "nc-engine --sim",
       "isBackground": true,
@@ -49,7 +76,7 @@
     {
       "label": "Camera bench (-> engine :7004)",
       "type": "shell",
-      // Needs `pip install -r bench/camera/requirements.txt` and camera access for VS Code.
+      // Needs camera access for VS Code (deps come with "Environment Setup/Update").
       "command": "python bench/camera/camera_bench.py --osc 127.0.0.1:7004",
       "isBackground": true,
       "problemMatcher": []
@@ -112,33 +139,33 @@
       "problemMatcher": []
     },
 
-    // ---- Ready to try: cleanup first, then the parts together ----
     {
-      "label": "Try: headset + camera + viewer + monitor",
+      "label": "headset + camera + viewer + monitor",
       "dependsOrder": "sequence",
       "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: headset + camera"],
       "problemMatcher": []
     },
     {
-      "label": "Try: headset + viewer + monitor",
+      "label": "headset + viewer + monitor",
+      "icon": { "id": "star-full", "color": "terminal.ansiYellow" },
       "dependsOrder": "sequence",
       "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: headset"],
       "problemMatcher": []
     },
     {
-      "label": "Try: camera + viewer + monitor (no headset)",
+      "label": "camera + viewer + monitor (no headset)",
       "dependsOrder": "sequence",
       "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: camera"],
       "problemMatcher": []
     },
     {
-      "label": "Try: sim + camera + viewer + monitor",
+      "label": "sim + camera + viewer + monitor",
       "dependsOrder": "sequence",
       "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: sim + camera"],
       "problemMatcher": []
     },
     {
-      "label": "Try: sim + viewer + monitor",
+      "label": "sim + viewer + monitor",
       "dependsOrder": "sequence",
       "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: sim"],
       "problemMatcher": []

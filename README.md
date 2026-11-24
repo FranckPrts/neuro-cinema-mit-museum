@@ -28,7 +28,15 @@ namespace; EEG is never recorded).
 
 ## Setup
 
-Python 3.11 or newer.
+Python 3.11 or newer (3.12 preferred on macOS: `vqf` ships wheels for it).
+
+In VS Code: **Tasks: Run Task > Environment Setup/Update**. It creates `.venv` if
+missing and installs or updates everything (`neurocinema[muse,dev]` plus the camera
+bench requirements). Run it again after pulling new dependencies. Every other task
+runs inside `.venv` and stops with a pointer to this one if `.venv` does not exist.
+The same thing from a terminal: `bash scripts/nc-setup-env.sh` (`--fresh` rebuilds).
+
+By hand:
 
 ```bash
 python3 -m venv .venv
@@ -111,8 +119,8 @@ who still holds the ports.
 
 In the viewer: white = IMU, gold = camera; the calibration card (top right)
 shows what each one was set up with; `r` runs the room check (each backend's
-error at each screen). Everything reads `config/room.toml`, so measure the
-room there first. See `viewer/README.md`.
+error at each screen). Everything reads the room `[targets] room` picks
+(`config/rooms/<room>.toml`), so measure the room there first. See `viewer/README.md`.
 
 ## Recording and replaying sessions (for TouchDesigner work)
 
@@ -159,11 +167,17 @@ playback sends exactly the same types; they are written as messages arrive.
    must go **positive**. If not, set `imu.invert_yaw` / `imu.invert_pitch`. If
    pitch barely moves when looking up and down, the headset's forward axis is
    not `x`: try the others in `imu.forward_axis` (and recalibrate).
-4. Measure the room and put it in `config/room.toml` (room size, where the
-   visitor stands, eye height, which walls have screens). The engine works out
-   the screens' yaws and edges from it (`[targets] from_room = true`), and the
-   viewer and camera bench use the same file; `python -m neurocinema.room`
-   prints the angles. Set `split_pitch_deg` if the screens' divider is not at
+4. Pick the room: `[targets] room` in `config/local.toml`, `"onx"` (16.5 ft
+   square test room, the default) or `"mit-museum"` (250 x 234 in). Each is a
+   file in `config/rooms/` (room size, where the visitor stands, eye height,
+   which walls have screens); measure and fill in the UNCONFIRMED values, or
+   add a file for a new room. The engine works out the screens' yaws and edges
+   from it (`[targets] from_room = true`), and the viewer and camera bench read
+   the same config, so all three use the same room. It is read at startup:
+   restart them to change rooms. `python -m neurocinema.room [name]` prints the
+   angles. Each room also names the selection setup it starts
+   with (`[selection] setup`: ONX `narrow-centre`, MIT Museum `room`, the
+   screens' edges); every setup stays switchable while running. Set `split_pitch_deg` if the screens' divider is not at
    the calibration gaze height.
 5. Tune gestures with real visitors (see the checklist below). The
    `nod_ignored` events and the `motion` value in `nc-monitor` help.
@@ -374,7 +388,7 @@ ever written to disk.
 | `src/neurocinema/gestures.py` | nod and shake detection |
 | `src/neurocinema/targets.py` | yaw/pitch → six targets, with hysteresis |
 | `src/neurocinema/setups.py`, `config/selection_setups.toml` | named selection setups: the yaw range of each column |
-| `src/neurocinema/room.py` | room and screens from `config/room.toml`: screen yaws for the targets, gaze hits for the viewer |
+| `src/neurocinema/room.py` | room and screens from `config/rooms/<room>.toml`: screen yaws for the targets, gaze hits for the viewer |
 | `src/neurocinema/engine.py` | the state machine and OSC messages |
 | `src/neurocinema/app.py` | main loop, status, commands |
 | `src/neurocinema/supervisor.py`, `musestream.py` | running and restarting muselsl |
