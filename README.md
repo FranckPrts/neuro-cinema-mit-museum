@@ -30,20 +30,51 @@ namespace; EEG is never recorded).
 
 Python 3.11 or newer (3.12 preferred on macOS: `vqf` ships wheels for it).
 
+The VS Code tasks work on macOS and Windows under the same names: on Windows,
+VS Code runs each task's `windows` variant (PowerShell and `scripts/*.ps1`),
+elsewhere the bash one (`scripts/*.sh`).
+
 In VS Code: **Tasks: Run Task > Environment Setup/Update**. It creates `.venv` if
 missing and installs or updates everything (`neurocinema[muse,dev]` plus the camera
 bench requirements). Run it again after pulling new dependencies. Every other task
 runs inside `.venv` and stops with a pointer to this one if `.venv` does not exist.
-The same thing from a terminal: `bash scripts/nc-setup-env.sh` (`--fresh` rebuilds).
+The same thing from a terminal (`--fresh` rebuilds):
+
+| macOS / Linux (bash) | Windows (PowerShell) |
+| --- | --- |
+| `bash scripts/nc-setup-env.sh` | `.\scripts\nc-setup-env.ps1` |
+| `bash scripts/nc-cleanup.sh` | `.\scripts\nc-cleanup.ps1` |
+| `scripts/nc-venv-shell.sh -c "<command>"` | `.\scripts\nc-venv-shell.ps1 -c "<command>"` |
+
+Each `scripts/*.sh` has a PowerShell twin `scripts/*.ps1` with the same steps and
+arguments. If PowerShell says running scripts is disabled, allow them for the
+current window first:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+```
 
 By hand:
 
 ```bash
 python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 pip install -e ".[muse,dev]"
 pytest                             # about 15 s
 ```
+
+Windows (PowerShell):
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[muse,dev]"
+pytest                             # about 15 s
+```
+
+Known failure, on every OS (not a Windows problem):
+`tests/test_lsl_source.py::test_discovers_reads_and_recovers_after_outlet_restart`
+is timing-dependent and can fail; the rest should pass.
 
 If `pylsl` cannot find the LSL library, install it (macOS:
 `brew install labstreaminglayer/tap/lsl`).
@@ -115,7 +146,8 @@ in `config/local.toml`) and run `nc-monitor --port 7002` and
 In VS Code, "Tasks: Run Task" has these ready: each `Try: ...` task (headset,
 camera, sim, alone or together, with the viewer and monitor) first runs
 `scripts/nc-cleanup.sh`, which stops whatever this repo left running and shows
-who still holds the ports.
+who still holds the ports. From a terminal: `bash scripts/nc-cleanup.sh`
+(Windows: `.\scripts\nc-cleanup.ps1`).
 
 In the viewer: white = IMU, gold = camera; the calibration card (top right)
 shows what each one was set up with; `r` runs the room check (each backend's

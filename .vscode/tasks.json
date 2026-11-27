@@ -15,10 +15,23 @@
   // First time on this machine (or after pulling new dependencies): run "Environment Setup/Update".
   // Every other task runs inside the repo's .venv: the shell below activates it before each
   // command, and stops with a pointer to the setup task when .venv does not exist yet.
+  //
+  // macOS/Linux and Windows: same task names. VS Code picks a task's "windows" block on
+  // Windows (PowerShell, scripts/*.ps1) and the plain settings elsewhere (bash, scripts/*.sh).
+  // On Windows: Ctrl+Shift+P instead of Cmd+Shift+P.
   "version": "2.0.0",
   "options": {
     "cwd": "${workspaceFolder}",
     "shell": { "executable": "${workspaceFolder}/scripts/nc-venv-shell.sh", "args": ["-c"] }
+  },
+  "windows": {
+    "options": {
+      "cwd": "${workspaceFolder}",
+      "shell": {
+        "executable": "powershell.exe",
+        "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\scripts\\nc-venv-shell.ps1", "-c"]
+      }
+    }
   },
   "presentation": { "panel": "dedicated", "group": "nc", "clear": true },
   "tasks": [
@@ -31,6 +44,10 @@
       // Plain bash, not the venv shell: this is the task that makes the venv.
       "command": "bash scripts/nc-setup-env.sh",
       "options": { "shell": { "executable": "/bin/bash", "args": ["-c"] } },
+      "windows": {
+        "command": "${workspaceFolder}\\scripts\\nc-setup-env.ps1",
+        "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"] } }
+      },
       "presentation": { "panel": "dedicated", "reveal": "always", "focus": true, "clear": true },
       "problemMatcher": []
     },
@@ -39,6 +56,10 @@
       "type": "shell",
       "command": "bash scripts/nc-setup-env.sh --fresh",
       "options": { "shell": { "executable": "/bin/bash", "args": ["-c"] } },
+      "windows": {
+        "command": "${workspaceFolder}\\scripts\\nc-setup-env.ps1 --fresh",
+        "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"] } }
+      },
       "presentation": { "panel": "dedicated", "reveal": "always", "focus": true, "clear": true },
       "problemMatcher": []
     },
@@ -122,6 +143,7 @@
       "type": "shell",
       // Give the stream time to connect before looking for it.
       "command": "sleep 10 && muselsl view",
+      "windows": { "command": "Start-Sleep 10; muselsl view" },
       "isBackground": true,
       "problemMatcher": []
     },
@@ -135,6 +157,7 @@
       "label": "Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)",
       "type": "shell",
       "command": "bash scripts/nc-cleanup.sh",
+      "windows": { "command": ".\\scripts\\nc-cleanup.ps1" },
       "presentation": { "panel": "shared", "reveal": "silent" },
       "problemMatcher": []
     },
