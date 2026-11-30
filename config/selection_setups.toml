@@ -15,9 +15,10 @@
 #   split_pitch_deg, max_pitch_deg   (default: the [targets] values)
 #
 # The built-in setup needs no entry: "room" (targets.from_room = true: the
-# screens' edges from config/room.toml) or "manual" (from_room = false).
-# [targets] setup picks the one active at startup; `nc-engine --setup <name>`
-# overrides it for one run. Switch while running with /nc/cmd/setup <name>
+# screens' edges from config/rooms/<room>.toml) or "manual" (from_room = false).
+# The room file's [selection] setup picks the one active at startup (ONX:
+# narrow-centre, MIT Museum: room); [targets] setup overrides it, and
+# `nc-engine --setup <name>` overrides both for one run. Switch while running with /nc/cmd/setup <name>
 # (TouchDesigner), the viewer's dropdown or `s` in the simulator;
 # /nc/cmd/setup with no name re-reads this file.
 

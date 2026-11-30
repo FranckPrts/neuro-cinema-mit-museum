@@ -1,0 +1,28 @@
+# MIT Museum: the elongated install room. Room and screen geometry, used by the
+# engine (screen yaws for the targets), the viewer and the camera bench.
+# Picked with [targets] room = "mit-museum" (file name without .toml).
+#
+# Room frame: metres, y up, origin on the floor under the visitor's eyes,
+# x = visitor's right, -z = straight ahead (yaw 0, toward the front wall).
+# Room size from the venue: 234 in x 250 in, the 250 in side is the front
+# (screen) wall. Everything else is copied from ONX until measured.
+
+[room]
+width_m = 6.35                # 250 in, side wall to side wall (front wall = middle screen)
+depth_m = 5.9436              # 234 in, front wall to back wall
+ceiling_m = 3.048             # 10 ft. UNCONFIRMED, not measured yet
+eye_height_m = 1.6            # UNCONFIRMED, typical standing adult
+visitor_inset_m = 0.6096      # 2 ft in from the back wall, centred left/right. UNCONFIRMED (as at ONX)
+
+[screens]
+walls = ["front", "left", "right"]   # UNCONFIRMED; back wall assumed bare
+inset_m = 0.0366              # 1.44 in from every wall edge. UNCONFIRMED (as at ONX)
+
+[gaze]
+cone_deg = 5.0                # half-angle of the projected gaze cone
+
+[selection]
+# Selection setup this room starts with, unless [targets] setup or
+# `nc-engine --setup` names another. Every setup in selection_setups.toml, and
+# "room", stays switchable at runtime (/nc/cmd/setup, the viewer's dropdown).
+setup = "room"          # the screens' edges from this file

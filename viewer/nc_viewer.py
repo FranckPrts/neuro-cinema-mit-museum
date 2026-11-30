@@ -30,7 +30,7 @@ from pythonosc.udp_client import SimpleUDPClient
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
-from neurocinema.config import ConfigError, load_config  # noqa: E402
+from neurocinema.config import ConfigError, load_config, room_path  # noqa: E402
 from neurocinema.setups import load_setups, startup_name  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,7 +39,6 @@ from room_geometry import RoomError, load_room
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_BODY = 4096
 CONFIG_FILES = (ROOT / "config/installation.toml", ROOT / "config/local.toml")
-ROOM_FILE = ROOT / "config/room.toml"
 
 
 class Hub:
@@ -91,6 +90,7 @@ def make_handler(hub: Hub, config_paths: list[Path], room_path: Path):
                     setups = load_setups(targets)
                     body = json.dumps({"targets": asdict(targets), "bounds": list(targets.bounds()),
                                        "room": load_room(room_path),
+                                       "room_name": room_path.stem,  # "onx", "mit-museum"
                                        "setups": {n: s.as_json() for n, s in setups.items()},
                                        "active": startup_name(targets, setups)})
                 except (ConfigError, RoomError, OSError) as e:
@@ -167,8 +167,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--http-port", type=int, default=8080, help="port of the web page (default 8080)")
     p.add_argument("-c", "--config", type=Path, action="append",
                    help="TOML config file (repeatable; default config/installation.toml then config/local.toml)")
-    p.add_argument("--room", type=Path, default=ROOM_FILE,
-                   help="room/screen geometry TOML (default config/room.toml)")
+    p.add_argument("--room", type=Path, default=None,
+                   help="room/screen geometry TOML (default: the room the config picks, "
+                        "[targets] room -> config/rooms/<room>.toml, as the engine)")
     p.add_argument("--no-browser", action="store_true", help="do not open the page automatically")
     args = p.parse_args(argv)
 
@@ -176,7 +177,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cfg = load_config(config_paths)
         load_setups(cfg.targets)
-        load_room(args.room)
+        room_file = args.room or room_path(cfg.targets)
+        load_room(room_file)
     except (ConfigError, RoomError) as e:
         print(f"config error: {e}", file=sys.stderr)
         return 1
@@ -193,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     threading.Thread(target=osc.serve_forever, daemon=True).start()
 
-    http = ThreadingHTTPServer(("127.0.0.1", args.http_port), make_handler(hub, config_paths, args.room))
+    http = ThreadingHTTPServer(("127.0.0.1", args.http_port), make_handler(hub, config_paths, room_file))
     http.daemon_threads = True
     url = f"http://127.0.0.1:{args.http_port}"
     print(f"OSC in on {args.osc_host}:{args.osc_port}, viewer at {url} (Ctrl-C to stop)")

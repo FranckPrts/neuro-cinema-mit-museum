@@ -1,6 +1,6 @@
 """Camera position in the room (camera.toml) -> the bearing and tilt used by pointing.cam_to_room.
 
-Room frame as in config/room.toml: metres, origin on the floor under the
+Room frame as in config/rooms/<room>.toml: metres, origin on the floor under the
 visitor's eyes, x = visitor's right, y = up, z = behind the visitor.
 """
 

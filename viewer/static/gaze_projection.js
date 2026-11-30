@@ -158,7 +158,7 @@ function testPattern(name, wM, hM) {
 }
 
 export class GazeProjection {
-  // `room` is the /config.json "room" object (see config/room.toml).
+  // `room` is the /config.json "room" object (see config/rooms/<room>.toml).
   constructor(scene, room, roomOrigin, params = new URLSearchParams()) {
     this.cfg = room;
     const R = room.room, S = room.screens;

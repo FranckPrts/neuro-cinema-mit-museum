@@ -89,11 +89,14 @@ still_s = 2.0                 # stillness needed, looking at the centre of the m
 slow_after_s = 15.0           # then send a `calibration_slow` event once
 
 [targets]
-# Screen yaws come from the room (config/room.toml): left wall, front wall and
-# right wall screens, seen from the visitor's spot. One room for the engine,
-# the viewer and the camera bench. `python -m neurocinema.room` prints them.
+# Screen yaws come from the room (config/rooms/<room>.toml): left wall, front
+# wall and right wall screens, seen from the visitor's spot. One room for the
+# engine, the viewer and the camera bench. `python -m neurocinema.room` prints them.
+# Rooms: "onx" (16.5 ft square test room), "mit-museum" (250 x 234 in).
+# Set the room for a machine in config/local.toml; restart the engine to change it.
 from_room = true
-room_file = "config/room.toml"  # relative: current folder, then the repo root
+room = "onx"
+room_file = ""                # explicit room file instead of `room`; relative: current folder, then the repo root
 # With from_room = false, these three give the screen centres instead (+ = visitor's right):
 # left_yaw_deg = -40.0
 # middle_yaw_deg = 0.0
@@ -104,10 +107,12 @@ split_pitch_deg = 0.0         # pitch of the top/bottom divider, relative to the
 pitch_hysteresis_deg = 4.0
 max_pitch_deg = 40.0
 # Selection setup: the yaw range of each column, independent of the room
-# (ranges may overlap or leave gaps). Named setups live in setups_file; empty =
-# the built-in one ("room" here: the screens' edges, widened by the dead band).
-# Switch while running: /nc/cmd/setup <name>, the viewer's dropdown, `s` in the simulator.
-setup = "narrow-centre"       # default ""; `nc-engine --setup <name>` overrides it for one run
+# (ranges may overlap or leave gaps). Named setups live in setups_file; "room"
+# is the built-in one (the screens' edges, widened by the dead band). Empty =
+# the room file's [selection] setup (ONX: narrow-centre, MIT Museum: room).
+# Every setup is available in every room. Switch while running:
+# /nc/cmd/setup <name>, the viewer's dropdown, `s` in the simulator.
+setup = ""                    # `nc-engine --setup <name>` overrides it for one run
 setups_file = "config/selection_setups.toml"  # relative: current folder, then the repo root
 
 [gestures.nod]

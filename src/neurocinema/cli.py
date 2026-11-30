@@ -115,6 +115,10 @@ def main(argv: list[str] | None = None) -> int:
         cfg.headsets.registry = [f"{label}=Muse-SIM{label}" for label in SIM_BATTERY]
     setup_logging(cfg, args.log_level)
     log.info("config: %s", ", ".join(map(str, paths)) or "built-in defaults")
+    t = cfg.targets
+    if t.from_room:
+        log.info("room: %s (%s), screen centres %.1f / %.1f / %.1f deg", t.room_file or t.room,
+                 t.room_hash, t.left_yaw_deg, t.middle_yaw_deg, t.right_yaw_deg)
 
     from .oscwatch import CAM, CMD, OUT, OscWatch
 

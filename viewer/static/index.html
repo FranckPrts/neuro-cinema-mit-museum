@@ -137,7 +137,7 @@ const conf = await (await fetch("/config.json")).json();
 const cfg = conf.targets;
 const params = new URLSearchParams(location.search);
 
-// Room geometry, metres, from config/room.toml (ceiling and eye height are
+// Room geometry, metres, from config/rooms/<room>.toml (ceiling and eye height are
 // unconfirmed guesses). Yaw 0 = calibration gaze = straight across the room.
 // The scene is centred on the room; the visitor is centred on one edge.
 const FT = 0.3048;
@@ -541,11 +541,13 @@ function onCalibImu([backend, source, bias, since, corrected, clipped]) {
 }
 
 function onCalibRoom(v) {
-  const [fromRoom, hash] = [Number(v[0]), v[1]];
+  const fromRoom = Number(v[0]);
   const engine = v.slice(2).map(Number);  // left, middle, right, then the four bounds
   const mine = [cfg.left_yaw_deg, cfg.middle_yaw_deg, cfg.right_yaw_deg, ...conf.bounds];
   const same = engine.length === mine.length && engine.every((x, i) => Math.abs(x - mine[i]) < 0.1);
-  setText("c-room", fromRoom ? `room file ${hash ? hash.slice(0, 6) : "?"}` : "[targets] yaws (from_room = false)",
+  // The name is this viewer's room (config/rooms/<name>.toml); the engine's screens
+  // matching it (`same`) is what says the engine uses that room too.
+  setText("c-room", fromRoom ? (conf.room_name || "?") : "[targets] yaws (from_room = false)",
     same ? "" : "bad");
   banner.room = same ? "" : "The engine's screens differ from this viewer's (another config or room file?): "
     + `engine centres ${engine.slice(0, 3).map((x) => x.toFixed(1)).join(" / ")}°`;

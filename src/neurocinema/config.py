@@ -211,8 +211,12 @@ class TargetsConfig:
     # the engine, the viewer and the camera bench share one room. false: use
     # the three *_yaw_deg keys below (column boundaries halfway between them).
     from_room: bool = True
+    # Which room: a file name in config/rooms/ without .toml ("onx",
+    # "mit-museum"). Read at startup; restart the engine to change rooms.
+    room: str = "onx"
+    # Explicit room file instead of `room` (empty = config/rooms/<room>.toml).
     # Relative paths are tried from the current folder, then the repo root.
-    room_file: str = "config/room.toml"
+    room_file: str = ""
     # Yaw of each screen's centre, degrees, + = visitor's right. Filled from
     # the room file when from_room is true (setting them then is an error).
     left_yaw_deg: float = -40.0
@@ -229,9 +233,10 @@ class TargetsConfig:
     pitch_hysteresis_deg: float = 4.0
     # Further than this above/below the divider = no target.
     max_pitch_deg: float = 40.0
-    # Selection setup active at startup: a name from setups_file, or empty for
-    # the built-in one ("room" with from_room, else "manual"), which uses the
-    # bounds above. Switchable at runtime with /<prefix>/cmd/setup <name>.
+    # Selection setup active at startup: a name from setups_file, or the
+    # built-in one ("room" with from_room, else "manual"), which uses the
+    # bounds above. Empty = the room file's [selection] setup, else the
+    # built-in one. Switchable at runtime with /<prefix>/cmd/setup <name>.
     setup: str = ""
     # Named selection setups (yaw range of each column). Relative: current
     # folder, then the repo root.
@@ -468,19 +473,37 @@ def resolve_path(name: str) -> Path:
     return path
 
 
+ROOMS_DIR = "config/rooms"
+
+
+def room_path(t: TargetsConfig) -> Path:
+    """The room file `t` selects: targets.room_file if set, else config/rooms/<room>.toml."""
+    if t.room_file:
+        path = resolve_path(t.room_file)
+        if not path.exists():
+            raise ConfigError(f"targets.room_file: {t.room_file} not found (or set targets.from_room = false)")
+        return path
+    path = resolve_path(f"{ROOMS_DIR}/{t.room}.toml")
+    if not path.exists():
+        names = sorted(f.stem for f in resolve_path(ROOMS_DIR).glob("*.toml"))
+        raise ConfigError(f"targets.room: no room '{t.room}' in {ROOMS_DIR}/ (known: {', '.join(names) or 'none'})")
+    return path
+
+
 def apply_room_file(t: TargetsConfig) -> None:
     """Screen centres and edges from the room file, into `t`."""
     from .room import RoomError, load_room, screen_layout
 
-    path = resolve_path(t.room_file)
-    if not path.exists():
-        raise ConfigError(f"targets.room_file: {t.room_file} not found (or set targets.from_room = false)")
+    path = room_path(t)
     import hashlib
 
     try:
-        layout = screen_layout(load_room(path))
+        room = load_room(path)
+        layout = screen_layout(room)
     except RoomError as e:
         raise ConfigError(f"targets.room_file: {e}") from e
+    if not t.setup:  # the room's own default; targets.setup / --setup win
+        t.setup = room["selection"]["setup"]
     t.left_yaw_deg = layout.centre["left"]
     t.middle_yaw_deg = layout.centre["middle"]
     t.right_yaw_deg = layout.centre["right"]

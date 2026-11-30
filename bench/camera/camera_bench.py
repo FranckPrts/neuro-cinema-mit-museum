@@ -183,7 +183,8 @@ def main(argv=None) -> int:
     ap.add_argument("--roi", type=parse_roi, default=None,
                     help="only look inside this box: x0,y0,x1,y1 as fractions of the frame (the standing zone)")
     ap.add_argument("--model", choices=("lite", "full", "heavy"), default="full")
-    ap.add_argument("--room", type=Path, default=REPO / "config" / "room.toml")
+    ap.add_argument("--room", type=Path, default=None,
+                    help="room TOML (default: the room config/installation.toml + local.toml pick, as the engine)")
     ap.add_argument("--dwell", type=float, default=1.5, help="seconds on one screen to select it")
     ap.add_argument("--hold", type=float, default=0.25, help="seconds before a new screen lights up")
     ap.add_argument("--smooth", type=float, default=0.15, help="aim smoothing time constant, s")
@@ -204,7 +205,13 @@ def main(argv=None) -> int:
     ap.add_argument("--height", type=int, default=720)
     args = ap.parse_args(argv)
 
-    cfg = rg.load_room(args.room)
+    try:
+        room_file = args.room or rg.configured_room_file(REPO)
+    except rg.ConfigError as e:
+        print(f"room config: {e}", file=sys.stderr)
+        return 2
+    print(f"room: {room_file}")
+    cfg = rg.load_room(room_file)
     try:
         cam = load_camera(args.camera_config)
     except CameraConfigError as e:

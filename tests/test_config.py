@@ -9,13 +9,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_installation_toml_mirrors_defaults():
-    # Without the room step, which fills the screen yaws from config/room.toml.
-    # The site picks a selection setup; the default is the built-in one.
+    # Without the room step, which fills the screen yaws from config/rooms/<room>.toml.
+    # The selection setup is left to the room file ([selection] setup).
     site = asdict(load_config([ROOT / "config" / "installation.toml"], apply_room=False))
-    assert site["targets"].pop("setup") == "narrow-centre"
-    defaults = asdict(Config())
-    defaults["targets"].pop("setup")
-    assert site == defaults
+    assert site == asdict(Config())
 
 
 def test_later_files_override(tmp_path):
@@ -50,10 +47,66 @@ def test_bad_config_is_rejected(tmp_path, text):
 
 def test_screen_yaws_and_edges_come_from_the_room():
     t = load_config([ROOT / "config" / "installation.toml"]).targets
-    # config/room.toml: 16.5 ft square room, visitor 2 ft from the back wall,
-    # screens on the front and both side walls.
+    # The default room, config/rooms/onx.toml: 16.5 ft square room, visitor
+    # 2 ft from the back wall, screens on the front and both side walls.
+    assert t.room == "onx"
     assert (t.left_yaw_deg, t.middle_yaw_deg, t.right_yaw_deg) == pytest.approx((-52.9, 0.0, 52.9), abs=0.1)
     assert t.bounds() == pytest.approx((-102.8, -29.6, 29.6, 102.8), abs=0.1)
+
+
+def test_room_is_picked_by_name(tmp_path):
+    # MIT Museum: 250 in front wall, 234 in deep, same visitor spot as ONX.
+    cfg = tmp_path / "c.toml"
+    cfg.write_text("[targets]\nroom = 'mit-museum'\n")
+    t = load_config([ROOT / "config" / "installation.toml", cfg]).targets
+    assert (t.left_yaw_deg, t.middle_yaw_deg, t.right_yaw_deg) == pytest.approx((-53.4, 0.0, 53.4), abs=0.1)
+    assert t.bounds() == pytest.approx((-100.2, -30.7, 30.7, 100.2), abs=0.1)
+    onx = load_config([ROOT / "config" / "installation.toml"]).targets
+    assert t.room_hash != onx.room_hash
+
+
+def test_each_room_picks_its_startup_setup(tmp_path):
+    from neurocinema.setups import load_setups, startup_name
+
+    def start(*texts):
+        files = [ROOT / "config" / "installation.toml"]
+        for i, text in enumerate(texts):
+            files.append(tmp_path / f"{i}.toml")
+            files[-1].write_text(text)
+        t = load_config(files).targets
+        setups = load_setups(t)
+        assert {"room", "narrow-centre"} <= set(setups)  # both available in every room
+        return startup_name(t, setups)
+
+    assert start() == "narrow-centre"                                   # ONX
+    assert start("[targets]\nroom = 'mit-museum'\n") == "room"         # MIT Museum: screen edges
+    assert start("[targets]\nroom = 'mit-museum'\nsetup = 'narrow-centre'\n") == "narrow-centre"
+    assert start("[targets]\nsetup = 'room'\n") == "room"               # config beats the room
+
+
+def test_room_file_setup_must_be_a_string(tmp_path):
+    room = tmp_path / "r.toml"
+    room.write_text("[selection]\nsetup = 3\n")
+    cfg = tmp_path / "c.toml"
+    cfg.write_text(f"[targets]\nroom_file = '{room}'\n")
+    with pytest.raises(ConfigError):
+        load_config([cfg])
+
+
+def test_unknown_room_is_rejected(tmp_path):
+    cfg = tmp_path / "c.toml"
+    cfg.write_text("[targets]\nroom = 'nowhere'\n")
+    with pytest.raises(ConfigError, match="mit-museum"):  # lists the known rooms
+        load_config([cfg])
+
+
+def test_every_room_file_loads():
+    from neurocinema.room import load_room, screen_layout
+
+    rooms = sorted((ROOT / "config" / "rooms").glob("*.toml"))
+    assert {p.stem for p in rooms} >= {"onx", "mit-museum"}
+    for p in rooms:
+        screen_layout(load_room(p))
 
 
 def test_room_change_moves_the_screens(tmp_path):

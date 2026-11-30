@@ -1,8 +1,9 @@
-"""Room and screen geometry: config/room.toml, the one description of the room.
+"""Room and screen geometry: config/rooms/<room>.toml, the one description of the room.
 
 Used by the engine (screen angles for the targets), the viewer (drawing and
 gaze projection) and the camera bench. Standard library only.
-Values come from config/room.toml (missing keys keep the defaults).
+[targets] room in the config picks the file ("onx", "mit-museum"); missing
+keys keep the defaults (the ONX room).
 
 Room frame: metres, y up, origin on the floor under the visitor's eyes,
 x = visitor's right, -z = straight ahead (yaw 0). Engine convention:
@@ -33,6 +34,10 @@ DEFAULTS: dict = {
         "inset_m": 1.44 * 0.0254,
     },
     "gaze": {"cone_deg": 5.0},
+    # Selection setup this room starts with when [targets] setup is empty:
+    # "room" (the screens' edges), a name from selection_setups.toml, or ""
+    # (the built-in one). Every setup stays switchable at runtime.
+    "selection": {"setup": ""},
 }
 
 WALL_NAMES = ("front", "right", "back", "left")
@@ -59,12 +64,16 @@ def load_room(path: Path | None) -> dict:
             if key not in cfg[section]:
                 raise RoomError(f"{path}: unknown key '{section}.{key}'")
             default = cfg[section][key]
-            if isinstance(default, list):
+            if isinstance(default, str):
+                if not isinstance(value, str):
+                    raise RoomError(f"{path}: {section}.{key} must be a string")
+            elif isinstance(default, list):
                 if not isinstance(value, list) or any(v not in WALL_NAMES for v in value):
                     raise RoomError(f"{path}: {section}.{key} must be a list of {WALL_NAMES}")
             elif not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
                 raise RoomError(f"{path}: {section}.{key} must be a non-negative number")
-            cfg[section][key] = list(value) if isinstance(default, list) else float(value)
+            cfg[section][key] = (value if isinstance(default, str)
+                                 else list(value) if isinstance(default, list) else float(value))
     return cfg
 
 
@@ -163,8 +172,29 @@ def screen_layout(cfg: dict) -> ScreenLayout:
     )
 
 
-if __name__ == "__main__":  # quick table: python -m neurocinema.room
-    cfg = load_room(Path("config/room.toml"))
+def configured_room_file(repo: Path) -> Path:
+    """The room file config/installation.toml (+ config/local.toml) picks, as nc-engine at repo/."""
+    from .config import load_config, room_path
+
+    files = [p for p in (repo / "config/installation.toml", repo / "config/local.toml") if p.exists()]
+    return room_path(load_config(files, apply_room=False).targets)
+
+
+if __name__ == "__main__":  # quick table: python -m neurocinema.room [room name or file]
+    import sys
+
+    arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    repo = Path(__file__).resolve().parents[2]
+    if not arg:
+        path = configured_room_file(repo)
+    elif arg.endswith(".toml"):
+        path = Path(arg)
+    else:
+        path = repo / "config/rooms" / f"{arg}.toml"
+    if not path.exists():
+        sys.exit(f"no room file {path}")
+    print("room", path)
+    cfg = load_room(path)
     lay = screen_layout(cfg)
     print("centres", {k: round(v, 1) for k, v in lay.centre.items()}, "bounds", [round(b, 1) for b in lay.bounds])
     for yaw in (-90, -60, -29.64, -29.5, 0, 29.5, 29.64, 60, 90, 150, 180):

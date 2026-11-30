@@ -3,7 +3,7 @@
 First attempt at using a camera instead of the Muse IMU for screen selection.
 The Muse is not used here at all. MediaPipe Pose finds the visitor and
 `pointing.py` turns a raised, straight arm into an eye-to-fingertip ray in the
-room frame. `viewer/room_geometry.py` (with `config/room.toml`) then says which
+room frame. `viewer/room_geometry.py` (with the room the config picks, `config/rooms/<room>.toml`) then says which
 screen the ray hits, and `panels.py` says whether it lands in the top or bottom
 half. Hold on one screen half for 1.5 s to select it.
 
@@ -35,9 +35,10 @@ step is MediaPipe's Face Landmarker.
 ## Where the camera is: `camera.toml`
 
 The camera's position and the point it's aimed at go in
-[`camera.toml`](camera.toml), in the same room frame as `config/room.toml`:
+[`camera.toml`](camera.toml), in the same room frame as `config/rooms/<room>.toml`:
 metres, origin on the floor under the visitor's eyes, x = visitor's right,
-y = up, z = behind the visitor (the front wall is at z = −4.42). The file lists
+y = up, z = behind the visitor (the front wall is at z = −4.42 at ONX,
+−5.33 at the MIT Museum). The file lists
 the wall positions and examples (desk, front corners, above the middle screen).
 
 At startup the bench prints the camera's position and the **bearing** and

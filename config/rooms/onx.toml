@@ -1,0 +1,27 @@
+# ONX: the square test room. Room and screen geometry, used by the engine
+# (screen yaws for the targets), the viewer and the camera bench.
+# Picked with [targets] room = "onx" (file name without .toml).
+#
+# Room frame: metres, y up, origin on the floor under the visitor's eyes,
+# x = visitor's right, -z = straight ahead (yaw 0, toward the front wall).
+# Every geometry value here equals the built-in default (src/neurocinema/room.py).
+
+[room]
+width_m = 5.0292              # 16.5 ft (198 in), side wall to side wall
+depth_m = 5.0292              # 16.5 ft (198 in), front wall to back wall
+ceiling_m = 3.048             # 10 ft. UNCONFIRMED, not measured yet
+eye_height_m = 1.6            # UNCONFIRMED, typical standing adult
+visitor_inset_m = 0.6096      # 2 ft in from the back wall, centred left/right
+
+[screens]
+walls = ["front", "left", "right"]   # UNCONFIRMED; back wall assumed bare
+inset_m = 0.0366              # 1.44 in from every wall edge (floor, ceiling, corners)
+
+[gaze]
+cone_deg = 5.0                # half-angle of the projected gaze cone
+
+[selection]
+# Selection setup this room starts with, unless [targets] setup or
+# `nc-engine --setup` names another. Every setup in selection_setups.toml, and
+# "room", stays switchable at runtime (/nc/cmd/setup, the viewer's dropdown).
+setup = "narrow-centre" # narrow middle (+-15 deg), sides out to 60 deg

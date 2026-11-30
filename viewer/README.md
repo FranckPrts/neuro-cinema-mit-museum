@@ -42,13 +42,13 @@ while both were tracking, and how many times they differed for more than 0.5 s
 (each one is logged). `b` makes the visitor's view (`v`) follow the camera
 instead of the IMU. A
 banner warns when the engine's screen angles differ from the viewer's, or the
-camera's eye height differs from `room.toml`.
+camera's eye height differs from the room file.
 
 **Room check** (`r`, once per setup or after moving anything): the viewer
 says and shows "look at middle top", then the other five screen halves, then
 middle top again (2 s to turn, 2.5 s to hold each). For each, it averages
 every running backend's yaw and pitch and subtracts the true direction to the
-centre of that half, worked out from `room.toml`. The table shows the errors
+centre of that half, worked out from the room file. The table shows the errors
 (orange above 6°, red above 15°) and the median per backend; the last row,
 middle top again, shows drift over the check. `c` copies it as CSV. Heads turn
 less than eyes, so a few degrees of yaw error toward the middle is normal for
@@ -91,11 +91,13 @@ Controls: `[` / `]` cone half-angle -/+ 1°; "load file" in the panel puts an
 image or video on every screen ("test card" goes back to the grid). URL
 parameters: `?cone=8`, `?tex=<image or video URL>`, `?view=visitor`.
 
-**Geometry** lives in `config/room.toml`, read by `neurocinema.room` (the
-engine uses it too, for the screens' yaws and edges; `room_geometry.py` here
-just re-exports it). `python -m neurocinema.room` prints the screen angles and
-a check table. Pass another file with `--room`; the engine reads
-`[targets] room_file`, so keep the two the same.
+**Geometry** lives in `config/rooms/<room>.toml`, picked by `[targets] room`
+in the config (`onx`, `mit-museum`), read by `neurocinema.room` (the engine
+uses it too, for the screens' yaws and edges; `room_geometry.py` here just
+re-exports it). The viewer reads the same config as the engine, so both use
+the same room; restart both after changing it. `python -m neurocinema.room [name]`
+prints the screen angles and a check table. `--room <file>` overrides the
+room for the viewer only.
 
 | key | default | |
 |---|---|---|
