@@ -164,6 +164,9 @@ class ImuConfig:
     still_window_s: float = 0.5
     still_gyro_range_dps: float = 3.0
     still_acc_range_g: float = 0.03
+    # Window of the gyro standard deviation the "put down" check uses
+    # (interaction.idle_gyro_std_dps).
+    spread_window_s: float = 2.0
     # Gyro bias keeps being re-estimated while still, unless the mean rate is
     # further than this from the current bias (that is a slow turn, not bias).
     bias_tau_s: float = 8.0
@@ -296,12 +299,26 @@ class InteractionConfig:
     # After a shake: wait for stillness this long (or the timeout), then zero yaw.
     reset_settle_s: float = 0.3
     reset_timeout_s: float = 3.0
-    # IDLE (headset not worn): gyro range below `idle_gyro_range_dps` for
-    # `idle_still_s`, or tilted more than `idle_tilt_deg` from the calibration
-    # pose for `idle_tilt_s`.
-    idle_still_s: float = 20.0
-    idle_gyro_range_dps: float = 0.6
-    idle_tilt_deg: float = 70.0
+    # IDLE (headset not worn, interaction over): as quiet as a stand for
+    # `idle_still_s`. Optionally also when tilted more than `idle_tilt_deg`
+    # from the calibration pose for `idle_tilt_s` (0 = off, the default: a
+    # headset left in an odd position made it brittle).
+    # "As quiet as a stand": the gyro's largest per-axis standard deviation over
+    # `imu.spread_window_s` below `idle_floor_factor` x this headset's own
+    # noise floor (learned while idle and still on the stand, at least
+    # `idle_floor_min_s` of it), and never above `idle_gyro_std_max_dps`.
+    # Until a floor is learned (or loaded from `stand_noise_file`) a session
+    # does not end by itself. A worn headset
+    # stays above 2x its floor (bench/imu: 0.57 vs 0.27 on one Muse, 0.31 vs
+    # 0.08 on another). 0 for the cap turns the rule off.
+    idle_still_s: float = 10.0
+    idle_floor_factor: float = 1.6
+    idle_floor_min_s: float = 10.0
+    idle_gyro_std_max_dps: float = 0.45
+    # Where each headset's stand noise is kept across engine starts (JSON, by
+    # Bluetooth name; relative to the repo root). "" = learned afresh each run.
+    stand_noise_file: str = "run/stand-noise.json"
+    idle_tilt_deg: float = 0.0
     idle_tilt_s: float = 3.0
     # Leaving IDLE: any gyro reading above this starts calibration.
     wake_dps: float = 30.0
@@ -463,6 +480,12 @@ def load_config(paths: list[Path] | tuple[Path, ...] = (), apply_room: bool = Tr
         apply_room_file(cfg.targets)
     cfg.validate()
     return cfg
+
+
+def repo_path(name: str) -> Path:
+    """A file the engine writes: as given if absolute, else under the repo root."""
+    path = Path(name)
+    return path if path.is_absolute() else _REPO_ROOT / path
 
 
 def resolve_path(name: str) -> Path:

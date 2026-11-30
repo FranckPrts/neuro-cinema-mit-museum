@@ -2,11 +2,14 @@
 
     DISCONNECTED ──data──► IDLE ──motion──► CALIBRATING ──2 s still──► ACTIVE
          ▲                  ▲                                         │   ▲
-         │                  └──── not worn (still / tilted) ──────────┤   │
+         │                  └──── not worn (still as a stand) ────────┤   │
      (any state, no data)                                  nod ───────┤   │ hold elapsed
                                                          ▼            │   │
                                                       SELECTED ───────┴───┘
                                        shake (ACTIVE / SELECTED) ──► RESETTING ──still──► ACTIVE
+
+CALIBRATING goes back to IDLE instead when the stillness it calibrated on was
+as quiet as that headset's stand: handled on the stand, then left there.
 
 The engine is driven by samples (`process`) and by the clock (`tick`); it does
 no I/O itself beyond calling `out.send(address, *args)`, which keeps it
@@ -21,11 +24,12 @@ from typing import Protocol
 
 import numpy as np
 
-from .config import Config, ConfigError, TargetsConfig, room_path
-from .fusion import CalibrationError, Calibrator, make_fusion
+from .config import Config, ConfigError, TargetsConfig, repo_path, room_path
+from .fusion import CalibrationError, Calibrator, NoiseFloor, make_fusion
 from .gestures import Gesture, OscillationDetector
 from .room import RoomError, load_room, wall_gaze
 from .samples import ImuSample
+from .standnoise import StandNoiseStore
 from .setups import SelectionSetup, SetupError, load_setups, startup_name
 from .targets import Target, TargetTracker
 
@@ -100,6 +104,13 @@ class Engine:
         self._resume_session = False
         self._calibration_slow_sent = False
         self._idle_still_since: float | None = None
+        # Each headset's gyro noise lying on its stand, kept across reconnects.
+        self._floors: dict[str | None, NoiseFloor] = {}
+        ic = cfg.interaction
+        self._stand_noise = StandNoiseStore(
+            repo_path(ic.stand_noise_file) if ic.stand_noise_file else None, ic.idle_gyro_std_max_dps)
+        self._ble_names = dict(cfg.headsets.entries())  # registry label -> Bluetooth name
+        self._next_floor_save = 0.0
         self._idle_tilt_since: float | None = None
         self._reset_still_since: float | None = None
         # /target goes out at most once per tick: a burst of samples (the Muse
@@ -181,6 +192,8 @@ class Engine:
 
         if self.state in _TRACKING:
             self._check_not_worn(now)
+        elif self.state == State.IDLE:
+            self._learn_floor(now)
 
         if now >= self._next_pose:
             self._next_pose = now + 1.0 / self.cfg.osc.pose_rate_hz
@@ -287,6 +300,8 @@ class Engine:
         if new == self.state:
             return
         log.info("state %s -> %s (%s)", self.state.value, new.value, reason)
+        if self.state == State.IDLE:
+            self._save_floor()  # what was learned on the stand, before it moves
         if new not in _CLEARS_TARGET:
             self._flush_target()  # the target as it stands goes out before the new state
         self.state = new
@@ -307,6 +322,16 @@ class Engine:
         self.out.send(f"{self.p}/state", new.value)
 
     def _finish_calibration(self, t: float) -> None:
+        # Still, but as quiet as this headset on its stand: it was handled on
+        # the stand and is lying there again, not on a head (a worn headset
+        # stays above 2x its stand noise). Calibrating now would take the stand
+        # pose for "looking straight ahead" for the visitor who picks it up.
+        spread, quiet = self.fusion.spread.std(), self.stand_quiet_dps()
+        if spread is not None and quiet is not None and spread < quiet:
+            log.info("calibration rejected: gyro spread %.2f deg/s below %.2f, still on the stand",
+                     spread, quiet)
+            self._set_state(State.IDLE, t, "calibrated on the stand, not on a head")
+            return
         gyro_mean, acc_mean = self.calibrator.result()
         try:
             self.fusion.calibrate(gyro_mean, acc_mean)
@@ -364,10 +389,52 @@ class Engine:
         self._event("selected", target.column, target.row)
         self._set_state(State.SELECTED, t, f"nod on {target}")
 
+    @property
+    def floor(self) -> NoiseFloor:
+        """The connected headset's stand noise floor."""
+        if self.headset not in self._floors:
+            self._floors[self.headset] = NoiseFloor(
+                self.cfg.interaction.idle_floor_min_s,
+                saved=self._stand_noise.get(self._floor_key()))
+        return self._floors[self.headset]
+
+    def _floor_key(self) -> str | None:
+        """The connected headset's key in the stand noise file: its Bluetooth
+        name when the registry knows it, else the source's id."""
+        return self._ble_names.get(self.headset, self.headset) if self.headset else None
+
+    _FLOOR_SAVE_EVERY_S = 30.0
+
+    def _save_floor(self) -> None:
+        floor = self.floor
+        if floor.learned:
+            self._stand_noise.put(self._floor_key(), floor.value(), floor.learned_s)
+
+    def _learn_floor(self, now: float) -> None:
+        # Lying on the stand: still, and quieter than any head. A hand holding
+        # it still stays above the cap.
+        spread = self.fusion.spread.std()
+        if (spread is not None and spread < self.cfg.interaction.idle_gyro_std_max_dps
+                and self.fusion.stillness.is_still()):
+            self.floor.add(now, spread)
+        if self.floor.learned and now >= self._next_floor_save:
+            self._next_floor_save = now + self._FLOOR_SAVE_EVERY_S
+            self._save_floor()
+
+    def stand_quiet_dps(self) -> float | None:
+        """Below this gyro spread the headset counts as lying on a stand (None =
+        no floor learned yet for this headset, or the rule is off)."""
+        ic = self.cfg.interaction
+        floor = self.floor.value()
+        if floor is None or ic.idle_gyro_std_max_dps <= 0:
+            return None
+        return min(ic.idle_floor_factor * floor, ic.idle_gyro_std_max_dps)
+
     def _check_not_worn(self, now: float) -> None:
         ic = self.cfg.interaction
-        motion = self.fusion.stillness.gyro_range()
-        if motion is not None and motion < ic.idle_gyro_range_dps:
+        spread = self.fusion.spread.std()
+        quiet = self.stand_quiet_dps()
+        if spread is not None and quiet is not None and spread < quiet:
             if self._idle_still_since is None:
                 self._idle_still_since = now
             elif now - self._idle_still_since >= ic.idle_still_s:
@@ -376,7 +443,9 @@ class Engine:
         else:
             self._idle_still_since = None
 
-        tilt = self.fusion.tilt_from_calibration_deg()
+        # Off by default (0): a headset left balanced oddly on its stand, or a
+        # visitor tilting far, made it brittle.
+        tilt = self.fusion.tilt_from_calibration_deg() if ic.idle_tilt_deg > 0 else None
         if tilt is not None and tilt > ic.idle_tilt_deg:
             if self._idle_tilt_since is None:
                 self._idle_tilt_since = now
@@ -458,6 +527,8 @@ class Engine:
         "headset put down" rules look at (`App` copies it for the page's thread)."""
         f, ic = self.fusion, self.cfg.interaction
         motion = f.stillness.gyro_range()
+        spread = f.spread.std()
+        floor, quiet = self.floor.value(), self.stand_quiet_dps()
         tilt = f.tilt_from_calibration_deg() if f.calibrated else None
         tracking = self.state in _TRACKING
         return {
@@ -478,7 +549,12 @@ class Engine:
             "stand_still_s": round(f.stand_still_s(), 1),
             "stand_needed_s": self.cfg.imu.idle_bias_min_s,
             "motion_dps": None if motion is None else round(motion, 2),
-            "put_down_motion_dps": ic.idle_gyro_range_dps,
+            "spread_dps": None if spread is None else round(spread, 2),
+            "put_down_spread_dps": None if quiet is None else round(quiet, 2),
+            "stand_floor_dps": None if floor is None else round(floor, 3),
+            "stand_floor_s": round(self.floor.learned_s),
+            "stand_floor_from": None if floor is None else ("learned" if self.floor.learned else "saved"),
+            "stand_floor_needed_s": ic.idle_floor_min_s,
             "dead_still_s": (round(now - self._idle_still_since, 1)
                              if tracking and self._idle_still_since is not None else None),
             "put_down_after_s": ic.idle_still_s,

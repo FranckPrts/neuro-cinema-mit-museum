@@ -68,6 +68,7 @@ acc_trust_band_g = 0.15
 still_window_s = 0.5
 still_gyro_range_dps = 3.0
 still_acc_range_g = 0.03
+spread_window_s = 2.0         # window of the gyro std used by interaction.idle_gyro_std_dps
 bias_tau_s = 8.0
 bias_update_max_dps = 2.0
 max_bias_dps = 20.0
@@ -143,9 +144,12 @@ selected_hold_s = 2.0
 reanchor_gain = 0.5           # on selection, pull yaw halfway to the screen centre
 reset_settle_s = 0.3
 reset_timeout_s = 3.0
-idle_still_s = 20.0           # "not worn": essentially no motion for this long...
-idle_gyro_range_dps = 0.6     # ...meaning gyro range below this (watch `motion` in nc-monitor to tune)
-idle_tilt_deg = 70.0          # or tilted this far from the calibration pose...
+idle_still_s = 10.0           # "not worn" (interaction over): as quiet as a stand for this long...
+idle_floor_factor = 1.6       # ...meaning gyro std over 2 s below this x the headset's own stand noise (status page)...
+idle_floor_min_s = 10.0       # ...learned while idle and still on the stand for at least this long...
+idle_gyro_std_max_dps = 0.45  # ...and never above this (0 = rule off)
+stand_noise_file = "run/stand-noise.json"  # stand noise per headset, kept across restarts ("" = relearn each run)
+idle_tilt_deg = 0.0           # or tilted this far from the calibration pose (0 = off: too brittle)...
 idle_tilt_s = 3.0             # ...for this long
 wake_dps = 30.0               # motion that starts calibration from IDLE
 start_phase = "choosing"      # "choosing" or "watching"

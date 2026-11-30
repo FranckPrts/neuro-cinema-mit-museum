@@ -63,7 +63,7 @@ class VirtualHead:
         seed: int = 0,
         mount: tuple[float, float, float] = (3.0, 12.0, -4.0),
         gyro_bias_dps: tuple[float, float, float] = (0.9, -1.3, 0.6),
-        gyro_noise_dps: float = 0.15,
+        gyro_noise_dps: float = 0.25,
         acc_noise_g: float = 0.004,
         bias_walk_dps: float = 0.02,
         sway: bool = True,
@@ -132,6 +132,11 @@ class VirtualHead:
             yaw += 0.4 * math.sin(2 * math.pi * 0.23 * t)
             pitch += 0.3 * math.sin(2 * math.pi * 0.31 * t + 1.0)
             roll += 0.3 * math.sin(2 * math.pi * 0.17 * t + 2.0)
+            # Pulse and breathing: a head is never as quiet as a stand. With
+            # the sensor noise, the gyro std over 2 s stays at or above about
+            # 0.55 deg/s, as at the stillest in bench/imu recordings.
+            pitch += 0.12 * math.sin(2 * math.pi * 1.1 * t)
+            yaw += 0.09 * math.sin(2 * math.pi * 1.1 * t + 0.7)
         for kind, t0, amp in self._gestures:
             tau = t - t0
             if kind == "nod" and 0.0 <= tau <= 0.6:
@@ -192,8 +197,9 @@ class VirtualHead:
             omega = np.degrees(_log_so3(self._r_prev.T @ r)) / dt
         self._r_prev = r
 
-        noise_scale = 1.0 if self.worn else 0.4
-        gyro = omega + self.bias + z[3:6] * (self.gyro_noise * noise_scale)
+        # Same sensor noise worn or not: on a stand it is all the gyro sees
+        # (0.16-0.36 deg/s std per axis on a Muse).
+        gyro = omega + self.bias + z[3:6] * self.gyro_noise
         gyro = np.clip(gyro, -GYRO_LIMIT_DPS, GYRO_LIMIT_DPS)
         acc = r.T @ (np.array([0.0, 0.0, 1.0]) + lin_g) + z[6:] * self.acc_noise
         return acc, gyro

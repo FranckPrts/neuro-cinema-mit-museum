@@ -1,4 +1,5 @@
 import importlib.util
+import json
 
 import numpy as np
 import pytest
@@ -135,12 +136,9 @@ def test_dropout_mid_session_recalibrates_on_return():
 
 
 def test_headset_taken_off_goes_idle_and_wakes_when_put_back_on():
-    cfg = Config()
-    rig = Rig(cfg, seed=8)
-    rig.start_session()
+    rig = _from_the_stand(0.25)
     rig.head.set_worn(False, rig.t)
-    # Gravity takes a couple of seconds to settle on the new orientation.
-    rig.run(cfg.interaction.idle_tilt_s + 3.0)
+    rig.run(2.0 + rig.cfg.imu.spread_window_s + rig.cfg.interaction.idle_still_s)  # 2 s taking it off
     assert rig.state == State.IDLE
     rig.head.set_worn(True, rig.t)
     rig.run(1.0)
@@ -368,3 +366,176 @@ def test_target_sent_once_per_tick_not_per_sample():
 
     assert burst((-40, 12), (-40, -12)) == [("left", "bottom")]  # not left top first
     assert burst((0, -12), (-40, -12)) == []                    # there and back: nothing
+
+
+
+def _from_the_stand(gyro_noise_dps: float, stand_s: float = 15.0, seed: int = 8) -> Rig:
+    """On the stand long enough to learn its noise, then put on and calibrated.
+    gyro_noise_dps: ~0.08 is a quiet Muse, ~0.27 a noisy one (bench/imu)."""
+    cfg = Config()
+    rig = Rig(cfg, head=VirtualHead(seed=seed, worn=False, gyro_noise_dps=gyro_noise_dps))
+    rig.run(stand_s)
+    assert rig.state == State.IDLE
+    assert rig.engine.floor.value() is not None
+    rig.head.set_worn(True, rig.t)
+    rig.run(1.6)
+    rig.run(3.5)
+    assert rig.state == State.ACTIVE
+    return rig
+
+
+@pytest.mark.parametrize("noise", [0.08, 0.27])
+def test_headset_put_back_on_its_stand_goes_idle(noise):
+    rig = _from_the_stand(noise)
+    rig.run(20.0)
+    rig.head.set_worn(False, rig.t)
+    rig.run(2.0 + rig.cfg.imu.spread_window_s + rig.cfg.interaction.idle_still_s)  # 2 s taking it off
+    assert rig.state == State.IDLE
+
+
+@pytest.mark.parametrize("noise", [0.08, 0.27])
+def test_a_visitor_keeping_still_is_not_taken_for_a_headset_put_down(noise):
+    rig = _from_the_stand(noise)
+    rig.run(3 * rig.cfg.interaction.idle_still_s)
+    assert rig.state == State.ACTIVE
+    assert rig.engine.fusion.spread.std() > rig.engine.stand_quiet_dps()
+
+
+def test_a_quiet_headset_is_not_judged_by_a_noisy_ones_floor():
+    """The floor is per headset: E's stand (0.08) must not use A's (0.27)."""
+    rig = _from_the_stand(0.27)
+    noisy = rig.engine.stand_quiet_dps()
+    rig.head.set_worn(False, rig.t)
+    rig.run(20.0)
+    assert rig.state == State.IDLE
+    rig.drop()  # headset swapped on the stand
+    rig.headset, rig.head.gyro_noise = "E", 0.08
+    rig.streaming = True
+    rig.run(0.5)
+    assert rig.engine.stand_quiet_dps() is None  # E's own floor, not learned yet
+    rig.run(15.0)
+    assert rig.engine.stand_quiet_dps() < noisy / 2
+
+
+def test_without_a_learned_stand_noise_a_session_does_not_end_by_itself():
+    rig = Rig(Config(), seed=8)
+    rig.start_session()  # straight from startup: no time on the stand
+    rig.head.set_worn(False, rig.t)
+    rig.run(30.0)
+    assert rig.state == State.ACTIVE
+    assert rig.engine.stand_quiet_dps() is None
+
+
+def _saving_to(path, registry=("A=Muse-1E58", "E=Muse-33D6")) -> Config:
+    cfg = Config()
+    cfg.interaction.stand_noise_file = str(path)
+    cfg.headsets.registry = list(registry)
+    return cfg
+
+
+def _learned_on_the_stand(path, noise: float = 0.27) -> float:
+    """One engine run: headset A idle on its stand, then picked up. Returns its floor."""
+    rig = Rig(_saving_to(path), head=VirtualHead(seed=8, worn=False, gyro_noise_dps=noise))
+    rig.headset = "A"
+    rig.run(15.0)
+    floor = rig.engine.floor.value()
+    rig.head.set_worn(True, rig.t)
+    rig.run(5.0)  # leaving idle saves it
+    assert rig.state == State.ACTIVE
+    return floor
+
+
+def test_stand_noise_is_saved_by_bluetooth_name(tmp_path):
+    path = tmp_path / "stand-noise.json"
+    floor = _learned_on_the_stand(path)
+    saved = json.loads(path.read_text())
+    assert list(saved) == ["Muse-1E58"]
+    assert saved["Muse-1E58"]["dps"] == pytest.approx(floor, abs=1e-3)
+
+
+def test_a_headset_handled_at_startup_still_ends_its_session_on_the_stand(tmp_path):
+    """The engine starts with the headset already picked up: it never idles on
+    the stand, so only the saved stand noise lets the put-down rule work."""
+    path = tmp_path / "stand-noise.json"
+    _learned_on_the_stand(path)
+    rig = Rig(_saving_to(path), head=VirtualHead(seed=9, gyro_noise_dps=0.27))
+    rig.headset = "A"
+    rig.start_session()
+    assert rig.engine.status(rig.t)["stand_floor_from"] == "saved"
+    rig.run(3 * rig.cfg.interaction.idle_still_s)
+    assert rig.state == State.ACTIVE  # a still visitor is not a put-down
+    rig.head.set_worn(False, rig.t)
+    rig.run(2.0 + rig.cfg.imu.spread_window_s + rig.cfg.interaction.idle_still_s)
+    assert rig.state == State.IDLE
+
+
+def test_a_saved_stand_noise_follows_the_headset_not_its_label(tmp_path):
+    path = tmp_path / "stand-noise.json"
+    _learned_on_the_stand(path)
+    relabelled = Rig(_saving_to(path, registry=("B=Muse-1E58",)), seed=9)
+    relabelled.headset = "B"
+    relabelled.run(0.5)
+    assert relabelled.engine.floor.value() is not None
+    other = Rig(_saving_to(path), seed=9)
+    other.headset = "E"
+    other.run(0.5)
+    assert other.engine.floor.value() is None
+
+
+@pytest.mark.parametrize("content", [
+    "not json",
+    '["a list"]',
+    '{"Muse-1E58": {"dps": 0.9}}',  # above the cap: never a stand
+    '{"Muse-1E58": "0.2"}',
+])
+def test_a_bad_stand_noise_file_is_ignored(tmp_path, content):
+    path = tmp_path / "stand-noise.json"
+    path.write_text(content)
+    rig = Rig(_saving_to(path), seed=9)
+    rig.headset = "A"
+    rig.run(0.5)
+    assert rig.engine.floor.value() is None
+
+
+def test_the_tilt_rule_is_off_unless_configured():
+    """A headset left upside down (or a visitor looking far up) is not a
+    put-down by default; idle_tilt_deg > 0 turns the old rule back on."""
+    for tilt_deg, expected in [(0.0, State.ACTIVE), (70.0, State.IDLE)]:
+        cfg = Config()
+        cfg.interaction.idle_tilt_deg = tilt_deg
+        rig = Rig(cfg, seed=8)
+        rig.start_session()  # no stand noise: only tilt could end it
+        rig.head.set_worn(False, rig.t)
+        rig.run(cfg.interaction.idle_tilt_s + 3.0)
+        assert rig.state == expected, tilt_deg
+
+
+@pytest.mark.parametrize("noise", [0.08, 0.27])
+def test_a_headset_handled_on_its_stand_does_not_calibrate_there(noise):
+    """Straightened on the stand: it wakes, but the stillness that follows is
+    the stand's, so it goes back to idle instead of taking the stand pose for
+    "straight ahead". Picked up afterwards, it calibrates on the head."""
+    cfg = Config()
+    rig = Rig(cfg, head=VirtualHead(seed=8, worn=False, gyro_noise_dps=noise))
+    rig.run(15.0)  # stand noise learned
+    rig.head.set_worn(True, rig.t)  # a quick knock: big motion...
+    rig.run(0.3)
+    rig.head.set_worn(False, rig.t)  # ...and back down on the stand
+    assert rig.state == State.CALIBRATING
+    rig.run(8.0)
+    assert rig.state == State.IDLE
+    assert not rig.engine.fusion.calibrated or rig.engine._calib_t is None
+    rig.head.set_worn(True, rig.t)
+    rig.run(1.6 + 3.5)
+    assert rig.state == State.ACTIVE  # calibrated on the head: a head is never that quiet
+
+
+def test_without_stand_noise_a_calibration_on_the_stand_is_still_accepted():
+    """Nothing to compare with yet: keep the old behaviour."""
+    rig = Rig(Config(), head=VirtualHead(seed=8, worn=False))
+    rig.run(0.5)
+    rig.head.set_worn(True, rig.t)
+    rig.run(0.3)
+    rig.head.set_worn(False, rig.t)
+    rig.run(8.0)
+    assert rig.state == State.ACTIVE

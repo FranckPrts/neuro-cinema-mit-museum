@@ -227,10 +227,18 @@ the gyro bias came from, and three buttons:
   the first 2 s of stillness, wherever the visitor is looking then. Press it
   when the height looks off.
 - **Headset is on its stand**: the engine goes idle. It notices by itself when
-  the headset is tilted more than 70° from how it was worn for 3 s, or
-  completely still (motion below 0.6 °/s) for 20 s; the card shows both
-  numbers live. While idle and still it learns the gyro bias ("On the stand":
-  5 s minimum, 10 s better), and the next calibration starts from it.
+  the headset is as quiet as a stand for 10 s: gyro standard deviation over
+  2 s below 1.6x that headset's own noise on the stand (learned while idle,
+  10 s minimum; headsets differ several-fold, about 0.08 to 0.3 °/s, and a
+  head stays above 2x). Each headset's stand noise is saved in
+  `run/stand-noise.json` (by Bluetooth name) and reused after a restart, so a
+  headset only needs to sit idle on its stand for 10 s once; it is relearned
+  each time it idles there. Until then a session does not end by itself: use
+  this button. There is no tilt rule by default, as a headset left in an odd
+  position made it brittle (`idle_tilt_deg` turns it back on). The card shows
+  the numbers live, and whether the stand noise is saved or learned now.
+  While idle and still it learns the gyro bias ("On the stand": 5 s minimum,
+  10 s better), and the next calibration starts from it.
 - **Re-centre**: the visitor faces the middle screen; this resets the
   left/right drift, like a head shake.
 
@@ -289,7 +297,7 @@ the default.
 |---|---|---|
 | `disconnected` | no data from the headset | data returns (to `calibrating` if a visitor was mid-session, otherwise `idle`) |
 | `idle` | headset not worn (attract mode) | strong motion (someone picks it up), or `/cmd/start` |
-| `calibrating` | "look at the middle screen and keep still" | 2 s of stillness |
+| `calibrating` | "look at the middle screen and keep still" | 2 s of stillness (→ `active`); back to `idle` if that stillness was as quiet as the headset's stand (handled on the stand, then left there) |
 | `active` | tracking: `/target` and `/dwell` update | nod (`selected`), shake (`resetting`), headset off (`idle`) |
 | `selected` | a choice was made; target frozen | after 2 s, back to `active` |
 | `resetting` | shake seen; waiting for the head to settle | still for 0.3 s (or 3 s), yaw zeroed, `active` |
@@ -391,7 +399,8 @@ second, so a TouchDesigner that starts after the engine catches up by itself.
 | muselsl crashes or stalls | same; its output is in the engine log as `muselsl:` lines |
 | Repeated failures (5) | `/nc/status/error stream_unrecoverable` (show "call staff"), optional `muse.escalation_command` (e.g. restart Bluetooth), retries continue |
 | Engine crashes | muselsl notices its parent is gone and exits, freeing the headset; on restart, a leftover muselsl in `run/muselsl.pid` is stopped |
-| Headset taken off | no motion for 20 s or tilted > 70° for 3 s → `idle`; picking it up starts calibration |
+| Headset taken off | as quiet as on its stand (gyro std < 1.6x its stand noise) for 10 s → `idle`; picking it up starts calibration |
+| Headset knocked or straightened on its stand | starts calibration, but it settles as quiet as the stand → back to `idle`, so the stand pose is never taken for "straight ahead" (needs the stand noise, saved per headset) |
 
 Restarting the engine itself after a crash, starting at login and nightly
 reboots are handled by the operating system (milestone A5, once the host OS is
@@ -406,9 +415,11 @@ ever written to disk.
 - [ ] Shake reset lands within a few degrees of 0
 - [ ] Time from putting the headset on to first selection
 - [ ] Tall and short visitors, glasses, long hair, loose fit
+- [ ] Each headset sat idle on its stand for 10 s once (status page: "Stand
+      noise" shows a value, not "learning")
 - [ ] `idle` triggers when the headset is put down, and not while a visitor
-      watches still (tune `idle_gyro_range_dps` using `motion` in nc-monitor
-      or the status page's put-down check)
+      watches still (tune `idle_floor_factor` with the status page's
+      put-down check and stand noise, per headset)
 - [ ] Calibrations log `from idle`: the headset rests on its stand, switched
       on, at least 10 s before the next visitor
 - [ ] Recovery: headset switched off and on, out of range and back, muselsl killed, engine killed

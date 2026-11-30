@@ -128,6 +128,77 @@ class Stillness:
         return max(a) - min(a) < self.acc_range_g
 
 
+class GyroSpread:
+    """Largest per-axis standard deviation of the gyro over a window, deg/s.
+
+    Tells "lying on the stand" from "worn by a very still visitor": a stand
+    sits at the sensor's noise floor (about 0.2-0.35 deg/s on a Muse), a head
+    never does (0.57 deg/s at its stillest in bench/imu recordings). Unlike a
+    peak-to-peak range, one noisy sample barely moves it.
+    """
+
+    def __init__(self, window_s: float):
+        self.window_s = window_s
+        self._t: deque[float] = deque()
+        self._w: deque[np.ndarray] = deque()
+
+    def clear(self) -> None:
+        self._t.clear()
+        self._w.clear()
+
+    def add(self, t: float, w: np.ndarray) -> None:
+        self._t.append(t)
+        self._w.append(w)
+        while self._t[0] < t - self.window_s:
+            self._t.popleft()
+            self._w.popleft()
+
+    def std(self) -> float | None:
+        if len(self._t) < 10 or self._t[-1] - self._t[0] < 0.8 * self.window_s:
+            return None
+        return float(np.array(self._w).std(axis=0).max())
+
+
+class NoiseFloor:
+    """One headset's gyro spread (`GyroSpread.std`) lying still on its stand:
+    the median of recent values, sampled every `every_s`.
+
+    Headsets differ several-fold (about 0.08 deg/s on one Muse, 0.27 on
+    another), so "as quiet as a stand" is judged against each one's own floor.
+    """
+
+    def __init__(self, min_s: float, keep_s: float = 120.0, every_s: float = 0.5,
+                 saved: float | None = None):
+        """`saved`: the floor from an earlier run, used until `min_s` of stand
+        time is seen in this one."""
+        self.saved = saved
+        self.min_n = max(1, round(min_s / every_s))
+        self.every_s = every_s
+        self._values: deque[float] = deque(maxlen=max(self.min_n, round(keep_s / every_s)))
+        self._next = -float("inf")
+
+    def add(self, t: float, spread: float) -> None:
+        if t >= self._next:
+            self._next = t + self.every_s
+            self._values.append(spread)
+
+    @property
+    def learned_s(self) -> float:
+        return len(self._values) * self.every_s
+
+    @property
+    def learned(self) -> bool:
+        """Enough stand time seen in this run."""
+        return len(self._values) >= self.min_n
+
+    def value(self) -> float | None:
+        """The floor, deg/s: learned in this run once `min_s` of stand time has
+        been seen, else the saved one (None if neither)."""
+        if not self.learned:
+            return self.saved
+        return float(np.median(self._values))
+
+
 class Calibrator:
     """Collects a continuous still period and averages gyro (bias) and acc (gravity)."""
 
@@ -179,6 +250,8 @@ class Fusion:
         self.cfg = cfg
         self._forward_axis = np.array(_AXES[cfg.forward_axis])
         self.stillness = Stillness(cfg.still_window_s, cfg.still_gyro_range_dps, cfg.still_acc_range_g)
+        # For the engine's "put down" check (not worn): see InteractionConfig.
+        self.spread = GyroSpread(cfg.spread_window_s)
         # Set by the engine while the headset is not worn (IDLE): learn the
         # gyro bias whenever it is still.
         self.learn_idle_bias = False
@@ -209,6 +282,7 @@ class Fusion:
         self._t_gyro: float | None = None
         self._t_acc: float | None = None
         self.stillness.clear()
+        self.spread.clear()
 
     # --- updates -----------------------------------------------------------
 
@@ -227,6 +301,7 @@ class Fusion:
         self.last_gyro = w
         self._count_clipping(t, w)
         self.stillness.add_gyro(t, w)
+        self.spread.add(t, w)
         self._track_gyro(w, dt)
         if dt is None or dt > MAX_DT_S:
             return

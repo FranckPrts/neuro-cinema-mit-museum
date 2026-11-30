@@ -52,6 +52,8 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--top-pitch", type=float, default=15.0, help="top targets, degrees above the calibration gaze")
     p.add_argument("--bottom-pitch", type=float, default=-15.0, help="bottom targets (negative = below)")
     p.add_argument("--stand-s", type=float, help="time on the stand at the start (default 120, 20 with --quick)")
+    p.add_argument("--still-s", type=float, default=0.0,
+                   help="worn and as still as possible this long, after free looking (default 0 = none)")
     p.add_argument("--off-s", type=float, help="time back on the stand at the end (default 20, 10 with --quick)")
     p.add_argument("--quick", action="store_true", help="short protocol (about 2 minutes) for a dry run")
     p.add_argument("--no-voice", action="store_true", help="do not speak the prompts (macOS `say`)")
@@ -144,7 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     layout = protocol.Layout(*yaws, top_pitch_deg=args.top_pitch, bottom_pitch_deg=args.bottom_pitch)
     if args.stand_s is None:
         args.stand_s = 20.0 if args.quick else 120.0
-    steps = protocol.build(layout, stand_s=args.stand_s, quick=args.quick, off_s=args.off_s)
+    steps = protocol.build(layout, stand_s=args.stand_s, quick=args.quick, off_s=args.off_s,
+                           still_s=args.still_s)
 
     kind = "muse_direct" if args.fake_headset else (
         args.source or (cfg.source.kind if cfg.source.kind in ("muse", "muse_direct") else "muse"))
@@ -183,7 +186,7 @@ def main(argv: list[str] | None = None) -> int:
         "source": kind,
         "headset": source.headset_id(),
         "simulated": args.fake_headset,
-        "protocol": {"version": 1, "quick": args.quick, "stand_s": args.stand_s, "off_s": args.off_s,
+        "protocol": {"version": 1, "quick": args.quick, "stand_s": args.stand_s, "off_s": args.off_s, "still_s": args.still_s,
                      "prompt_every_s": protocol.PROMPT_EVERY_S},
         "layout": asdict(layout),
         "config_files": [str(p) for p in paths],

@@ -242,6 +242,20 @@
       "problemMatcher": []
     },
     {
+      "label": "IMU record: stand + keep still while worn (put-down threshold)",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "imu: record still"],
+      "problemMatcher": []
+    },
+    {
+      "label": "imu: record still",
+      "hide": true,
+      "type": "shell",
+      "command": "python bench/imu/record.py --participant still-${input:imuHeadset} --source muse_direct --headset ${input:imuHeadset} --quick --stand-s 60 --still-s 60 --off-s 90",
+      "presentation": { "panel": "dedicated", "group": "imu-rec", "reveal": "always", "focus": true, "clear": true },
+      "problemMatcher": []
+    },
+    {
       "label": "imu: record good",
       "hide": true,
       "type": "shell",
@@ -282,7 +296,7 @@
       "id": "imuHeadset",
       "type": "pickString",
       "description": "Headset to record (label from [headsets] registry in config/local.toml)",
-      "options": ["A", "B", "C"],
+      "options": ["A", "B", "C", "D", "E"],
       "default": "A"
     }
   ]

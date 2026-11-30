@@ -7,6 +7,8 @@ About 6 minutes (`quick` is about 2 minutes, for a dry run):
   targets   face one of the six targets, prompted every 5 s (ground truth for yaw and pitch)
   gestures  face a target and nod (a selection), or face the middle and shake (a reset)
   free      look around freely, no nods or shakes (false gestures, drift)
+  still     (`--still-s`, off by default) worn, as still as possible: the
+            quietest a head gets, against the stand's noise ("put down" check)
   check     face the middle screen (yaw drift after free looking)
   off       take the headset off and put it back on its stand (`--off-s` long,
             to see it settle)
@@ -66,8 +68,9 @@ class Layout:
 
 
 def build(layout: Layout, stand_s: float = 120.0, quick: bool = False,
-          off_s: float | None = None) -> list[Step]:
-    """`off_s`: time back on the stand at the end (default 20 s, 10 s with `quick`)."""
+          off_s: float | None = None, still_s: float = 0.0) -> list[Step]:
+    """`off_s`: time back on the stand at the end (default 20 s, 10 s with `quick`).
+    `still_s`: a phase worn and as still as possible, after free looking (0 = none)."""
     steps: list[Step] = []
     t = 0.0
 
@@ -99,6 +102,8 @@ def build(layout: Layout, stand_s: float = 120.0, quick: bool = False,
     for _ in range(shakes):
         prompt("shake", "face the middle, and shake your head", "middle", "")
     phase("free", "Look around freely for a minute. No nods, no shakes.", 20.0 if quick else 60.0)
+    if still_s > 0:
+        phase("still", "Face the middle screen and keep as still as you can. Do not talk.", still_s)
     prompt("face", "middle top", "middle", "top")
     if off_s is None:
         off_s = 10.0 if quick else 20.0

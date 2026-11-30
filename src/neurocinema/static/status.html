@@ -214,14 +214,24 @@ function renderEngine(e) {
     : "no gyro bias learned yet", enough ? "ok-text" : "");
   if (tracking) {
     fact(dl, "Head", `yaw ${e.yaw_deg}°, pitch ${e.pitch_deg}°`);
-    const motion = e.motion_dps === null ? "–" : `${e.motion_dps} °/s`;
+    const spread = e.spread_dps === null ? "–" : `${e.spread_dps} °/s`;
+    const below = e.put_down_spread_dps === null
+      ? "stand noise not learned yet, so it will not end by itself"
+      : `put down if below ${e.put_down_spread_dps} °/s for ${e.put_down_after_s} s`;
     fact(dl, "Put-down check",
-         `motion ${motion} (put down if below ${e.put_down_motion_dps} °/s for ${e.put_down_after_s} s` +
+         `gyro spread ${spread} (${below}` +
          (e.dead_still_s !== null ? `: ${Math.round(e.dead_still_s)} s so far` : "") +
-         `); tilt ${e.tilt_deg ?? "–"}° (put down above ${e.put_down_tilt_deg}°)`);
+         `); tilt ${e.tilt_deg ?? "–"}°` +
+         (e.put_down_tilt_deg > 0 ? ` (put down above ${e.put_down_tilt_deg}°)` : ""));
   } else if (e.motion_dps !== null) {
-    fact(dl, "Motion", `${e.motion_dps} °/s`);
+    fact(dl, "Motion", `${e.motion_dps} °/s` +
+         (e.spread_dps !== null ? `, gyro spread ${e.spread_dps} °/s` : ""));
   }
+  fact(dl, "Stand noise", e.stand_floor_dps !== null
+    ? (e.stand_floor_from === "saved"
+        ? `${e.stand_floor_dps} °/s on the stand (saved from an earlier run; relearning: ${e.stand_floor_s} of ${e.stand_floor_needed_s} s); put down below ${e.put_down_spread_dps} °/s`
+        : `${e.stand_floor_dps} °/s on the stand (learned now, over ${e.stand_floor_s} s; saved for later runs); put down below ${e.put_down_spread_dps} °/s`)
+    : `learning: ${e.stand_floor_s} of ${e.stand_floor_needed_s} s still on the stand (until then a session does not end by itself)`);
 
   $("calibrate").disabled = !e.connected;
   $("putdown").disabled = !e.connected || e.state === "idle";
