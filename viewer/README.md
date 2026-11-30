@@ -62,6 +62,13 @@ the page always shows what the engine uses (also after a switch from
 TouchDesigner or the simulator's `s`). "reload" asks the engine to re-read the
 file. The ranges of the active setup are listed below the dropdown.
 
+**Gaze line**: from the engine's `/nc/gaze` (wall, x across its screen,
+angle), a vertical line from floor to ceiling on the wall faced, where the
+gaze falls left/right; white for the IMU, gold for the camera
+(`/nc/cam/gaze`). It is drawn from what the engine sends, not from the pose,
+so it shows what TouchDesigner receives. The panel's "gaze wall" row shows the
+same values; the line disappears 1 s after the messages stop.
+
 Press `v` to toggle the visitor's own view. Reload the page after editing the
 target angles. Room: 16.5 x 16.5 ft, visitor centred on one edge, 2 ft in,
 yaw 0 straight across the room. Ceiling (10 ft) and eye height (1.6 m) are

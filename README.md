@@ -346,6 +346,7 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 | `/nc/dwell` | 0.0 to 1.0 | 30 Hz in `active`; reaches 1.0 when a nod would be accepted |
 | `/nc/calibration` | 0.0 to 1.0 | 30 Hz in `calibrating` |
 | `/nc/pose` | yaw, pitch, roll (degrees) | 30 Hz while tracking. + = right / up / right ear down |
+| `/nc/gaze` | wall (int: 0 left, 1 front = middle screen, 2 right, 3 back), x (0.0 to 1.0 across that wall's screen, left to right as seen facing the wall: the left wall runs back to front, the right wall front to back), angle (degrees, -180 to 180: yaw from the middle screen's calibration point, + = right) | with each `/nc/pose`. Where the gaze falls left/right, worked out from the room file (`[targets] room`); pitch does not change it (looking down still gives the wall in front). `angle` is the pose yaw wrapped, for a receiver that ignores the walls |
 | `/nc/event` | name [args] | `engine_started`, `engine_stopped`, `calibrated`, `calibration_slow`, `nod`, `shake`, `reset`, `selected <col> <row>`, `nod_ignored <watching\|no_target\|dwell>`, `setup <name>` |
 | `/nc/calib/imu` | backend, bias_source (`idle` `worn` `vqf` `none`), bias_dps (float), since_s (float, -1 = not calibrated), yaw_corrected_deg (float: re-anchoring + shake resets since calibration; large = drift), clipped (int: gyro samples at full scale since calibration) | on calibration, `/cmd/snapshot`, and every 5 s |
 | `/nc/calib/room` | from_room (0/1), room_hash (string), left, middle, right screen centre yaws, then column bounds lo, left\|middle, middle\|right, hi (degrees) | same |
@@ -360,6 +361,7 @@ Camera, re-published by the engine on the same port (only while the camera bench
 | `/nc/cam/selected` | column, row | when a dwell selects (not while watching) |
 | `/nc/cam/dwell` | 0.0 to 1.0 | every camera frame while a target is highlighted |
 | `/nc/cam/pose` | yaw, pitch, roll (degrees, roll = 0) | every camera frame while someone is aiming |
+| `/nc/cam/gaze` | wall, x, angle, as `/nc/gaze` | after each `/nc/cam/pose` |
 | `/nc/cam/event` | name [args] | `camera_connected`, `camera_lost` (nothing for `camera.stale_after_s`, 3 s), `selected <col> <row>`, `selected_ignored watching` |
 | `/nc/cam/calib` | x y z, aim x y z (room frame, m), bearing, tilt (deg), eye_height (m), split, pitch_offset | on change, and every 5 s (for the viewer) |
 
@@ -377,7 +379,7 @@ TouchDesigner → engine (default `127.0.0.1:7001`):
 | `/nc/cmd/setup` [name] | switch selection setup (sends `/nc/target none none`, then re-classifies; yaw and calibration are kept). Unknown name: a warning, no change. No name: re-read `config/selection_setups.toml` and re-apply the active setup |
 
 TouchDesigner tips: string messages (`/state`, `/target`, `/event`) need an
-**OSC In DAT**; numeric ones (`/pose`, `/dwell`, `/calibration`, `/status`)
+**OSC In DAT**; numeric ones (`/pose`, `/gaze`, `/dwell`, `/calibration`, `/status`)
 work well in an **OSC In CHOP**. `/state`, `/phase` and `/target` repeat every
 second, so a TouchDesigner that starts after the engine catches up by itself.
 

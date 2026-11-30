@@ -131,6 +131,44 @@ def hit(cfg: dict, yaw_deg: float, pitch_deg: float = 0.0) -> dict:
     return out
 
 
+# Index of each wall in /nc/gaze: left to right as the visitor turns from the
+# left screen to the right one, then the (bare) back wall.
+WALL_INDEX = {"left": 0, "front": 1, "right": 2, "back": 3}
+
+
+def wrap_deg(a: float) -> float:
+    """An angle in [-180, 180)."""
+    return (a + 180.0) % 360.0 - 180.0
+
+
+@dataclass(frozen=True)
+class WallGaze:
+    """Where the gaze falls left/right, wall by wall (what /nc/gaze sends).
+
+    wall: the wall faced (WALL_INDEX). x: across that wall's screen, 0 = its
+    left edge, 1 = its right edge, as seen facing the wall from inside (the
+    left wall runs back to front, the right wall front to back), clamped to
+    0..1. u_m: the same in metres from the wall's left corner. angle_deg: the
+    yaw itself, wrapped to [-180, 180), 0 = the middle screen's calibration
+    point, + = right.
+    """
+
+    wall: str
+    index: int
+    x: float
+    u_m: float
+    angle_deg: float
+
+
+def wall_gaze(cfg: dict, yaw_deg: float) -> WallGaze:
+    """The wall the yaw faces and where across it, whatever the pitch: walls are
+    vertical, so a ray's left/right position on a wall depends on its yaw only.
+    Floor and ceiling never come in; the gaze always belongs to a wall."""
+    yaw = wrap_deg(yaw_deg)
+    h = hit(cfg, yaw, 0.0)  # level ray: always meets a wall
+    return WallGaze(h["surface"], WALL_INDEX[h["surface"]], min(1.0, max(0.0, h["su"])), h["u"], yaw)
+
+
 @dataclass(frozen=True)
 class ScreenLayout:
     """Yaw of each screen, degrees, as seen from the visitor's eyes (+ = right).

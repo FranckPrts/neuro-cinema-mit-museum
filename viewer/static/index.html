@@ -88,6 +88,7 @@
   <div id="setupranges"></div>
   <div class="row"><span class="k">target</span><span id="target">-</span></div>
   <div class="row"><span class="k">yaw pitch roll</span><span id="pose">-</span></div>
+  <div class="row"><span class="k">gaze wall</span><span id="gaze">-</span></div>
   <div class="row"><span class="k" id="barlabel">dwell</span><span id="barval"></span></div>
   <div class="bar"><div id="bar"></div></div>
   <div id="vs" hidden>
@@ -401,16 +402,52 @@ const camHit = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 8), new THREE.M
 camHit.visible = false;
 scene.add(camHit);
 
+// /nc/gaze and /nc/cam/gaze: wall index, x across that wall's screen (0..1,
+// left to right facing the wall), angle. Drawn as a vertical line, floor to
+// ceiling, on that wall. Walls as in room.py walls(), in the scene frame
+// (the room frame moved by the visitor's position): origin = bottom-left
+// corner seen from inside, u = the wall's left-to-right direction.
+const WALL_NAMES = ["left", "front", "right", "back"];  // room.WALL_INDEX
+const WALLS = (() => {
+  const hw = ROOM_W / 2, hd = ROOM_D / 2;
+  return {
+    front: { o: [-hw, -hd], u: [1, 0], w: ROOM_W },
+    right: { o: [hw, -hd], u: [0, 1], w: ROOM_D },
+    back: { o: [hw, hd], u: [-1, 0], w: ROOM_W },
+    left: { o: [-hw, hd], u: [0, -1], w: ROOM_D },
+  };
+})();
+const INSET = conf.room.screens.inset_m;
+function gazeLinePosition(index, x) {
+  const w = WALLS[WALL_NAMES[index]];
+  if (!w) return null;
+  const s = INSET + x * (w.w - 2 * INSET);
+  // 1 cm in front of the wall, so it is not hidden in the wall's plane.
+  const inward = [-w.u[1], w.u[0]];  // the wall's normal, into the room
+  return new THREE.Vector3(w.o[0] + w.u[0] * s + inward[0] * 0.01, CEILING / 2,
+    w.o[1] + w.u[1] * s + inward[1] * 0.01);
+}
+function gazeLine(color) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(0.025, CEILING, 0.025),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 }));
+  m.visible = false;
+  scene.add(m);
+  return m;
+}
+const gazeLineImu = gazeLine(PAL.paper);
+const gazeLineCam = gazeLine(CAM_COLOR);
+
 // Gaze cone projected onto the screens (see gaze_projection.js). Room-frame
 // origin = floor point under the visitor's eyes.
 const projection = new GazeProjection(scene, conf.room, new THREE.Vector3(VISITOR.x, 0, VISITOR.z), params);
 
 // --- live state -----------------------------------------------------------
 const S = { yaw: 0, pitch: 0, roll: 0, state: "-", target: null, dwell: 0, calibration: 0,
-  lastBeat: 0, lastMsg: 0, selected: null, selectedAt: -1e9, flashAt: -1e9, lastHeadset: -1e9, lastPose: -1e9 };
+  lastBeat: 0, lastMsg: 0, selected: null, selectedAt: -1e9, flashAt: -1e9, lastHeadset: -1e9, lastPose: -1e9,
+  gaze: null, lastGaze: -1e9 };
 // The camera bench (/nc/cam/*), and how often it agrees with the IMU.
 const C = { yaw: 0, pitch: 0, target: null, dwell: 0, state: "-", lastPose: -1e9, lastMsg: -1e9,
-  selected: null, selectedAt: -1e9 };
+  selected: null, selectedAt: -1e9, gaze: null, lastGaze: -1e9 };
 const V = { both: 0, agree: 0, diffSince: null, counted: false, count: 0, last: performance.now() };
 let viewFollows = "imu";
 addEventListener("keydown", (e) => {
@@ -434,6 +471,8 @@ function onMessage(a, v) {
   switch (a) {
     case "pose": [S.yaw, S.pitch, S.roll] = v.map(Number); S.lastPose = performance.now(); break;
     case "cam/pose": [C.yaw, C.pitch] = v.map(Number); C.lastPose = C.lastMsg = performance.now(); break;
+    case "gaze": S.gaze = v.map(Number); S.lastGaze = performance.now(); break;
+    case "cam/gaze": C.gaze = v.map(Number); C.lastGaze = performance.now(); break;
     case "cam/target":
       C.target = v[0] === "none" ? null : (v[1] === "none" ? v[0] : `${v[0]}/${v[1]}`);
       C.lastMsg = performance.now(); break;
@@ -738,6 +777,15 @@ function frame() {
     $("agree").className = "";
   }
   $("disagree").textContent = String(V.count);
+
+  // Gaze lines (/gaze, /cam/gaze): hidden when the stream stops.
+  for (const [line, G] of [[gazeLineImu, S], [gazeLineCam, C]]) {
+    const p = G.gaze && now - G.lastGaze < 1000 ? gazeLinePosition(G.gaze[0], G.gaze[1]) : null;
+    if (p) line.position.copy(p);
+    line.visible = p !== null;
+  }
+  $("gaze").textContent = S.gaze && now - S.lastGaze < 1000
+    ? `${WALL_NAMES[S.gaze[0]] ?? S.gaze[0]} x ${S.gaze[1].toFixed(2)} · ${S.gaze[2].toFixed(1)}°` : "-";
   stepCheck(now, imuLive, camLive);
 
   // HUD

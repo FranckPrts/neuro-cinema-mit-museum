@@ -139,8 +139,10 @@ def main(argv: list[str] | None = None) -> int:
     camera = None
     if cfg.camera.enabled:
         from .camera import CameraRelay
+        from .engine import gaze_room
 
-        camera = CameraRelay(out, cfg.osc.prefix, cfg.camera.stale_after_s, watch=watch)
+        camera = CameraRelay(out, cfg.osc.prefix, cfg.camera.stale_after_s, watch=watch,
+                             room=gaze_room(cfg.targets))
         try:
             camera.listen(cfg.camera.listen_host, cfg.camera.listen_port)
         except OSError as e:

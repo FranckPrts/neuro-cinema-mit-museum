@@ -21,9 +21,10 @@ from typing import Protocol
 
 import numpy as np
 
-from .config import Config
+from .config import Config, ConfigError, TargetsConfig, room_path
 from .fusion import CalibrationError, Calibrator, make_fusion
 from .gestures import Gesture, OscillationDetector
+from .room import RoomError, load_room, wall_gaze
 from .samples import ImuSample
 from .setups import SelectionSetup, SetupError, load_setups, startup_name
 from .targets import Target, TargetTracker
@@ -59,6 +60,23 @@ class Output(Protocol):
     def send(self, address: str, *args: object) -> None: ...
 
 
+def gaze_room(t: TargetsConfig) -> dict:
+    """The room /gaze is worked out in: the room file `t` picks (also with
+    from_room = false, where the screens' yaws come from [targets] instead),
+    else the default room, with a warning."""
+    try:
+        return load_room(room_path(t))
+    except (ConfigError, RoomError) as e:
+        log.warning("gaze: %s; using the default room", e)
+        return load_room(None)
+
+
+def gaze_args(room: dict, yaw_deg: float) -> tuple[int, float, float]:
+    """/gaze wall_index x angle_deg (see room.wall_gaze)."""
+    g = wall_gaze(room, yaw_deg)
+    return g.index, round(g.x, 4), round(g.angle_deg, 2)
+
+
 class Engine:
     def __init__(self, cfg: Config, out: Output, setups: dict[str, SelectionSetup] | None = None):
         """`setups`: the selection setups (default: loaded from targets.setups_file)."""
@@ -73,6 +91,7 @@ class Engine:
         self.nod = OscillationDetector("nod", cfg.gestures.nod)
         self.shake = OscillationDetector("shake", cfg.gestures.shake)
         self.calibrator = Calibrator(cfg.calibration.still_s)
+        self.room = gaze_room(cfg.targets)  # for /gaze
         self.phase = Phase(cfg.interaction.start_phase)
         self.state = State.DISCONNECTED
         self.state_since = 0.0
@@ -404,6 +423,7 @@ class Engine:
         if self.state in _TRACKING:
             f = self.fusion
             self.out.send(f"{self.p}/pose", round(f.yaw_deg, 2), round(f.pitch_deg, 2), round(f.roll_deg, 2))
+            self.out.send(f"{self.p}/gaze", *gaze_args(self.room, f.yaw_deg))
         if self.state == State.ACTIVE:
             dwell = self.targets.dwell(now) / max(self.cfg.interaction.min_dwell_s, 1e-6)
             self.out.send(f"{self.p}/dwell", round(min(1.0, dwell), 3))

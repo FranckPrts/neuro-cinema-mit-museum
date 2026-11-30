@@ -13,9 +13,13 @@ import time
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_server import BlockingOSCUDPServer
 
-CONTINUOUS = ("pose", "dwell", "calibration", "status", "status/stream", "heartbeat")
+from .room import WALL_INDEX
+
+CONTINUOUS = ("pose", "gaze", "dwell", "calibration", "status", "status/stream", "heartbeat")
 # Re-sent every second by the snapshot; only print them when they change.
 SNAPSHOT = ("state", "phase", "target", "setup")
+# /gaze wall index -> name.
+WALLS = tuple(sorted(WALL_INDEX, key=WALL_INDEX.get))
 
 
 class Monitor:
@@ -60,6 +64,10 @@ class Monitor:
         if "pose" in self.live:
             y, p, r = self.live["pose"]
             parts.append(f"yaw {y:+6.1f}  pitch {p:+6.1f}  roll {r:+5.1f}")
+        if "gaze" in self.live:
+            wall, x, _ = self.live["gaze"]
+            name = WALLS[int(wall)] if 0 <= int(wall) < len(WALLS) else str(wall)
+            parts.append(f"{name} x {float(x):.2f}")
         if "dwell" in self.live:
             d = float(self.live["dwell"][0])
             parts.append("dwell " + "#" * int(d * 10) + "." * (10 - int(d * 10)))

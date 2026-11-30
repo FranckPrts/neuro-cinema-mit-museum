@@ -14,7 +14,10 @@ own outputs, with these changes:
     /nc/cam/selected is dropped, /nc/cam/event selected becomes
     /nc/cam/event selected_ignored watching, and /nc/cam/state selected is
     sent as active;
-  - the bench's legacy /nc/cam/aim, /highlight and /select are dropped.
+  - the bench's legacy /nc/cam/aim, /highlight and /select are dropped;
+  - each /nc/cam/pose is followed by /nc/cam/gaze wall_index x angle_deg,
+    worked out by the engine as /nc/gaze is (the camera's yaw is already in
+    the room frame: 0 = straight at the middle screen).
 """
 
 from __future__ import annotations
@@ -28,7 +31,7 @@ from collections.abc import Callable
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_server import BlockingOSCUDPServer
 
-from .engine import Output
+from .engine import Output, gaze_args
 from .oscwatch import CAM, OscWatch
 
 log = logging.getLogger(__name__)
@@ -39,8 +42,11 @@ FORWARD = ("state", "target", "dwell", "selected", "pose", "event", "calib")
 
 class CameraRelay:
     def __init__(self, out: Output, prefix: str, stale_after_s: float,
-                 clock: Callable[[], float] = time.monotonic, watch: OscWatch | None = None):
+                 clock: Callable[[], float] = time.monotonic, watch: OscWatch | None = None,
+                 room: dict | None = None):
+        """`room`: the room for /cam/gaze (None: no /cam/gaze)."""
         self.out = out
+        self.room = room
         self.watch = watch
         self.cam = prefix.rstrip("/") + "/cam/"
         self.stale_after_s = stale_after_s
@@ -121,6 +127,12 @@ class CameraRelay:
             if name == "state" and args and args[0] == "selected":
                 args = ("active",)
         self._send(name, *args)
+        if name == "pose" and self.room is not None and args:
+            try:
+                yaw = float(args[0])
+            except (TypeError, ValueError):
+                return
+            self._send("gaze", *gaze_args(self.room, yaw))
 
     def _lose(self, why: str) -> None:
         self.connected = False
