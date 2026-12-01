@@ -17,7 +17,7 @@ simulator keys:
   arrows / a d w x   turn left/right, look up/down
   1 2 3              face left / middle / right column (active setup's centres)
   s                  next selection setup
-  t b                look at top / bottom half
+  t b                look up / down (top / bottom half with targets.areas = "split")
   0                  look straight ahead (calibration pose)
   n                  nod (confirm)
   h                  head shake (reset)

@@ -224,7 +224,9 @@ function wallRange(yawDeg) {
 // Same rules as TargetTracker: each column has the yaw range of the active
 // selection setup (config/selection_setups.toml, or the built-in one from the
 // room / the three yaws); neighbouring ranges may overlap, drawn as
-// overlapping strips. Rows split at split_pitch_deg, limited by max_pitch_deg.
+// overlapping strips. With areas "full" (default) a column is one full-height
+// region; with "split" (parked) rows split at split_pitch_deg. Either way
+// limited to max_pitch_deg from split_pitch_deg.
 // The screens' own centres (for the room check) do not depend on the setup.
 const screenCentres = { left: cfg.left_yaw_deg, middle: cfg.middle_yaw_deg, right: cfg.right_yaw_deg };
 const COLUMNS = ["left", "middle", "right"];
@@ -287,22 +289,25 @@ function buildRegions(setup) {
   for (const k of Object.keys(camRegions)) delete camRegions[k];
   activeSetup = setup;
   const split = setup.split_pitch_deg, mx = setup.max_pitch_deg;
-  const rowPitch = { top: [split, split + mx], bottom: [split - mx, split] };
+  // Region key = what /target says: "left" (full height) or "left/top".
+  const rowPitch = setup.areas === "split" ? { top: [split, split + mx], bottom: [split - mx, split] }
+    : { "": [split - mx, split + mx] };
   for (const col of COLUMNS) {
     const [y0, y1] = setup.ranges[col];
     for (const [row, [p0, p1]] of Object.entries(rowPitch)) {
+      const key = row ? `${col}/${row}` : col;
       const mesh = new THREE.Mesh(wallStrip(y0, y1, p0, p1), new THREE.MeshBasicMaterial({ color: COL_COLOR[col],
         transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
       regionGroup.add(mesh);
-      regions[`${col}/${row}`] = mesh;
+      regions[key] = mesh;
       // A whole column when the camera has no rows, e.g. in head mode.
       const cam = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ color: 0xe0b25c, transparent: true,
         opacity: 0, side: THREE.DoubleSide, depthWrite: false, wireframe: true }));
       regionGroup.add(cam);
-      camRegions[`${col}/${row}`] = cam;
+      camRegions[key] = cam;
       const mid = (y0 + y1) / 2, r = wallRange(mid) * 0.95, h = dir(mid);
       const ly = Math.min(CEILING - 0.2, Math.max(0.2, EYE + r * Math.tan(((p0 + p1) / 2) * D2R)));
-      const l = label(`${col} ${row}`, COL_COLOR[col]);
+      const l = label(row ? `${col} ${row}` : col, COL_COLOR[col]);
       l.position.set(VISITOR.x + h.x * r, ly, VISITOR.z + h.z * r);
       regionGroup.add(l);
     }
@@ -488,15 +493,16 @@ function onMessage(a, v) {
       S.state = v[0]; $("state").textContent = v[0]; break;
     case "phase": $("phase").textContent = v[0]; break;
     case "target": {
-      const t = v[0] === "none" || v[1] === "none" ? null : `${v[0]}/${v[1]}`;
+      // row "none" = a full-height column (areas "full"); column "none" = no target.
+      const t = v[0] === "none" ? null : (v[1] === "none" ? v[0] : `${v[0]}/${v[1]}`);
       S.target = t; $("target").textContent = t ?? "none"; break;
     }
     case "selected":
-      S.selected = `${v[0]}/${v[1]}`; S.selectedAt = performance.now(); break;
+      S.selected = v[1] === "none" ? v[0] : `${v[0]}/${v[1]}`; S.selectedAt = performance.now(); break;
     case "event":
       logLine(v.join(" "));
       if (["confirm", "recenter", "calibrated", "reset"].includes(v[0])) S.flashAt = performance.now();
-      if (v[0] === "selected") { S.selected = `${v[1]}/${v[2]}`; S.selectedAt = performance.now(); }
+      if (v[0] === "selected") { S.selected = v[2] === "none" ? v[1] : `${v[1]}/${v[2]}`; S.selectedAt = performance.now(); }
       break;
     case "calib/imu": onCalibImu(v); break;
     case "calib/room": onCalibRoom(v); break;
@@ -523,12 +529,13 @@ function onMessage(a, v) {
 function setupFromOsc(v) {
   const n = v.slice(1).map(Number);
   return { name: String(v[0]), ranges: { left: [n[0], n[1]], middle: [n[2], n[3]], right: [n[4], n[5]] },
-    centres: { left: n[6], middle: n[7], right: n[8] }, split_pitch_deg: n[9], max_pitch_deg: n[10] };
+    centres: { left: n[6], middle: n[7], right: n[8] }, split_pitch_deg: n[9], max_pitch_deg: n[10],
+    areas: v.length > 12 ? String(v[12]) : "split" };  // an engine without `areas` always split
 }
 // OSC values are rounded to 0.01 degree.
 const setupNumbers = (s) => [...COLUMNS.flatMap((c) => s.ranges[c]), ...COLUMNS.map((c) => s.centres[c]),
   s.split_pitch_deg, s.max_pitch_deg];
-const sameSetup = (a, b) => a.name === b.name
+const sameSetup = (a, b) => a.name === b.name && (a.areas ?? "full") === (b.areas ?? "full")
   && setupNumbers(a).every((x, i) => Math.abs(x - setupNumbers(b)[i]) < 0.02);
 function onSetup(v) {
   if (v.length < 12) return;
@@ -747,9 +754,11 @@ function frame() {
   }
   camGaze.visible = camHit.visible = camLive && !(firstPerson && viewFollows === "camera");
   const camSinceSel = (now - C.selectedAt) / 1000;
+  // A camera target lights its region, or its whole column when either side has no rows.
+  const covers = (key, t) => t && (key === t || key.split("/")[0] === t || (!key.includes("/") && key === t.split("/")[0]));
   for (const [key, m] of Object.entries(camRegions)) {
-    const on = C.target && (key === C.target || key.split("/")[0] === C.target);
-    const sel = C.selected && (key === C.selected || key.split("/")[0] === C.selected) && camSinceSel < 2;
+    const on = covers(key, C.target);
+    const sel = covers(key, C.selected) && camSinceSel < 2;
     m.material.opacity = camOn && (on || sel) ? (sel ? 0.9 : 0.35 + 0.5 * C.dwell) : 0;
   }
   const dt = (now - V.last) / 1000; V.last = now;
@@ -758,9 +767,11 @@ function frame() {
   $("camtarget").textContent = C.target ?? "none";
   if (imuLive && camLive) {
     V.both += dt;
-    // Compare columns when the camera has no rows.
-    const imuT = S.target && C.target && !C.target.includes("/") ? S.target.split("/")[0] : S.target;
-    if (imuT === C.target) { V.agree += dt; V.diffSince = null; V.counted = false; }
+    // Compare columns when either side has no rows.
+    const colsOnly = S.target && C.target && (!C.target.includes("/") || !S.target.includes("/"));
+    const imuT = colsOnly ? S.target.split("/")[0] : S.target;
+    const camT = colsOnly ? C.target.split("/")[0] : C.target;
+    if (imuT === camT) { V.agree += dt; V.diffSince = null; V.counted = false; }
     else {
       if (V.diffSince === null) V.diffSince = now;
       if (!V.counted && now - V.diffSince > 500) {

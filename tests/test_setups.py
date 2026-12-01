@@ -90,7 +90,8 @@ def test_gap_and_outer_ends_give_no_target():
 
 def test_setup_pitch_values_replace_the_targets_ones():
     s = SelectionSetup("low", {"left": (-60, -20), "middle": (-20, 20), "right": (20, 60)},
-                       {"left": -40, "middle": 0, "right": 40}, split_pitch_deg=-10.0, max_pitch_deg=20.0)
+                       {"left": -40, "middle": 0, "right": 40}, split_pitch_deg=-10.0, max_pitch_deg=20.0,
+                       areas="split")
     tr = TargetTracker(Config().targets, s)
     tr.update(0.0, 0, -5)
     assert tr.current.row == "top"
@@ -114,7 +115,29 @@ def test_file_setup_centres_default_to_the_middle_of_each_range(tmp_path):
     s = load_setups(Config().targets, f)["wide"]
     assert s.centres == {"left": -55, "middle": 0, "right": 55}
     assert (s.split_pitch_deg, s.max_pitch_deg) == (0.0, 30.0)
-    assert s.osc_args() == ("wide", -90, -20, -25, 25, 20, 90, -55, 0, 55, 0, 30)
+    assert s.areas == "full"
+    assert s.osc_args() == ("wide", -90, -20, -25, 25, 20, 90, -55, 0, 55, 0, 30, "full")
+
+
+def test_areas_default_from_targets_and_per_setup(tmp_path):
+    f = tmp_path / "s.toml"
+    f.write_text("[a]\nleft = [-60, -20]\nmiddle = [-20, 20]\nright = [20, 60]\nsplit_pitch_deg = 5\n"
+                 "[b]\nleft = [-60, -20]\nmiddle = [-20, 20]\nright = [20, 60]\nareas = \"split\"\n")
+    t = Config().targets
+    setups = load_setups(t, f)
+    assert setups["a"].areas == "full" and setups["a"].split_pitch_deg == 5  # kept, but no split
+    assert setups["b"].areas == "split"
+    assert setups["room"].areas == "full"
+    t.areas = "split"
+    setups = load_setups(t, f)
+    assert setups["a"].areas == "split" and setups["room"].areas == "split"
+
+
+def test_unknown_areas_is_an_error(tmp_path):
+    f = tmp_path / "s.toml"
+    f.write_text("[a]\nleft = [-60, -20]\nmiddle = [-20, 20]\nright = [20, 60]\nareas = \"grid\"\n")
+    with pytest.raises(SetupError, match="areas"):
+        load_setups(Config().targets, f)
 
 
 def test_builtin_setup_is_always_there():

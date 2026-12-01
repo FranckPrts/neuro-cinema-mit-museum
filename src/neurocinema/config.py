@@ -16,6 +16,11 @@ from typing import Any, ClassVar
 AXIS_NAMES = ("x", "-x", "y", "-y", "z", "-z")
 
 
+# Selection area layouts inside a column (targets.LAYOUTS): "full" = one
+# full-height area (default), "split" = top / bottom by pitch (parked).
+AREA_LAYOUTS = ("full", "split")
+
+
 class ConfigError(ValueError):
     pass
 
@@ -230,11 +235,16 @@ class TargetsConfig:
     # from_room = false only: beyond the outer screens' centres by more than
     # this = no target. With the room, no target = past the side screens' ends.
     outer_margin_deg: float = 30.0
-    # Pitch of the horizontal divider relative to the calibration gaze.
+    # Selection areas inside each column: "full" (one full-height area, the
+    # default) or "split" (top / bottom halves by pitch, parked). A selection
+    # setup may set its own `areas`.
+    areas: str = "full"
+    # Pitch of the horizontal divider relative to the calibration gaze
+    # (with areas = "full": the centre of the pitch band that counts).
     split_pitch_deg: float = 0.0
-    # Width of the dead band around the divider.
+    # Width of the dead band around the divider (and the band's outer ends).
     pitch_hysteresis_deg: float = 4.0
-    # Further than this above/below the divider = no target.
+    # Further than this above/below split_pitch_deg = no target.
     max_pitch_deg: float = 40.0
     # Selection setup active at startup: a name from setups_file, or the
     # built-in one ("room" with from_room, else "manual"), which uses the
@@ -387,6 +397,9 @@ class Config:
         t = self.targets
         if not t.left_yaw_deg < t.middle_yaw_deg < t.right_yaw_deg:
             raise ConfigError("targets: expected left_yaw_deg < middle_yaw_deg < right_yaw_deg")
+        if self.targets.areas not in AREA_LAYOUTS:
+            raise ConfigError(f"targets.areas must be one of {', '.join(AREA_LAYOUTS)}, "
+                              f"got {self.targets.areas!r}")
         if self.interaction.start_phase not in ("choosing", "watching"):
             raise ConfigError("interaction.start_phase must be 'choosing' or 'watching'")
         for dest in self.osc.destinations:

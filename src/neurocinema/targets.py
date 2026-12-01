@@ -1,10 +1,18 @@
-"""Which of the six screen halves the visitor is facing.
+"""Which selection area of the three screens the visitor is facing.
 
-Three columns (left / middle / right) chosen by yaw, each split horizontally
-(top / bottom) chosen by pitch. The yaw range of each column comes from the
-active selection setup (`setups.py`); neighbouring ranges may overlap, and the
-head stays in its column across the shared zone, so the highlight does not
-flicker when the head rests near a boundary. Rows use a dead band likewise.
+Three columns (left / middle / right) chosen by yaw. The yaw range of each
+column comes from the active selection setup (`setups.py`); neighbouring ranges
+may overlap, and the head stays in its column across the shared zone, so the
+highlight does not flicker when the head rests near a boundary.
+
+Within a column, the setup's area layout (`areas`) says how pitch picks the
+area:
+  - "full" (default): one full-height area per column. Pitch only limits it:
+    further than max_pitch_deg from split_pitch_deg = no target, the same
+    vertical reach as top + bottom together.
+  - "split" (parked, opt-in): top / bottom halves divided at split_pitch_deg,
+    with a dead band (pitch_hysteresis_deg), each reaching max_pitch_deg.
+Another shape is another AreaLayout in LAYOUTS.
 """
 
 from __future__ import annotations
@@ -12,19 +20,77 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 
-from .config import TargetsConfig
+from .config import AREA_LAYOUTS, TargetsConfig
 from .setups import COLUMNS, SelectionSetup, builtin_setup
 
-ROWS = ("top", "bottom")
+FULL = "full"
+
+
+class AreaLayout:
+    """How pitch picks an area inside a column. `areas`: the area names, in
+    surface-ID order (one area = the whole column, no area in the ID)."""
+
+    name = ""
+    areas: tuple[str, ...] = ()
+
+    def classify(self, d: float, limit: float, h: float, current: str | None) -> str | None:
+        """d: pitch from the setup's split_pitch_deg. limit: max_pitch_deg,
+        already widened (current area) or narrowed (none) by the dead band h / 2."""
+        raise NotImplementedError
+
+
+class FullHeight(AreaLayout):
+    name = FULL
+    areas = (FULL,)
+
+    def classify(self, d, limit, h, current):
+        return FULL if abs(d) <= limit else None
+
+
+class PitchSplit(AreaLayout):
+    """Top / bottom halves, with a dead band around the divider."""
+
+    name = "split"
+    areas = ("top", "bottom")
+
+    def classify(self, d, limit, h, current):
+        if abs(d) > limit:
+            return None
+        if current is None:
+            return "top" if d >= 0 else "bottom"
+        if current == "top" and d < -h / 2:
+            return "bottom"
+        if current == "bottom" and d > h / 2:
+            return "top"
+        return current
+
+
+LAYOUTS: dict[str, AreaLayout] = {layout.name: layout for layout in (FullHeight(), PitchSplit())}
+ROWS = PitchSplit.areas  # the parked top / bottom split
+assert tuple(LAYOUTS) == AREA_LAYOUTS
+_AREA_INDEX = {a: i for layout in LAYOUTS.values() for i, a in enumerate(layout.areas)}
 
 
 @dataclass(frozen=True)
 class Target:
     column: str
-    row: str
+    area: str = FULL
+
+    @property
+    def row(self) -> str:
+        """The row argument of /target and /selected: top / bottom, or none
+        for a full-height column."""
+        return "none" if self.area == FULL else self.area
+
+    @property
+    def surface_id(self) -> str:
+        """Column index as in /gaze (left 0, middle 1, right 2), then .area
+        when the column is split (top .0, bottom .1): "1", "2.1"."""
+        col = str(COLUMNS.index(self.column))
+        return col if self.area == FULL else f"{col}.{_AREA_INDEX[self.area]}"
 
     def __str__(self) -> str:
-        return f"{self.column}/{self.row}"
+        return self.column if self.area == FULL else f"{self.column}/{self.area}"
 
 
 class TargetTracker:
@@ -68,8 +134,8 @@ class TargetTracker:
     def update(self, t: float, yaw: float, pitch: float, hold_row: bool = False) -> bool:
         """Returns True when the current target changed.
 
-        `hold_row` keeps top/bottom as it is (used while a nod may be under
-        way, since nodding swings the pitch across the divider).
+        `hold_row` keeps the area as it is (used while a nod may be under
+        way, since nodding swings the pitch across the top/bottom divider).
         """
         self._column = self._classify_column(yaw)
         if not hold_row or self._row is None:
@@ -115,13 +181,4 @@ class TargetTracker:
         h = self.cfg.pitch_hysteresis_deg
         d = pitch - self.setup.split_pitch_deg
         limit = self.setup.max_pitch_deg + (h / 2 if self._row else -h / 2)
-        if abs(d) > limit:
-            return None
-        current = self._row
-        if current is None:
-            return "top" if d >= 0 else "bottom"
-        if current == "top" and d < -h / 2:
-            return "bottom"
-        if current == "bottom" and d > h / 2:
-            return "top"
-        return current
+        return LAYOUTS[self.setup.areas].classify(d, limit, h, self._row)

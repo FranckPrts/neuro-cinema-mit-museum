@@ -16,8 +16,13 @@ targets always had. The others come from config/selection_setups.toml:
     middle = [-18, 18]
     right  = [12, 60]
     centres = [-30, 0, 30]     # optional, default = middle of each range
+    areas = "full"             # optional, default = [targets]: "full" or "split"
     split_pitch_deg = 0.0      # optional, default = [targets]
     max_pitch_deg = 40.0       # optional, default = [targets]
+
+`areas`: "full" = one full-height area per column; "split" = top / bottom
+halves divided at split_pitch_deg (parked, opt-in). split_pitch_deg is kept as
+a value either way, and only divides with "split".
 
 Standard library only (the viewer reads it too).
 """
@@ -30,13 +35,13 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import ConfigError, TargetsConfig, resolve_path
+from .config import AREA_LAYOUTS, ConfigError, TargetsConfig, resolve_path
 
 log = logging.getLogger(__name__)
 
 COLUMNS = ("left", "middle", "right")
 BUILTIN_NAMES = ("room", "manual")
-_KEYS = (*COLUMNS, "centres", "split_pitch_deg", "max_pitch_deg")
+_KEYS = (*COLUMNS, "centres", "areas", "split_pitch_deg", "max_pitch_deg")
 _NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -52,22 +57,25 @@ class SelectionSetup:
     split_pitch_deg: float
     max_pitch_deg: float
     builtin: bool = False
+    areas: str = "full"                     # AREA_LAYOUTS: "full" or "split"
 
     def osc_args(self) -> tuple:
-        """/setup name l_lo l_hi m_lo m_hi r_lo r_hi c_l c_m c_r split max."""
+        """/setup name l_lo l_hi m_lo m_hi r_lo r_hi c_l c_m c_r split max areas."""
         r = self.ranges
         nums = (*r["left"], *r["middle"], *r["right"],
                 *(self.centres[c] for c in COLUMNS), self.split_pitch_deg, self.max_pitch_deg)
-        return (self.name, *(round(float(v), 2) for v in nums))
+        return (self.name, *(round(float(v), 2) for v in nums), self.areas)
 
     def as_json(self) -> dict:
         return {"name": self.name, "builtin": self.builtin,
                 "ranges": {c: list(self.ranges[c]) for c in COLUMNS},
                 "centres": dict(self.centres),
+                "areas": self.areas,
                 "split_pitch_deg": self.split_pitch_deg, "max_pitch_deg": self.max_pitch_deg}
 
     def describe(self) -> str:
-        return "  ".join(f"{c} {lo:+.0f}..{hi:+.0f}" for c, (lo, hi) in self.ranges.items())
+        cols = "  ".join(f"{c} {lo:+.0f}..{hi:+.0f}" for c, (lo, hi) in self.ranges.items())
+        return cols if self.areas == "full" else f"{cols}  ({self.areas})"
 
 
 def builtin_name(t: TargetsConfig) -> str:
@@ -85,6 +93,7 @@ def builtin_setup(t: TargetsConfig) -> SelectionSetup:
         split_pitch_deg=t.split_pitch_deg,
         max_pitch_deg=t.max_pitch_deg,
         builtin=True,
+        areas=t.areas,
     )
 
 
@@ -135,6 +144,9 @@ def parse_setup(name: str, data: object, t: TargetsConfig) -> SelectionSetup:
                 raise SetupError(f"{where} centres: {col} centre {c:g} is outside its range [{lo:g}, {hi:g}]")
     else:
         centres = {col: (lo + hi) / 2 for col, (lo, hi) in ranges.items()}
+    areas = data.get("areas", t.areas)
+    if areas not in AREA_LAYOUTS:
+        raise SetupError(f"{where} areas: expected one of {', '.join(AREA_LAYOUTS)}, got {areas!r}")
     split = _number(data.get("split_pitch_deg", t.split_pitch_deg), f"{where} split_pitch_deg")
     max_pitch = _number(data.get("max_pitch_deg", t.max_pitch_deg), f"{where} max_pitch_deg")
     if max_pitch <= 0:
@@ -142,7 +154,7 @@ def parse_setup(name: str, data: object, t: TargetsConfig) -> SelectionSetup:
     if not m_lo <= 0 < m_hi:
         log.warning("selection setup %s: yaw 0 (the calibration gaze) is outside middle [%g, %g]",
                     name, m_lo, m_hi)
-    return SelectionSetup(name, ranges, centres, split, max_pitch)
+    return SelectionSetup(name, ranges, centres, split, max_pitch, areas=areas)
 
 
 def setups_path(t: TargetsConfig) -> Path | None:

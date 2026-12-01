@@ -4,8 +4,9 @@ First attempt at using a camera instead of the Muse IMU for screen selection.
 The Muse is not used here at all. MediaPipe Pose finds the visitor and
 `pointing.py` turns a raised, straight arm into an eye-to-fingertip ray in the
 room frame. `viewer/room_geometry.py` (with the room the config picks, `config/rooms/<room>.toml`) then says which
-screen the ray hits, and `panels.py` says whether it lands in the top or bottom
-half. Hold on one screen half for 1.5 s to select it.
+screen the ray hits. Hold on one screen for 1.5 s to select it. With
+`--halves`, `panels.py` also says whether it lands in the top or bottom half
+(as nc-engine's parked `targets.areas = "split"`), and you select a half.
 
 ```bash
 source .venv/bin/activate
@@ -25,7 +26,7 @@ standing on the visitor's spot and the camera is on the front (middle) screen.
 - Point well off to your right (more than about 30°): **right** screen. Same on the left.
 - Drop your arm: nothing is selected after 0.5 s.
 
-- Point a little above the camera: **top** half. Point a little below: **bottom** half.
+- With `--halves`: point a little above the camera: **top** half. Point a little below: **bottom** half.
 
 Press `h` to switch to head direction and `a` to switch back. Head direction
 here comes from the body-pose model (nose against the ears). It's rough and
@@ -54,9 +55,11 @@ actually be aimed at the `[aim]` point, with no sideways roll. Use
 `--camera-config other.toml` to switch setups. `--bearing` / `--tilt` still
 override the file.
 
-## Top and bottom halves
+## Top and bottom halves (`--halves`)
 
-The ray starts at the eye and goes through the fingertip, so "up" and "down"
+Off by default: whole screens, as nc-engine's default (`targets.areas = "full"`),
+and the bench sends `/nc/cam/target <column> none`. With `--halves`, the ray
+starts at the eye and goes through the fingertip, so "up" and "down"
 are measured from eye height, not from the shoulder. With the room's current
 numbers (10 ft screens, 1.6 m eye height, both still unconfirmed), the divider
 on the front screen is about 1° below eye level. The top half covers roughly
@@ -88,8 +91,8 @@ bottom half.
 | `--camera-config corner.toml` | Another camera position file (default `bench/camera/camera.toml`). |
 | `--bearing 29.6` `--tilt 15` | Override the direction worked out from the camera file. |
 | `--roi x0,y0,x1,y1` | Only look inside this box, in fractions of the frame (the standing zone). Press `r` to draw it with the mouse, and it prints the flag to reuse. |
-| `--split 0.5` `--band 3` | Top/bottom divider (fraction of the screen height) and its dead band in degrees. |
-| `--no-halves` | Screens only, like the first version. |
+| `--halves` | Split each screen into top and bottom halves (off by default: whole screens, as nc-engine's default). `--no-halves` is still accepted and does nothing. |
+| `--split 0.5` `--band 3` | With `--halves`: top/bottom divider (fraction of the screen height) and its dead band in degrees. |
 | `--pitch-offset 4.5` | Degrees added to the arm's pitch (what `c` prints). |
 | `--select head` | Head direction drives the selection instead of the arm. |
 | `--dwell 1.5` `--hold 0.25` `--smooth 0.15` | Seconds to select, seconds before a new screen lights up, aim smoothing. |

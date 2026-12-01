@@ -12,7 +12,10 @@
 # Optional per setup:
 #   centres = [l, m, r]   re-anchoring target on a selection, and sim keys 1 2 3
 #                         (default: the middle of each range)
-#   split_pitch_deg, max_pitch_deg   (default: the [targets] values)
+#   areas = "full" | "split"   one full-height area per column, or top / bottom
+#                              halves by pitch (parked) (default: [targets] areas)
+#   split_pitch_deg, max_pitch_deg   (default: the [targets] values; the divider
+#                              only divides with areas = "split")
 #
 # The built-in setup needs no entry: "room" (targets.from_room = true: the
 # screens' edges from config/rooms/<room>.toml) or "manual" (from_room = false).

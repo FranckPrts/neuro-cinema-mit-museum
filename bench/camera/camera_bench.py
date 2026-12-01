@@ -3,9 +3,9 @@
 
 First attempt at replacing the Muse IMU for screen selection. MediaPipe Pose
 finds the body, the eye-to-fingertip ray of a raised arm is turned into the
-room frame, and viewer/room_geometry.py says which wall screen it hits and
-whether the ray lands in its top or bottom half. Holding on one screen half for
---dwell seconds selects it.
+room frame, and viewer/room_geometry.py says which wall screen it hits (and,
+with --halves, whether the ray lands in its top or bottom half). Holding on one
+screen (half) for --dwell seconds selects it.
 
     python bench/camera/camera_bench.py                 # laptop webcam, camera in front
     python bench/camera/camera_bench.py --camera-config my_corner.toml  # camera placed elsewhere
@@ -192,7 +192,10 @@ def main(argv=None) -> int:
                     help="top/bottom divider, as a fraction of the screen height from its bottom edge")
     ap.add_argument("--band", type=float, default=3.0,
                     help="dead band around the divider, deg of pitch (stops top/bottom flicker)")
-    ap.add_argument("--no-halves", action="store_true", help="screens only, no top/bottom")
+    ap.add_argument("--halves", action="store_true",
+                    help="split each screen into top/bottom halves, as nc-engine's targets.areas = 'split' "
+                         "(default: whole screens, as the engine's default)")
+    ap.add_argument("--no-halves", action="store_true", help="whole screens (the default; kept for old scripts)")
     ap.add_argument("--pitch-offset", type=float, default=0.0,
                     help="deg added to the arm's pitch (the c key sets this live and prints it)")
     ap.add_argument("--calib-delay", type=float, default=5.0,
@@ -223,7 +226,7 @@ def main(argv=None) -> int:
     print(f"camera at x={cam.position[0]:.2f} y={cam.position[1]:.2f} z={cam.position[2]:.2f} m, "
           f"aimed at x={cam.aim[0]:.2f} y={cam.aim[1]:.2f} z={cam.aim[2]:.2f} m "
           f"({cam.distance_m:.2f} m away) -> bearing {bearing:+.1f} deg, tilt {tilt:+.1f} deg{src_note}")
-    mapper = PanelMapper(cfg, split=args.split, band_deg=args.band, halves=not args.no_halves)
+    mapper = PanelMapper(cfg, split=args.split, band_deg=args.band, halves=args.halves and not args.no_halves)
     selector = Selector(mapper, smooth_s=args.smooth, hold_s=args.hold, dwell_s=args.dwell)
     pitch_offset = args.pitch_offset
     CALIB_MEASURE_S = 0.5

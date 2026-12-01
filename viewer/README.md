@@ -1,8 +1,9 @@
 # nc-viewer
 
 A 3D view of the room in the browser: the visitor's head (with the Muse band),
-a gaze arrow, the six target regions painted on the walls from the active
-selection setup, and floor rays at each column's range edges (in the
+a gaze arrow, the target regions painted on the walls from the active
+selection setup (one full-height region per column, or six top/bottom halves
+with `targets.areas = "split"`), and floor rays at each column's range edges (in the
 column's colour; grey = column centres, faint = where the outer ends are
 entered / kept). Overlapping columns are drawn as overlapping translucent
 strips, so the shared zone shows brighter.

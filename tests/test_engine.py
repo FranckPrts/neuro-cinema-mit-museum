@@ -11,8 +11,36 @@ from neurocinema.sim.head import VirtualHead
 from helpers import Rig
 
 
-def test_full_flow_select_left_top():
+def split() -> Config:
+    """The parked top / bottom split: six targets."""
+    cfg = Config()
+    cfg.targets.areas = "split"
+    return cfg
+
+
+def test_full_flow_selects_a_whole_column_by_default():
     rig = Rig()
+    rig.start_session()
+    assert rig.out.events("calibrated")
+
+    rig.head.look(yaw=-40, pitch=12)
+    rig.run(1.5)
+    assert rig.out.last("/target") == ("left", "none")
+    rig.head.look(pitch=-12)  # down the same screen: same target
+    rig.run(1.0)
+    assert rig.out.last("/target") == ("left", "none")
+    assert rig.out.last("/dwell") == (1.0,)
+
+    rig.head.nod(rig.t)
+    rig.run(1.0)
+    assert rig.state == State.SELECTED
+    assert rig.out.last("/selected") == ("left", "none")
+    assert rig.out.events("selected") == [("selected", "left", "none")]
+    assert rig.engine.targets.current.surface_id == "0"
+
+
+def test_full_flow_select_left_top_with_the_split():
+    rig = Rig(split())
     rig.start_session()
     assert rig.out.events("calibrated")
 
@@ -31,7 +59,7 @@ def test_full_flow_select_left_top():
 
 
 def test_nod_selects_bottom_of_right_screen_without_flipping_row():
-    rig = Rig(seed=1)
+    rig = Rig(split(), seed=1)
     rig.start_session()
     rig.head.look(yaw=40, pitch=-8)
     rig.run(1.5)
@@ -55,7 +83,7 @@ def test_shake_resets_yaw_drift():
     assert abs(rig.engine.fusion.yaw_deg) < 3
     rig.head.look(pitch=8)
     rig.run(1.0)
-    assert rig.out.last("/target") == ("middle", "top")
+    assert rig.out.last("/target") == ("middle", "none")
 
 
 def test_a_shake_faster_than_the_gyro_range_still_resets_yaw():
@@ -70,7 +98,7 @@ def test_a_shake_faster_than_the_gyro_range_still_resets_yaw():
     assert abs(rig.engine.fusion.yaw_deg) < 3
     rig.head.look(pitch=8)
     rig.run(1.0)
-    assert rig.out.last("/target") == ("middle", "top")
+    assert rig.out.last("/target") == ("middle", "none")
 
 
 def test_selection_reanchors_yaw_towards_screen_centre():
@@ -168,11 +196,11 @@ def test_target_follows_a_turn_promptly():
     rig.start_session()
     rig.head.look(yaw=40, pitch=10)
     rig.run(0.5)
-    assert rig.out.last("/target") == ("right", "top")
+    assert rig.out.last("/target") == ("right", "none")
 
 
 def test_nod_right_after_looking_up_never_selects_the_previous_row():
-    cfg = Config()
+    cfg = split()
     cfg.interaction.min_dwell_s = 0.3
     rig = Rig(cfg, seed=12)
     rig.start_session()
@@ -259,10 +287,10 @@ def test_full_flow_with_the_vqf_backend():
     assert rig.engine.fusion.bias_source == "vqf"
     rig.head.look(yaw=-40, pitch=12)
     rig.run(1.5)
-    assert rig.out.last("/target") == ("left", "top")
+    assert rig.out.last("/target") == ("left", "none")
     rig.head.nod(rig.t)
     rig.run(1.0)
-    assert rig.out.last("/selected") == ("left", "top")
+    assert rig.out.last("/selected") == ("left", "none")
     rig.run(2.5)
     rig.head.look(yaw=0, pitch=0)
     rig.run(1.5)
@@ -296,18 +324,18 @@ def test_setup_command_switches_columns_live():
     rig.start_session()
     rig.head.look(yaw=17, pitch=8)
     rig.run(1.0)
-    assert rig.out.last("/target") == ("middle", "top")  # built-in: middle up to 20
+    assert rig.out.last("/target") == ("middle", "none")  # built-in: middle up to 20
     yaw, calibrated = rig.engine.fusion.yaw_deg, rig.engine.fusion.calibrated
     rig.out.messages.clear()
     rig.engine.command("setup", ("narrow-centre",), rig.t)
     sent = [(a, args) for _, a, args in rig.out.messages]
     assert ("/nc/target", ("none", "none")) in sent
-    assert ("/nc/setup", ("narrow-centre", -60, -12, -18, 18, 12, 60, -30, 0, 30, 0, 40)) in sent
+    assert ("/nc/setup", ("narrow-centre", -60, -12, -18, 18, 12, 60, -30, 0, 30, 0, 40, "full")) in sent
     assert rig.out.events("setup") == [("setup", "narrow-centre")]
     assert rig.engine.fusion.yaw_deg == yaw and rig.engine.fusion.calibrated == calibrated
     assert rig.state == State.ACTIVE
     rig.run(0.5)
-    assert rig.out.last("/target") == ("right", "top")  # narrow-centre: middle ends at 18
+    assert rig.out.last("/target") == ("right", "none")  # narrow-centre: middle ends at 18
 
 
 def test_unknown_setup_changes_nothing():
@@ -343,13 +371,13 @@ def test_snapshot_and_calibration_carry_the_setup():
     rig = Rig(seed=14)
     rig.run(1.2)
     assert rig.out.last("/setup")[0] == "room"
-    assert len(rig.out.last("/setup")) == 12
+    assert len(rig.out.last("/setup")) == 13 and rig.out.last("/setup")[-1] == "full"
 
 
 def test_target_sent_once_per_tick_not_per_sample():
     """A burst of samples (the Muse sends 3 at a time) may change column, then
     row, or cross a boundary and back: TouchDesigner gets only where it ended."""
-    rig = Rig()
+    rig = Rig(split())
     rig.start_session()
     rig.head.look(yaw=0, pitch=12)
     rig.run(1.0)
@@ -539,3 +567,16 @@ def test_without_stand_noise_a_calibration_on_the_stand_is_still_accepted():
     rig.head.set_worn(False, rig.t)
     rig.run(8.0)
     assert rig.state == State.ACTIVE
+
+
+def test_split_back_on_restores_six_targets():
+    rig = Rig(split(), seed=21)
+    rig.start_session()
+    rig.head.look(yaw=40, pitch=10)
+    rig.run(1.0)
+    assert rig.out.last("/target") == ("right", "top")
+    rig.head.look(pitch=-10)
+    rig.run(1.0)
+    assert rig.out.last("/target") == ("right", "bottom")
+    assert rig.engine.targets.current.surface_id == "2.1"
+    assert rig.out.last("/setup")[-1] == "split"

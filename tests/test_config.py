@@ -37,6 +37,7 @@ def test_later_files_override(tmp_path):
     "[gestures.nod]\nfirst_sign = 2\n",
     "[imu]\nbackend = 'kalman'\n",
     "[imu]\nvqf_bias_from = 'magic'\n",
+    "[targets]\nareas = 'grid'\n",
 ])
 def test_bad_config_is_rejected(tmp_path, text):
     p = tmp_path / "bad.toml"
@@ -63,6 +64,32 @@ def test_room_is_picked_by_name(tmp_path):
     assert t.bounds() == pytest.approx((-100.2, -30.7, 30.7, 100.2), abs=0.1)
     onx = load_config([ROOT / "config" / "installation.toml"]).targets
     assert t.room_hash != onx.room_hash
+
+
+def test_every_room_starts_with_full_height_columns_and_the_split_can_return(tmp_path):
+    from neurocinema.setups import load_setups, startup_name
+    from neurocinema.targets import Target, TargetTracker
+
+    def tracker(*texts):
+        files = [ROOT / "config" / "installation.toml"]
+        for i, text in enumerate(texts):
+            files.append(tmp_path / f"{i}.toml")
+            files[-1].write_text(text)
+        t = load_config(files).targets
+        setups = load_setups(t)
+        assert all(s.areas == t.areas for s in setups.values())
+        return TargetTracker(t, setups[startup_name(t, setups)])
+
+    for room in ("onx", "mit-museum"):
+        tr = tracker(f"[targets]\nroom = '{room}'\n")
+        tr.update(0.0, 0, 10)
+        assert tr.current == Target("middle")
+        assert not tr.update(0.1, 0, -10)
+        tr = tracker(f"[targets]\nroom = '{room}'\nareas = 'split'\n")
+        tr.update(0.0, 0, 10)
+        assert tr.current == Target("middle", "top")
+        tr.update(0.1, 0, -10)
+        assert tr.current == Target("middle", "bottom")
 
 
 def test_each_room_picks_its_startup_setup(tmp_path):

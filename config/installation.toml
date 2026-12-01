@@ -104,9 +104,12 @@ room_file = ""                # explicit room file instead of `room`; relative: 
 # right_yaw_deg = 40.0
 yaw_hysteresis_deg = 6.0      # dead band around each column boundary
 outer_margin_deg = 30.0       # from_room = false only: beyond the outer centres by more than this = no target
-split_pitch_deg = 0.0         # pitch of the top/bottom divider, relative to the calibration gaze
-pitch_hysteresis_deg = 4.0
-max_pitch_deg = 40.0
+areas = "full"                # "full": one full-height target per column (left / middle / right).
+                              # "split": top / bottom halves by pitch (six targets; parked, opt-in).
+                              # A selection setup may set its own `areas`.
+split_pitch_deg = 0.0         # top/bottom divider (areas = "split"), relative to the calibration gaze
+pitch_hysteresis_deg = 4.0    # dead band around the divider and at the max_pitch_deg ends
+max_pitch_deg = 40.0          # further above/below split_pitch_deg = no target
 # Selection setup: the yaw range of each column, independent of the room
 # (ranges may overlap or leave gaps). Named setups live in setups_file; "room"
 # is the built-in one (the screens' edges, widened by the dead band). Empty =

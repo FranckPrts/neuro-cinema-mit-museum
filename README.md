@@ -1,10 +1,12 @@
 # Neurocinema: head-gesture engine
 
 Layer A of the Neurocinema installation. A visitor wearing a Muse 2 faces one of
-three screens, each split into a **top** and **bottom** half (six targets), and
-**nods** to choose. A **head shake** while facing the middle screen re-centres
-the system. The engine reads the headset's accelerometer + gyroscope and sends
-everything to TouchDesigner over OSC. It recovers from dropouts and crashes by
+three screens (one full-height target per screen: left, middle, right) and
+**nods** to choose. Splitting each screen into a **top** and **bottom** half
+(six targets) is parked, one setting away (see [Selection areas](#selection-areas)).
+A **head shake** while facing the middle screen re-centres the system. The
+engine reads the headset's accelerometer + gyroscope and sends everything to
+TouchDesigner over OSC. It recovers from dropouts and crashes by
 itself.
 
 ```
@@ -89,7 +91,7 @@ nc-engine --sim
 
 Keys: arrows to turn and look up/down, `1 2 3` face left/middle/right (the
 active selection setup's centres), `s` next selection setup, `t b`
-top/bottom, `n` nod, `h` shake, `o` take the headset off/put it on, `c` drop
+look up/down (top/bottom with the split on), `n` nod, `h` shake, `o` take the headset off/put it on, `c` drop
 the connection, `q` quit. The virtual head starts idle: move it (or press `o`
 twice) to start calibration, then keep still for 2 s.
 
@@ -209,8 +211,9 @@ playback sends exactly the same types; they are written as messages arrive.
    restart them to change rooms. `python -m neurocinema.room [name]` prints the
    angles. Each room also names the selection setup it starts
    with (`[selection] setup`: ONX `narrow-centre`, MIT Museum `room`, the
-   screens' edges); every setup stays switchable while running. Set `split_pitch_deg` if the screens' divider is not at
-   the calibration gaze height.
+   screens' edges); every setup stays switchable while running. With the top/bottom split
+   on (`areas = "split"`), set `split_pitch_deg` if the screens' divider is
+   not at the calibration gaze height.
 5. Tune gestures with real visitors (see the checklist below). The
    `nod_ignored` events and the `motion` value in `nc-monitor` help.
 
@@ -308,7 +311,9 @@ the default.
 - The selected target is the one faced **when the nod began**.
 - Each selection pulls yaw halfway back to that screen's centre, so drift
   rarely builds up. The shake is the visitor's manual fix.
-- Pitch (top/bottom) is measured against gravity and does not drift.
+- Pitch is measured against gravity and does not drift. It only limits the
+  targets (more than `max_pitch_deg`, 40°, above or below = no target),
+  unless the top/bottom split is on (below).
 - Which yaw picks which column comes from the active **selection setup**: the
   built-in one (`room`: the screens' edges; `manual` with `from_room = false`)
   or a named one in `config/selection_setups.toml`, where each column has its
@@ -318,6 +323,31 @@ the default.
   `/nc/cmd/setup <name>` (or the viewer's dropdown, or `s` in the simulator)
   switches while running without recalibrating. `/nc/target` and `/nc/selected`
   are unchanged; only which angles map to which column changes.
+
+### Selection areas
+
+`[targets] areas` says how each column is divided:
+
+- `"full"` (default): one full-height target per column. `/nc/target` and
+  `/nc/selected` send the row as `none`: `/nc/target left none`. `none none`
+  still means no target.
+- `"split"` (parked): top and bottom halves divided by pitch at
+  `split_pitch_deg`, with a `pitch_hysteresis_deg` dead band, and the row
+  held while a nod is under way: six targets, rows `top` / `bottom`, as before.
+
+To turn the split back on, set it for every setup in `config/local.toml` (or
+`config/installation.toml`):
+
+```toml
+[targets]
+areas = "split"
+```
+
+or for one selection setup only, with `areas = "split"` in its table in
+`config/selection_setups.toml`. A setup's `split_pitch_deg` is kept either way
+and only divides with `"split"`. `/nc/setup` ends with the active setup's
+`areas`, so the viewer draws three or six regions. Other shapes would be
+another layout in `targets.LAYOUTS`.
 - While the headset lies still on its stand (`idle`), the engine learns the
   gyro bias. Calibration starts from it, so a visitor who sways or drifts a
   little during "keep still" doesn't spoil it. It is kept across a dropout of
@@ -349,8 +379,8 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 | `/nc/heart` | bpm (float, -1 = unknown), quality (0..1, of the last estimate), age_s (float, seconds since bpm was measured, -1 = unknown), moving (int, 1 = head moving, estimates paused) | 2 Hz, `muse_direct` with `heart_rate.enabled` |
 | `/nc/state` | `disconnected` `idle` `calibrating` `active` `selected` `resetting` | on change, and every second |
 | `/nc/phase` | `choosing` / `watching` | on change, and every second |
-| `/nc/target` | column (`left` `middle` `right` `none`), row (`top` `bottom` `none`) | on change, and every second |
-| `/nc/selected` | column, row | when a nod selects |
+| `/nc/target` | column (`left` `middle` `right` `none`), row (`none` = the whole column, the default `areas = "full"`; `top` `bottom` with `areas = "split"`). `none none` = no target | on change, and every second |
+| `/nc/selected` | column, row, as `/nc/target` | when a nod selects |
 | `/nc/dwell` | 0.0 to 1.0 | 30 Hz in `active`; reaches 1.0 when a nod would be accepted |
 | `/nc/calibration` | 0.0 to 1.0 | 30 Hz in `calibrating` |
 | `/nc/pose` | yaw, pitch, roll (degrees) | 30 Hz while tracking. + = right / up / right ear down |
@@ -358,14 +388,14 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 | `/nc/event` | name [args] | `engine_started`, `engine_stopped`, `calibrated`, `calibration_slow`, `nod`, `shake`, `reset`, `selected <col> <row>`, `nod_ignored <watching\|no_target\|dwell>`, `setup <name>` |
 | `/nc/calib/imu` | backend, bias_source (`idle` `worn` `vqf` `none`), bias_dps (float), since_s (float, -1 = not calibrated), yaw_corrected_deg (float: re-anchoring + shake resets since calibration; large = drift), clipped (int: gyro samples at full scale since calibration) | on calibration, `/cmd/snapshot`, and every 5 s |
 | `/nc/calib/room` | from_room (0/1), room_hash (string), left, middle, right screen centre yaws, then column bounds lo, left\|middle, middle\|right, hi (degrees) | same |
-| `/nc/setup` | name, then yaw ranges left lo hi, middle lo hi, right lo hi, then column centres left middle right, split_pitch, max_pitch (degrees) | on a switch, every second, and with `/nc/calib/*` |
+| `/nc/setup` | name, then yaw ranges left lo hi, middle lo hi, right lo hi, then column centres left middle right, split_pitch, max_pitch (degrees), then areas (`full` / `split`) | on a switch, every second, and with `/nc/calib/*` |
 
 Camera, re-published by the engine on the same port (only while the camera bench sends to `camera.listen_port`, default 7004):
 
 | Address | Arguments | When |
 |---|---|---|
 | `/nc/cam/state` | `idle` `active` `selected` (`idle` when the camera is lost; `selected` is sent as `active` while watching) | on change, and every second |
-| `/nc/cam/target` | column, row, as `/nc/target` | on change, and every second |
+| `/nc/cam/target` | column, row, as `/nc/target` (row `none` unless the bench runs with `--halves`) | on change, and every second |
 | `/nc/cam/selected` | column, row | when a dwell selects (not while watching) |
 | `/nc/cam/dwell` | 0.0 to 1.0 | every camera frame while a target is highlighted |
 | `/nc/cam/pose` | yaw, pitch, roll (degrees, roll = 0) | every camera frame while someone is aiming |
@@ -431,7 +461,7 @@ ever written to disk.
 | `src/neurocinema/fusion.py` | gravity + gyro → yaw / pitch / roll, bias tracking, calibration |
 | `src/neurocinema/fusion_vqf.py` | optional VQF backend for "up" and the gyro bias (`imu.backend = "vqf"`) |
 | `src/neurocinema/gestures.py` | nod and shake detection |
-| `src/neurocinema/targets.py` | yaw/pitch → six targets, with hysteresis |
+| `src/neurocinema/targets.py` | yaw/pitch → a target per column (or six, top/bottom, with `areas = "split"`), with hysteresis |
 | `src/neurocinema/setups.py`, `config/selection_setups.toml` | named selection setups: the yaw range of each column |
 | `src/neurocinema/room.py` | room and screens from `config/rooms/<room>.toml`: screen yaws for the targets, gaze hits for the viewer |
 | `src/neurocinema/engine.py` | the state machine and OSC messages |

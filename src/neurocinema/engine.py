@@ -158,8 +158,9 @@ class Engine:
         elif nod is not None:
             self._on_nod(nod)
 
-        # Hold top/bottom while a nod may be under way, so its pitch swing does
-        # not flip the highlight. The column keeps tracking: nods barely yaw.
+        # Hold the area (top/bottom, with areas = "split") while a nod may be
+        # under way, so its pitch swing does not flip the highlight. The column
+        # keeps tracking: nods barely yaw.
         if self.state == State.ACTIVE:
             if self.targets.update(t, f.yaw_deg, f.pitch_deg, hold_row=self.nod.busy):
                 self._target_pending = True
@@ -461,8 +462,9 @@ class Engine:
         self.out.send(f"{self.p}/event", name, *args)
 
     def _emit_setup(self) -> None:
-        """/setup name l_lo l_hi m_lo m_hi r_lo r_hi c_l c_m c_r split max:
-        the active selection setup, yaw ranges, centres and pitch, degrees."""
+        """/setup name l_lo l_hi m_lo m_hi r_lo r_hi c_l c_m c_r split max areas:
+        the active selection setup, yaw ranges, centres and pitch (degrees),
+        and its area layout ("full" or "split")."""
         self.out.send(f"{self.p}/setup", *self.targets.setup.osc_args())
 
     def _flush_target(self) -> None:
