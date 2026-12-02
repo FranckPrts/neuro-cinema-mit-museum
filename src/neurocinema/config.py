@@ -332,6 +332,13 @@ class InteractionConfig:
     idle_tilt_s: float = 3.0
     # Leaving IDLE: any gyro reading above this starts calibration.
     wake_dps: float = 30.0
+    # After a headset swap (a new headset id, e.g. staff confirmed one by
+    # lifting it), IDLE ignores motion until the headset has lain on its stand
+    # for `imu.idle_bias_min_s` (`idle_floor_min_s` while its stand noise is
+    # unknown), so the first visitor calibrates with the bias and stand noise
+    # learned there, not on the staff member's hand. Woken anyway after this
+    # long, for a headset handed straight to a visitor. 0 = off.
+    swap_stand_timeout_s: float = 20.0
     start_phase: str = "choosing"
 
 

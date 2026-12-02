@@ -486,7 +486,9 @@ def test_a_headset_handled_at_startup_still_ends_its_session_on_the_stand(tmp_pa
     the stand, so only the saved stand noise lets the put-down rule work."""
     path = tmp_path / "stand-noise.json"
     _learned_on_the_stand(path)
-    rig = Rig(_saving_to(path), head=VirtualHead(seed=9, gyro_noise_dps=0.27))
+    cfg = _saving_to(path)
+    cfg.interaction.swap_stand_timeout_s = 0.0  # no wait for the stand after the swap
+    rig = Rig(cfg, head=VirtualHead(seed=9, gyro_noise_dps=0.27))
     rig.headset = "A"
     rig.start_session()
     assert rig.engine.status(rig.t)["stand_floor_from"] == "saved"
@@ -580,3 +582,95 @@ def test_split_back_on_restores_six_targets():
     assert rig.out.last("/target") == ("right", "bottom")
     assert rig.engine.targets.current.surface_id == "2.1"
     assert rig.out.last("/setup")[-1] == "split"
+
+
+def _confirmed_by_lifting(tmp_path, saved_floor: float | None = 0.27, noise: float = 0.27) -> Rig:
+    """muse_direct swap: the manager drops every sample until staff lift the
+    chosen headset, so the engine first hears of headset A mid-lift."""
+    path = tmp_path / "stand-noise.json"
+    if saved_floor is not None:
+        path.write_text(json.dumps({"Muse-1E58": {"dps": saved_floor, "at": "x", "learned_s": 60}}))
+    rig = Rig(_saving_to(path), head=VirtualHead(seed=8, worn=False, gyro_noise_dps=noise))
+    rig.headset = "A"
+    rig.streaming = False
+    rig.run(5.0)  # on the stand, CONFIRMING: nothing reaches the engine
+    rig.head.set_worn(True, rig.t)  # the staff lift (a worn head stands in for the hand)
+    rig.streaming = True
+    return rig
+
+
+def test_the_confirm_lift_does_not_calibrate_on_the_staff_hand(tmp_path):
+    rig = _confirmed_by_lifting(tmp_path)
+    rig.run(8.0)  # lifted and held: plenty for a calibration
+    assert rig.state == State.IDLE
+    assert rig.engine._calib_t is None
+    assert rig.engine.status(rig.t)["awaiting_stand"]
+
+
+def test_back_on_its_stand_the_visitor_calibrates_with_the_stand_bias(tmp_path):
+    rig = _confirmed_by_lifting(tmp_path)
+    rig.run(3.0)
+    rig.head.set_worn(False, rig.t)  # back on the stand
+    rig.run(rig.cfg.imu.spread_window_s + rig.cfg.imu.idle_bias_min_s + 3.0)
+    assert rig.state == State.IDLE
+    assert not rig.engine.status(rig.t)["awaiting_stand"]
+    rig.head.set_worn(True, rig.t)  # the visitor
+    rig.run(1.6 + 3.5)
+    assert rig.state == State.ACTIVE
+    assert rig.engine.fusion.bias_source == "vqf"
+
+
+def test_a_new_headset_learns_its_stand_noise_before_the_first_visitor(tmp_path):
+    """No stand noise known: it waits for idle_floor_min_s on the stand, so
+    the put-down rule works from the first visitor on."""
+    rig = _confirmed_by_lifting(tmp_path, saved_floor=None)
+    rig.run(2.0)
+    rig.head.set_worn(False, rig.t)
+    rig.run(rig.cfg.imu.spread_window_s + 0.5 * rig.cfg.interaction.idle_floor_min_s)
+    assert rig.engine.status(rig.t)["awaiting_stand"]  # bias ready, stand noise not yet
+    rig.run(rig.cfg.interaction.idle_floor_min_s)
+    assert not rig.engine.status(rig.t)["awaiting_stand"]
+    assert rig.engine.stand_quiet_dps() is not None
+    rig.head.set_worn(True, rig.t)
+    rig.run(1.6 + 3.5 + 20.0)
+    assert rig.state == State.ACTIVE
+    rig.head.set_worn(False, rig.t)
+    rig.run(2.0 + rig.cfg.imu.spread_window_s + rig.cfg.interaction.idle_still_s)
+    assert rig.state == State.IDLE
+
+
+def test_handed_straight_to_a_visitor_it_wakes_after_the_timeout(tmp_path):
+    rig = _confirmed_by_lifting(tmp_path)
+    rig.run(rig.cfg.interaction.swap_stand_timeout_s - 1.0)
+    assert rig.state == State.IDLE
+    rig.run(2.0)
+    rig.head.shake(rig.t)  # any visitor motion
+    rig.run(1.0 + 3.5)
+    assert rig.state == State.ACTIVE
+
+
+def test_staff_can_still_calibrate_while_it_waits_for_the_stand(tmp_path):
+    rig = _confirmed_by_lifting(tmp_path)
+    rig.run(1.0)
+    rig.engine.command("recalibrate", (), rig.t)
+    assert rig.state == State.CALIBRATING
+    assert not rig.engine.status(rig.t)["awaiting_stand"]
+
+
+def test_the_same_headset_reconnecting_does_not_wait_again(tmp_path):
+    rig = _confirmed_by_lifting(tmp_path)
+    rig.head.set_worn(False, rig.t)
+    rig.run(rig.cfg.imu.spread_window_s + rig.cfg.imu.idle_bias_min_s + 3.0)
+    assert not rig.engine.status(rig.t)["awaiting_stand"]
+    rig.drop()
+    rig.streaming = True
+    rig.run(0.5)
+    assert rig.state == State.IDLE
+    assert not rig.engine.status(rig.t)["awaiting_stand"]
+
+
+def test_the_stand_wait_can_be_turned_off(tmp_path):
+    rig = _confirmed_by_lifting(tmp_path)
+    rig.cfg.interaction.swap_stand_timeout_s = 0.0
+    rig.run(1.6)
+    assert rig.state == State.CALIBRATING

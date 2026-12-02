@@ -11,6 +11,10 @@
 CALIBRATING goes back to IDLE instead when the stillness it calibrated on was
 as quiet as that headset's stand: handled on the stand, then left there.
 
+After a headset swap (staff confirm it by lifting it) IDLE does not wake on
+motion until the headset has lain on its stand long enough to learn its bias
+(and stand noise), or `interaction.swap_stand_timeout_s` has passed.
+
 The engine is driven by samples (`process`) and by the clock (`tick`); it does
 no I/O itself beyond calling `out.send(address, *args)`, which keeps it
 deterministic and testable.
@@ -113,6 +117,11 @@ class Engine:
         self._next_floor_save = 0.0
         self._idle_tilt_since: float | None = None
         self._reset_still_since: float | None = None
+        # After a headset swap: when the wait for the stand began (None = not
+        # waiting), the stand time seen since, and the last tick it counted from.
+        self._swap_since: float | None = None
+        self._swap_stand_s = 0.0
+        self._swap_tick: float | None = None
         # /target goes out at most once per tick: a burst of samples (the Muse
         # sends 3 at a time) can cross a boundary and back, or change column and
         # then row, and TouchDesigner must not see the in-between targets.
@@ -142,6 +151,8 @@ class Engine:
             return
 
         if self.state == State.IDLE:
+            if self._swap_since is not None:
+                return  # a swapped-in headset: the staff lift, not a visitor
             w = self.fusion.last_gyro
             if w is not None and float(np.linalg.norm(w - self.fusion.bias)) > self.cfg.interaction.wake_dps:
                 self._set_state(State.CALIBRATING, t, "motion while idle")
@@ -194,7 +205,9 @@ class Engine:
         if self.state in _TRACKING:
             self._check_not_worn(now)
         elif self.state == State.IDLE:
-            self._learn_floor(now)
+            on_stand = self._learn_floor(now)
+            if self._swap_since is not None:
+                self._wait_for_stand(now, on_stand)
 
         if now >= self._next_pose:
             self._next_pose = now + 1.0 / self.cfg.osc.pose_rate_hz
@@ -219,6 +232,7 @@ class Engine:
         # The gap invalidates the orientation: start again. The bias learned
         # off the head belongs to the headset, so it survives if it is the same one.
         same = headset is not None and headset == self.headset
+        swapped = headset is not None and headset != self.headset
         if headset != self.headset:
             log.info("headset %s -> %s", self.headset or "?", headset or "?")
         self.headset = headset
@@ -228,6 +242,11 @@ class Engine:
         if self._resume_session:
             self._set_state(State.CALIBRATING, now, "headset back during a session")
         else:
+            if swapped and self.cfg.interaction.swap_stand_timeout_s > 0:
+                # Staff confirm a swap by lifting the headset: that lift (and
+                # the staff hand) must not calibrate. Wait for the stand.
+                self._swap_since, self._swap_stand_s, self._swap_tick = now, 0.0, None
+                log.info("headset %s swapped in: idle until it lies on its stand", headset)
             self._set_state(State.IDLE, now, "headset connected")
 
     def command(self, name: str, args: tuple, now: float) -> None:
@@ -308,6 +327,8 @@ class Engine:
         self.state = new
         self.state_since = now
         self.fusion.learn_idle_bias = new == State.IDLE
+        if new in _SESSION:
+            self._swap_since = None  # calibrating anyway (e.g. staff pressed calibrate)
         if new == State.CALIBRATING:
             self.calibrator.reset()
             self._calibration_slow_sent = False
@@ -411,16 +432,41 @@ class Engine:
         if floor.learned:
             self._stand_noise.put(self._floor_key(), floor.value(), floor.learned_s)
 
-    def _learn_floor(self, now: float) -> None:
+    def _learn_floor(self, now: float) -> bool:
+        """Learn the stand noise while lying on the stand; True if it is now."""
         # Lying on the stand: still, and quieter than any head. A hand holding
         # it still stays above the cap.
         spread = self.fusion.spread.std()
-        if (spread is not None and spread < self.cfg.interaction.idle_gyro_std_max_dps
-                and self.fusion.stillness.is_still()):
+        on_stand = (spread is not None and spread < self.cfg.interaction.idle_gyro_std_max_dps
+                    and self.fusion.stillness.is_still())
+        if on_stand:
             self.floor.add(now, spread)
         if self.floor.learned and now >= self._next_floor_save:
             self._next_floor_save = now + self._FLOOR_SAVE_EVERY_S
             self._save_floor()
+        return on_stand
+
+    def swap_stand_needed_s(self) -> float:
+        """Stand time a swapped-in headset needs before a visitor can wake it:
+        enough for the idle bias, and for the stand noise if none is known."""
+        c, ic = self.cfg.imu, self.cfg.interaction
+        if self.floor.value() is None:
+            return max(c.idle_bias_min_s, ic.idle_floor_min_s)
+        return c.idle_bias_min_s
+
+    def _wait_for_stand(self, now: float, on_stand: bool) -> None:
+        if on_stand and self._swap_tick is not None:
+            self._swap_stand_s += now - self._swap_tick
+        self._swap_tick = now
+        if self._swap_stand_s >= self.swap_stand_needed_s():
+            log.info("headset %s rested %.0f s on its stand: ready for a visitor",
+                     self.headset, self._swap_stand_s)
+            self._swap_since = None
+        elif now - self._swap_since >= self.cfg.interaction.swap_stand_timeout_s:
+            log.warning("headset %s never lay still on its stand within %.0f s of the swap; "
+                        "a visitor's motion wakes it now (bias from the head)",
+                        self.headset, self.cfg.interaction.swap_stand_timeout_s)
+            self._swap_since = None
 
     def stand_quiet_dps(self) -> float | None:
         """Below this gyro spread the headset counts as lying on a stand (None =
@@ -550,6 +596,12 @@ class Engine:
             "bias_limit_dps": self.cfg.imu.vqf_bias_clip_dps if self.cfg.imu.backend == "vqf" else None,
             "stand_still_s": round(f.stand_still_s(), 1),
             "stand_needed_s": self.cfg.imu.idle_bias_min_s,
+            # After a swap: idle until the headset lies on its stand ("put it back").
+            "awaiting_stand": self._swap_since is not None,
+            "swap_stand_s": round(self._swap_stand_s, 1) if self._swap_since is not None else None,
+            "swap_stand_needed_s": self.swap_stand_needed_s() if self._swap_since is not None else None,
+            "swap_timeout_s_left": (round(max(0.0, ic.swap_stand_timeout_s - (now - self._swap_since)))
+                                    if self._swap_since is not None else None),
             "motion_dps": None if motion is None else round(motion, 2),
             "spread_dps": None if spread is None else round(spread, 2),
             "put_down_spread_dps": None if quiet is None else round(quiet, 2),

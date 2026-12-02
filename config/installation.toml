@@ -155,6 +155,7 @@ stand_noise_file = "run/stand-noise.json"  # stand noise per headset, kept acros
 idle_tilt_deg = 0.0           # or tilted this far from the calibration pose (0 = off: too brittle)...
 idle_tilt_s = 3.0             # ...for this long
 wake_dps = 30.0               # motion that starts calibration from IDLE
+swap_stand_timeout_s = 20.0   # after a swap, stay idle until it lay on its stand (or this long; 0 = off)
 start_phase = "choosing"      # "choosing" or "watching"
 
 [osc]
