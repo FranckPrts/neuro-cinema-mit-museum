@@ -1,4 +1,4 @@
-"""/nc/aimUv and /nc/cam/aimUv: the wall faced, and where on its screen."""
+"""/nc/aimTile + /nc/aimUv and /nc/cam/aimTile + /nc/cam/aimUv: the wall faced, and where on its screen."""
 
 import math
 from pathlib import Path
@@ -101,15 +101,21 @@ def test_engine_sends_aim_with_the_pose_while_tracking():
     rig = Rig(seed=4)
     rig.run(0.5)
     assert rig.out.last("/aimUv") is None  # nothing before calibration
+    assert rig.out.last("/aimTile") is None
     rig.start_session()
     rig.head.look(yaw=-60, pitch=-20)
     rig.run(1.5)
-    tile, u, v = rig.out.last("/aimUv")
+    (tile,) = rig.out.last("/aimTile")
+    u, v = rig.out.last("/aimUv")
     assert tile == WALL_INDEX["left"]
     assert (tile, u, v) == pytest.approx(
         aim_args(rig.engine.room, rig.engine.fusion.yaw_deg, rig.engine.fusion.pitch_deg), abs=0.01)
-    assert sum(a.endswith("/aimUv") for _, a, _ in rig.out.messages) == \
-        sum(a.endswith("/pose") for _, a, _ in rig.out.messages)
+    n_pose = sum(a.endswith("/pose") for _, a, _ in rig.out.messages)
+    assert sum(a.endswith("/aimUv") for _, a, _ in rig.out.messages) == n_pose
+    assert sum(a.endswith("/aimTile") for _, a, _ in rig.out.messages) == n_pose
+    # Each /aimTile comes just before its /aimUv.
+    addrs = [a for _, a, _ in rig.out.messages]
+    assert all(addrs[i + 1].endswith("/aimUv") for i, a in enumerate(addrs) if a.endswith("/aimTile"))
 
 
 def test_engine_aim_stops_with_tracking():
@@ -118,9 +124,9 @@ def test_engine_aim_stops_with_tracking():
     rig.run(0.5)
     rig.engine.command("idle", (), rig.t)
     assert rig.state == State.IDLE
-    n = len([1 for _, a, _ in rig.out.messages if a.endswith("/aimUv")])
+    n = len([1 for _, a, _ in rig.out.messages if a.endswith(("/aimUv", "/aimTile"))])
     rig.run(1.0)
-    assert len([1 for _, a, _ in rig.out.messages if a.endswith("/aimUv")]) == n
+    assert len([1 for _, a, _ in rig.out.messages if a.endswith(("/aimUv", "/aimTile"))]) == n
 
 
 def test_aim_room_is_the_configured_room():
@@ -142,8 +148,9 @@ def test_camera_relay_follows_each_pose_with_an_aim():
     relay.receive("/nc/cam/pose", 60.0, 5.0, 0.0)
     relay.poll("choosing")
     sent = [(a, args) for _, a, args in out.messages]
-    assert sent[-2:] == [("/nc/cam/pose", (60.0, 5.0, 0.0)), ("/nc/cam/aimUv", aim_args(room, 60.0, 5.0))]
-    assert sent[-1][1][0] == WALL_INDEX["right"]
+    tile, u, v = aim_args(room, 60.0, 5.0)
+    assert sent[-3:] == [("/nc/cam/pose", (60.0, 5.0, 0.0)), ("/nc/cam/aimTile", (tile,)), ("/nc/cam/aimUv", (u, v))]
+    assert tile == WALL_INDEX["right"]
 
 
 def test_camera_relay_without_a_room_sends_no_aim():
@@ -151,7 +158,7 @@ def test_camera_relay_without_a_room_sends_no_aim():
     relay = CameraRelay(out, "/nc", 3.0, clock=lambda: 0.0)
     relay.receive("/nc/cam/pose", 60.0, 5.0, 0.0)
     relay.poll("choosing")
-    assert not [a for _, a, _ in out.messages if a.endswith("/aimUv")]
+    assert not [a for _, a, _ in out.messages if a.endswith(("/aimUv", "/aimTile"))]
 
 
 def test_pose_yaw_is_wrapped():
@@ -173,4 +180,5 @@ def test_camera_relay_wraps_the_pose_yaw():
     relay.receive("/nc/cam/pose", 200.0, 5.0, 0.0)
     relay.poll("choosing")
     sent = [(a, args) for _, a, args in out.messages]
-    assert sent[-2:] == [("/nc/cam/pose", (-160.0, 5.0, 0.0)), ("/nc/cam/aimUv", aim_args(room, -160.0, 5.0))]
+    tile, u, v = aim_args(room, -160.0, 5.0)
+    assert sent[-3:] == [("/nc/cam/pose", (-160.0, 5.0, 0.0)), ("/nc/cam/aimTile", (tile,)), ("/nc/cam/aimUv", (u, v))]

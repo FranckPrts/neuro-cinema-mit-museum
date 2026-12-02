@@ -391,19 +391,21 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 | `/nc/heart` | bpm (float, -1 = unknown), quality (0..1, of the last estimate), age_s (float, seconds since bpm was measured, -1 = unknown), moving (int, 1 = head moving, estimates paused) | 2 Hz, `muse_direct` with `heart_rate.enabled` |
 The engine's output comes in three groups, plus progress and health:
 
-- **aim, per wall**: `/nc/aimUv`, where the gaze falls on the wall it faces;
+- **aim, per wall**: `/nc/aimTile`, the screen the gaze is on, and `/nc/aimUv`,
+  where it falls on the wall it faces;
 - **absolute**: `/nc/pose`, the head's yaw, pitch and roll;
 - **state**: `/nc/state`, `/nc/state/target`, `/nc/state/selected`: the
   interaction state, the target aimed at and the last selection;
 - **progress**: `/nc/progress/*`, how far each pending state change has got.
 
 Surface IDs (strings) name the selection targets: the wall index as in
-`/nc/aimUv` (`0` left, `1` middle, `2` right), then `.area` when the columns are
+`/nc/aimTile` (`0` left, `1` middle, `2` right), then `.area` when the columns are
 split (`.0` top, `.1` bottom): `"1"`, `"2.1"`. `"-1"` = none.
 
 | Address | Arguments | When |
 |---|---|---|
-| `/nc/aimUv` | tile (int: `0` left, `1` front = middle screen, `2` right, `-1` off the screens), u, v (floats) | 30 Hz while tracking (with each `/nc/pose`). See [aimUv](#aimuv) |
+| `/nc/aimTile` | tile (int: `0` left, `1` front = middle screen, `2` right, `-1` off the screens) | 30 Hz while tracking (with each `/nc/pose`, just before `/nc/aimUv`). See [aimTile, aimUv](#aimtile-aimuv) |
+| `/nc/aimUv` | u, v (floats) | 30 Hz while tracking (with each `/nc/pose`). See [aimTile, aimUv](#aimtile-aimuv) |
 | `/nc/pose` | yaw, pitch, roll (degrees) | 30 Hz while tracking. + = right / up / right ear down. yaw is -180 to 180, 0 = middle screen |
 | `/nc/state` | `disconnected` `idle` `calibrating` `active` `selected` `resetting` | on change, and every second |
 | `/nc/state/target` | surface (string, `"-1"` = none), age_s (float: seconds since that surface was last selected, `-1` = not this session) | on change, after a selection, and every second. The target with hysteresis: what a nod would select |
@@ -428,7 +430,8 @@ Camera, re-published by the engine on the same port (only while the camera bench
 | `/nc/cam/state/selected` | surface, age_s, as `/nc/state/selected` (cleared when the camera goes `idle`) | when a dwell selects (not while watching) |
 | `/nc/cam/progress/dwell` | 0.0 to 1.0 | every camera frame while a target is highlighted; 0 when the target goes |
 | `/nc/cam/pose` | yaw, pitch, roll (degrees, yaw -180 to 180, roll = 0) | every camera frame while someone is aiming |
-| `/nc/cam/aimUv` | tile, u, v, as `/nc/aimUv` | after each `/nc/cam/pose` |
+| `/nc/cam/aimTile` | tile, as `/nc/aimTile` | after each `/nc/cam/pose` |
+| `/nc/cam/aimUv` | u, v, as `/nc/aimUv` | after each `/nc/cam/aimTile` |
 | `/nc/cam/event` | name [args] | `camera_connected`, `camera_lost` (nothing for `camera.stale_after_s`, 3 s), `selected <surface>`, `selected_ignored watching` |
 | `/nc/cam/calib` | x y z, aim x y z (room frame, m), bearing, tilt (deg), eye_height (m), split, pitch_offset | on change, and every 5 s (for the viewer) |
 
@@ -446,14 +449,14 @@ TouchDesigner → engine (default `127.0.0.1:7001`):
 | `/nc/cmd/setup` [name] | switch selection setup (sends `/nc/state/target -1 -1`, then re-classifies; yaw and calibration are kept). Unknown name: a warning, no change. No name: re-read `config/selection_setups.toml` and re-apply the active setup |
 
 TouchDesigner tips: string messages (`/state`, `/state/target`,
-`/state/selected`, `/event`) need an **OSC In DAT**; numeric ones (`/aimUv`,
+`/state/selected`, `/event`) need an **OSC In DAT**; numeric ones (`/aimTile`, `/aimUv`,
 `/pose`, `/progress/*`, `/status`) work well in an **OSC In CHOP**. Every
 `/progress/*` is sent all the time (0 when not under way), so a CHOP channel
 never stays stuck at its last value. `/state`, `/state/target`,
 `/state/selected` and `/phase` repeat every second, so a TouchDesigner that
 starts after the engine catches up by itself.
 
-### aimUv
+### aimTile, aimUv
 
 Where the gaze ray (yaw and pitch, from the eyes) meets the wall the yaw faces.
 Floor and ceiling are ignored (each wall is an infinite plane), so the gaze
@@ -465,7 +468,7 @@ always belongs to a wall.
 - Both run 0 to 1 across the screen and carry on linearly past its edges:
   v = 1.5 is half a screen height above the top. v is clamped to -2..3 (it
   grows without bound as the pitch nears ±90°).
-- **tile** is 0..2 only while 0 ≤ u, v ≤ 1. Above or below a screen, in the
+- **tile** (`/aimTile`) is 0..2 only while 0 ≤ u, v ≤ 1. Above or below a screen, in the
   3.7 cm corner gaps and on the back wall it is -1; u and v stay on the wall
   faced (u just under 0 or over 1 in a corner gap).
 - u and v are proportional to distance on the wall, not to head angle. On the
@@ -521,7 +524,7 @@ ever written to disk.
 | `src/neurocinema/gestures.py` | nod and shake detection |
 | `src/neurocinema/targets.py` | yaw/pitch → a target per column (or six, top/bottom, with `areas = "split"`), with hysteresis |
 | `src/neurocinema/setups.py`, `config/selection_setups.toml` | named selection setups: the yaw range of each column |
-| `src/neurocinema/room.py` | room and screens from `config/rooms/<room>.toml`: screen yaws for the targets, `/aimUv`, gaze hits for the viewer |
+| `src/neurocinema/room.py` | room and screens from `config/rooms/<room>.toml`: screen yaws for the targets, `/aimTile` and `/aimUv`, gaze hits for the viewer |
 | `src/neurocinema/engine.py` | the state machine and OSC messages |
 | `src/neurocinema/app.py` | main loop, status, commands |
 | `src/neurocinema/supervisor.py`, `musestream.py` | running and restarting muselsl |

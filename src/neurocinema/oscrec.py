@@ -306,7 +306,7 @@ def _summary_of(messages: list[dict]) -> dict:
 
 
 # Sent continuously (headset and camera): left out of --info's event list.
-_CONTINUOUS = ("/pose", "/gaze", "/aim", "/aimUv", "/dwell", "/calibration", "/calib", "/status", "/status/stream",
+_CONTINUOUS = ("/pose", "/gaze", "/aim", "/aimTile", "/aimUv", "/dwell", "/calibration", "/calib", "/status", "/status/stream",
                "/heartbeat")
 # Re-sent regularly by the snapshot: --info shows them only when they change.
 _SNAPSHOT = ("/state", "/state/target", "/state/selected", "/phase", "/target", "/setup", "/screen", "/half", "/headset")

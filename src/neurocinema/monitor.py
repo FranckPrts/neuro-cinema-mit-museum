@@ -15,13 +15,13 @@ from pythonosc.osc_server import BlockingOSCUDPServer
 
 from .room import WALL_INDEX
 
-CONTINUOUS = ("pose", "aimUv", "progress/calibration", "progress/dwell", "progress/putdown",
+CONTINUOUS = ("pose", "aimTile", "aimUv", "progress/calibration", "progress/dwell", "progress/putdown",
               "progress/recentre", "progress/hold", "status", "status/stream", "heartbeat")
 # Re-sent every second by the snapshot; only print them when they change
 # (the ages in state/target and state/selected are left out of the comparison).
 SNAPSHOT = ("state", "phase", "state/target", "state/selected", "setup")
 AGED = ("state/target", "state/selected")
-# /aimUv tile -> name.
+# /aimTile tile -> name.
 WALLS = tuple(sorted(WALL_INDEX, key=WALL_INDEX.get))
 
 
@@ -69,7 +69,8 @@ class Monitor:
             y, p, r = self.live["pose"]
             parts.append(f"yaw {y:+6.1f}  pitch {p:+6.1f}  roll {r:+5.1f}")
         if "aimUv" in self.live:
-            tile, u, v = self.live["aimUv"][:3]
+            tile = self.live.get("aimTile", (-1,))[0]
+            u, v = self.live["aimUv"][:2]
             name = WALLS[int(tile)] if 0 <= int(tile) < len(WALLS) else "off"
             parts.append(f"{name} u {float(u):.2f} v {float(v):.2f}")
         for prog in ("calibration", "dwell", "putdown", "recentre", "hold"):

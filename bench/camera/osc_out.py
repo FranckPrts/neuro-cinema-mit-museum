@@ -1,7 +1,7 @@
 """The camera bench's output in the engine's OSC format, under /nc/cam/.
 
 What the bench sends to the engine, which re-publishes it in its own layout
-(/nc/cam/state/target, /nc/cam/aimUv, ...; see src/neurocinema/camera.py and
+(/nc/cam/state/target, /nc/cam/aimTile, /nc/cam/aimUv, ...; see src/neurocinema/camera.py and
 the README's OSC reference):
 
   /nc/cam/heartbeat  uptime_s                     1 Hz

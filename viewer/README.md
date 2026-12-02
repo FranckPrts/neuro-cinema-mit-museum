@@ -63,11 +63,12 @@ the page always shows what the engine uses (also after a switch from
 TouchDesigner or the simulator's `s`). "reload" asks the engine to re-read the
 file. The ranges of the active setup are listed below the dropdown.
 
-**Gaze line**: from the engine's `/nc/aimUv` (tile, u v on its screen), a
-vertical line from floor to ceiling at u on the screen faced; white for the
-IMU, gold for the camera (`/nc/cam/aimUv`). It is drawn from what the engine
+**Gaze line**: from the engine's `/nc/aimTile` (the wall's screen) and
+`/nc/aimUv` (u v on it), a vertical line from floor to ceiling at u on the
+screen faced; white for the IMU, gold for the camera (`/nc/cam/aimTile`,
+`/nc/cam/aimUv`). It is drawn from what the engine
 sends, not from the pose, so it shows what TouchDesigner receives. It is hidden
-off the screens (tile -1) and 1 s after the messages stop. The panel's "aimUv"
+off the screens (tile -1) and 1 s after the messages stop. The panel's "aimTile aimUv"
 row shows the same values.
 
 Press `v` to toggle the visitor's own view. Reload the page after editing the

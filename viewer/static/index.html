@@ -88,7 +88,7 @@
   <div id="setupranges"></div>
   <div class="row"><span class="k">target</span><span id="target">-</span></div>
   <div class="row"><span class="k">yaw pitch roll</span><span id="pose">-</span></div>
-  <div class="row"><span class="k">aimUv</span><span id="gaze">-</span></div>
+  <div class="row"><span class="k">aimTile aimUv</span><span id="gaze">-</span></div>
   <div class="row"><span class="k" id="barlabel">dwell</span><span id="barval"></span></div>
   <div class="bar"><div id="bar"></div></div>
   <div id="vs" hidden>
@@ -407,8 +407,8 @@ const camHit = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 8), new THREE.M
 camHit.visible = false;
 scene.add(camHit);
 
-// /nc/aimUv and /nc/cam/aimUv: tile (wall index, -1 off the screens), u v on
-// that wall's screen (0..1, u left to right facing the wall). Drawn as a
+// /nc/aimTile and /nc/cam/aimTile: tile (wall index, -1 off the screens);
+// /nc/aimUv and /nc/cam/aimUv: u v on that wall's screen (0..1, u left to right facing the wall). Drawn as a
 // vertical line, floor to ceiling, on that wall while on a screen. Walls as in room.py walls(), in the scene frame
 // (the room frame moved by the visitor's position): origin = bottom-left
 // corner seen from inside, u = the wall's left-to-right direction.
@@ -485,8 +485,11 @@ function onMessage(a, v) {
   switch (a) {
     case "pose": [S.yaw, S.pitch, S.roll] = v.map(Number); S.lastPose = performance.now(); break;
     case "cam/pose": [C.yaw, C.pitch] = v.map(Number); C.lastPose = C.lastMsg = performance.now(); break;
-    case "aimUv": S.gaze = v.map(Number); S.lastGaze = performance.now(); break;
-    case "cam/aimUv": C.gaze = v.map(Number); C.lastGaze = performance.now(); break;
+    // The engine sends /aimTile just before /aimUv: S.gaze = [tile, u, v].
+    case "aimTile": S.tile = Number(v[0]); break;
+    case "cam/aimTile": C.tile = Number(v[0]); break;
+    case "aimUv": S.gaze = [S.tile ?? -1, ...v.map(Number)]; S.lastGaze = performance.now(); break;
+    case "cam/aimUv": C.gaze = [C.tile ?? -1, ...v.map(Number)]; C.lastGaze = performance.now(); break;
     case "cam/state/target": C.target = surfaceKey(v[0]); C.lastMsg = performance.now(); break;
     case "cam/progress/dwell": C.dwell = Number(v[0]); break;
     case "cam/state": C.state = v[0]; C.lastMsg = performance.now(); break;
@@ -796,7 +799,7 @@ function frame() {
   }
   $("disagree").textContent = String(V.count);
 
-  // Gaze lines (/aimUv, /cam/aimUv): hidden off the screens and when the stream stops.
+  // Gaze lines (/aimTile + /aimUv, /cam/aimTile + /cam/aimUv): hidden off the screens and when the stream stops.
   for (const [line, G] of [[gazeLineImu, S], [gazeLineCam, C]]) {
     const p = G.gaze && G.gaze[0] >= 0 && now - G.lastGaze < 1000 ? gazeLinePosition(G.gaze[0], G.gaze[1]) : null;
     if (p) line.position.copy(p);

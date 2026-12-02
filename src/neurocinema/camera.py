@@ -10,7 +10,7 @@ its own outputs in the engine's layout, under /nc/cam/:
   /target col row                 /state/target surface age_s   (as /nc/state/target)
   /selected col row               /state/selected surface age_s (as /nc/state/selected)
   /dwell x                        /progress/dwell x
-  /pose yaw pitch roll            /pose (yaw wrapped to [-180, 180)), then /aimUv tile u v
+  /pose yaw pitch roll            /pose (yaw wrapped to [-180, 180)), then /aimTile tile, /aimUv u v
   /event selected col row         /event selected surface
   /event ..., /calib ...          unchanged
 
@@ -27,7 +27,8 @@ with these changes:
     active;
   - the camera's selections are forgotten when it goes idle (a new visitor);
   - the bench's legacy /nc/cam/aim, /highlight and /select are dropped;
-  - /nc/cam/aimUv is worked out by the engine as /nc/aimUv is (the camera's
+  - /nc/cam/aimTile and /nc/cam/aimUv are worked out by the engine as
+    /nc/aimTile and /nc/aimUv are (the camera's
     yaw is already in the room frame: 0 = straight at the middle screen).
 """
 
@@ -70,7 +71,7 @@ class CameraRelay:
     def __init__(self, out: Output, prefix: str, stale_after_s: float,
                  clock: Callable[[], float] = time.monotonic, watch: OscWatch | None = None,
                  room: dict | None = None):
-        """`room`: the room for /cam/aimUv (None: no /cam/aimUv)."""
+        """`room`: the room for /cam/aimTile and /cam/aimUv (None: neither is sent)."""
         self.out = out
         self.room = room
         self.watch = watch
@@ -189,7 +190,9 @@ class CameraRelay:
                 pitch = float(args[1]) if len(args) > 1 else 0.0
             except (TypeError, ValueError):
                 pitch = 0.0
-            self._send("aimUv", *aim_args(self.room, yaw, pitch))
+            tile, u, v = aim_args(self.room, yaw, pitch)
+            self._send("aimTile", tile)
+            self._send("aimUv", u, v)
 
     def _lose(self, why: str) -> None:
         self.connected = False

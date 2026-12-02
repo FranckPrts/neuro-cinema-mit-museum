@@ -132,7 +132,7 @@ def hit(cfg: dict, yaw_deg: float, pitch_deg: float = 0.0) -> dict:
 
 
 # Index of each wall: left to right as the visitor turns from the left screen
-# to the right one, then the (bare) back wall. /nc/aimUv's tile is 0..2.
+# to the right one, then the (bare) back wall. /nc/aimTile is 0..2.
 WALL_INDEX = {"left": 0, "front": 1, "right": 2, "back": 3}
 
 # /nc/aimUv v grows without bound as the pitch nears +-90 deg.
@@ -147,7 +147,7 @@ def wrap_deg(a: float) -> float:
 
 @dataclass(frozen=True)
 class WallAim:
-    """Where the gaze falls on the wall it faces (what /nc/aimUv sends).
+    """Where the gaze falls on the wall it faces (what /nc/aimTile and /nc/aimUv send).
 
     The gaze ray (yaw and pitch, from the eyes) meets the wall the yaw faces;
     floor and ceiling are ignored (the wall is taken as an infinite plane), so

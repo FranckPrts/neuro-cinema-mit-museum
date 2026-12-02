@@ -69,18 +69,18 @@ class Output(Protocol):
 
 
 def aim_room(t: TargetsConfig) -> dict:
-    """The room /aimUv is worked out in: the room file `t` picks (also with
+    """The room /aimTile and /aimUv are worked out in: the room file `t` picks (also with
     from_room = false, where the screens' yaws come from [targets] instead),
     else the default room, with a warning."""
     try:
         return load_room(room_path(t))
     except (ConfigError, RoomError) as e:
-        log.warning("aimUv: %s; using the default room", e)
+        log.warning("aim: %s; using the default room", e)
         return load_room(None)
 
 
 def aim_args(room: dict, yaw_deg: float, pitch_deg: float) -> tuple[int, float, float]:
-    """/aimUv tile u v (see room.wall_aim)."""
+    """tile (for /aimTile), u, v (for /aimUv); see room.wall_aim."""
     a = wall_aim(room, yaw_deg, pitch_deg)
     return a.tile, round(a.u, 4), round(a.v, 4)
 
@@ -129,7 +129,7 @@ class Engine:
         self.nod = OscillationDetector("nod", cfg.gestures.nod)
         self.shake = OscillationDetector("shake", cfg.gestures.shake)
         self.calibrator = Calibrator(cfg.calibration.still_s)
-        self.room = aim_room(cfg.targets)  # for /aimUv
+        self.room = aim_room(cfg.targets)  # for /aimTile, /aimUv
         self.phase = Phase(cfg.interaction.start_phase)
         self.state = State.DISCONNECTED
         self.state_since: float | None = None  # None until the first state change
@@ -614,7 +614,9 @@ class Engine:
         if self.state in _TRACKING:
             f = self.fusion
             self.out.send(f"{self.p}/pose", round(wrap_deg(f.yaw_deg), 2), round(f.pitch_deg, 2), round(f.roll_deg, 2))
-            self.out.send(f"{self.p}/aimUv", *aim_args(self.room, f.yaw_deg, f.pitch_deg))
+            tile, u, v = aim_args(self.room, f.yaw_deg, f.pitch_deg)
+            self.out.send(f"{self.p}/aimTile", tile)
+            self.out.send(f"{self.p}/aimUv", u, v)
 
     CALIB_EVERY_S = 5.0
 
