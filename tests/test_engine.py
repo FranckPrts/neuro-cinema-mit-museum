@@ -25,17 +25,17 @@ def test_full_flow_selects_a_whole_column_by_default():
 
     rig.head.look(yaw=-40, pitch=12)
     rig.run(1.5)
-    assert rig.out.last("/target") == ("left", "none")
+    assert rig.out.last("/state/target")[0] == "0"
     rig.head.look(pitch=-12)  # down the same screen: same target
     rig.run(1.0)
-    assert rig.out.last("/target") == ("left", "none")
-    assert rig.out.last("/dwell") == (1.0,)
+    assert rig.out.last("/state/target")[0] == "0"
+    assert rig.out.last("/progress/dwell") == (1.0,)
 
     rig.head.nod(rig.t)
     rig.run(1.0)
     assert rig.state == State.SELECTED
-    assert rig.out.last("/selected") == ("left", "none")
-    assert rig.out.events("selected") == [("selected", "left", "none")]
+    assert rig.out.last("/state/selected")[0] == "0"
+    assert rig.out.events("selected") == [("selected", "0")]
     assert rig.engine.targets.current.surface_id == "0"
 
 
@@ -46,13 +46,13 @@ def test_full_flow_select_left_top_with_the_split():
 
     rig.head.look(yaw=-40, pitch=12)
     rig.run(1.5)
-    assert rig.out.last("/target") == ("left", "top")
-    assert rig.out.last("/dwell") == (1.0,)
+    assert rig.out.last("/state/target")[0] == "0.0"
+    assert rig.out.last("/progress/dwell") == (1.0,)
 
     rig.head.nod(rig.t)
     rig.run(1.0)
     assert rig.state == State.SELECTED
-    assert rig.out.last("/selected") == ("left", "top")
+    assert rig.out.last("/state/selected")[0] == "0.0"
 
     rig.run(2.5)
     assert rig.state == State.ACTIVE
@@ -63,10 +63,10 @@ def test_nod_selects_bottom_of_right_screen_without_flipping_row():
     rig.start_session()
     rig.head.look(yaw=40, pitch=-8)
     rig.run(1.5)
-    assert rig.out.last("/target") == ("right", "bottom")
+    assert rig.out.last("/state/target")[0] == "2.1"
     rig.head.nod(rig.t)
     rig.run(1.0)
-    assert rig.out.last("/selected") == ("right", "bottom")
+    assert rig.out.last("/state/selected")[0] == "2.1"
 
 
 def test_shake_resets_yaw_drift():
@@ -74,7 +74,7 @@ def test_shake_resets_yaw_drift():
     rig.start_session()
     rig.engine.fusion.yaw_deg += 30  # simulate a large accumulated drift
     rig.run(1.0)
-    assert rig.out.last("/target")[0] == "right"  # wrong: visitor faces middle
+    assert rig.out.last("/state/target")[0] == "2"  # wrong: visitor faces middle
     rig.head.shake(rig.t)
     rig.run(3.0)
     assert rig.out.events("shake")
@@ -83,7 +83,7 @@ def test_shake_resets_yaw_drift():
     assert abs(rig.engine.fusion.yaw_deg) < 3
     rig.head.look(pitch=8)
     rig.run(1.0)
-    assert rig.out.last("/target") == ("middle", "none")
+    assert rig.out.last("/state/target")[0] == "1"
 
 
 def test_a_shake_faster_than_the_gyro_range_still_resets_yaw():
@@ -98,7 +98,7 @@ def test_a_shake_faster_than_the_gyro_range_still_resets_yaw():
     assert abs(rig.engine.fusion.yaw_deg) < 3
     rig.head.look(pitch=8)
     rig.run(1.0)
-    assert rig.out.last("/target") == ("middle", "none")
+    assert rig.out.last("/state/target")[0] == "1"
 
 
 def test_selection_reanchors_yaw_towards_screen_centre():
@@ -196,7 +196,7 @@ def test_target_follows_a_turn_promptly():
     rig.start_session()
     rig.head.look(yaw=40, pitch=10)
     rig.run(0.5)
-    assert rig.out.last("/target") == ("right", "none")
+    assert rig.out.last("/state/target")[0] == "2"
 
 
 def test_nod_right_after_looking_up_never_selects_the_previous_row():
@@ -206,12 +206,12 @@ def test_nod_right_after_looking_up_never_selects_the_previous_row():
     rig.start_session()
     rig.head.look(yaw=0, pitch=-10)
     rig.run(1.5)
-    assert rig.out.last("/target") == ("middle", "bottom")
+    assert rig.out.last("/state/target")[0] == "1.1"
     rig.head.look(pitch=10)
     rig.run(0.15)  # still moving up
     rig.head.nod(rig.t)
     rig.run(1.0)
-    assert ("middle", "bottom") not in [s for s in rig.out.events("selected")]
+    assert ("selected", "1.1") not in rig.out.events("selected")
 
 
 def _on_the_stand_then_worn(rig: Rig, stand_s: float = 15.0) -> None:
@@ -287,10 +287,10 @@ def test_full_flow_with_the_vqf_backend():
     assert rig.engine.fusion.bias_source == "vqf"
     rig.head.look(yaw=-40, pitch=12)
     rig.run(1.5)
-    assert rig.out.last("/target") == ("left", "none")
+    assert rig.out.last("/state/target")[0] == "0"
     rig.head.nod(rig.t)
     rig.run(1.0)
-    assert rig.out.last("/selected") == ("left", "none")
+    assert rig.out.last("/state/selected")[0] == "0"
     rig.run(2.5)
     rig.head.look(yaw=0, pitch=0)
     rig.run(1.5)
@@ -324,18 +324,18 @@ def test_setup_command_switches_columns_live():
     rig.start_session()
     rig.head.look(yaw=17, pitch=8)
     rig.run(1.0)
-    assert rig.out.last("/target") == ("middle", "none")  # built-in: middle up to 20
+    assert rig.out.last("/state/target")[0] == "1"  # built-in: middle up to 20
     yaw, calibrated = rig.engine.fusion.yaw_deg, rig.engine.fusion.calibrated
     rig.out.messages.clear()
     rig.engine.command("setup", ("narrow-centre",), rig.t)
     sent = [(a, args) for _, a, args in rig.out.messages]
-    assert ("/nc/target", ("none", "none")) in sent
+    assert ("/nc/state/target", ("-1", -1.0)) in sent
     assert ("/nc/setup", ("narrow-centre", -60, -12, -18, 18, 12, 60, -30, 0, 30, 0, 40, "full")) in sent
     assert rig.out.events("setup") == [("setup", "narrow-centre")]
     assert rig.engine.fusion.yaw_deg == yaw and rig.engine.fusion.calibrated == calibrated
     assert rig.state == State.ACTIVE
     rig.run(0.5)
-    assert rig.out.last("/target") == ("right", "none")  # narrow-centre: middle ends at 18
+    assert rig.out.last("/state/target")[0] == "2"  # narrow-centre: middle ends at 18
 
 
 def test_unknown_setup_changes_nothing():
@@ -382,7 +382,7 @@ def test_target_sent_once_per_tick_not_per_sample():
     rig.head.look(yaw=0, pitch=12)
     rig.run(1.0)
     e = rig.engine
-    assert rig.out.last("/target") == ("middle", "top")
+    assert rig.out.last("/state/target")[0] == "1.0"
 
     def burst(*poses):
         n = len(rig.out.messages)
@@ -390,9 +390,9 @@ def test_target_sent_once_per_tick_not_per_sample():
             if e.targets.update(rig.t, yaw, pitch):
                 e._target_pending = True
         e.tick(rig.t)
-        return [args for _, a, args in rig.out.messages[n:] if a.endswith("/target")]
+        return [args for _, a, args in rig.out.messages[n:] if a.endswith("/state/target")]
 
-    assert burst((-40, 12), (-40, -12)) == [("left", "bottom")]  # not left top first
+    assert burst((-40, 12), (-40, -12)) == [("0.1", -1.0)]  # not left top first
     assert burst((0, -12), (-40, -12)) == []                    # there and back: nothing
 
 
@@ -576,12 +576,90 @@ def test_split_back_on_restores_six_targets():
     rig.start_session()
     rig.head.look(yaw=40, pitch=10)
     rig.run(1.0)
-    assert rig.out.last("/target") == ("right", "top")
+    assert rig.out.last("/state/target")[0] == "2.0"
     rig.head.look(pitch=-10)
     rig.run(1.0)
-    assert rig.out.last("/target") == ("right", "bottom")
+    assert rig.out.last("/state/target")[0] == "2.1"
     assert rig.engine.targets.current.surface_id == "2.1"
     assert rig.out.last("/setup")[-1] == "split"
+
+
+def test_state_target_and_selected_carry_the_age_since_a_selection():
+    rig = Rig(seed=31)
+    rig.start_session()
+    assert rig.out.last("/state/selected") == ("-1", -1.0)  # nothing selected yet
+    rig.head.look(yaw=-40, pitch=5)
+    rig.run(1.5)
+    assert rig.out.last("/state/target") == ("0", -1.0)  # left, never selected
+    rig.head.nod(rig.t)
+    rig.run(1.0)
+    assert rig.out.last("/state/selected")[0] == "0"
+    rig.run(3.0)  # hold over; snapshots every second
+    surface, age = rig.out.last("/state/target")
+    assert surface == "0" and 2.5 < age < 4.5
+    assert rig.out.last("/state/selected")[0] == "0" and rig.out.last("/state/selected")[1] > 2.5
+    rig.head.look(yaw=0)
+    rig.run(1.0)
+    assert rig.out.last("/state/target") == ("1", -1.0)  # middle was never selected
+    assert rig.out.last("/state/selected")[0] == "0"  # still the last selection
+
+
+def test_a_new_visitor_starts_with_nothing_selected():
+    rig = Rig(seed=32)
+    rig.start_session()
+    rig.head.look(yaw=40, pitch=5)
+    rig.run(1.5)
+    rig.head.nod(rig.t)
+    rig.run(3.0)
+    assert rig.out.last("/state/selected")[0] == "2"
+    rig.engine.command("idle", (), rig.t)
+    assert rig.out.last("/state/selected") == ("-1", -1.0)
+    assert rig.out.last("/state/target") == ("-1", -1.0)
+
+
+def test_every_progress_is_sent_all_the_time():
+    rig = Rig(seed=33)
+    rig.run(0.5)  # disconnected or idle: all zero, still sent
+    names = ("calibration", "dwell", "putdown", "recentre", "hold")
+    assert all(rig.out.last(f"/progress/{n}") == (0.0,) for n in names)
+    counts = {n: sum(a.endswith(f"/progress/{n}") for _, a, _ in rig.out.messages) for n in names}
+    assert len(set(counts.values())) == 1 and counts["dwell"] > 5
+
+
+def test_progress_follows_each_transition():
+    rig = Rig(seed=34)
+    rig.start_session()
+    seen = [args[0] for _, a, args in rig.out.messages if a.endswith("/progress/calibration")]
+    assert max(seen) > 0.9 and rig.out.last("/progress/calibration") == (0.0,)  # back to 0 once active
+    rig.head.look(yaw=40, pitch=5)
+    rig.run(1.5)
+    rig.head.nod(rig.t)
+    rig.run(1.0)
+    assert rig.state == State.SELECTED
+    assert 0 < rig.out.last("/progress/hold")[0] < 1
+    assert rig.out.last("/progress/dwell") == (0.0,)  # dwell only counts in active
+    rig.run(2.0)
+    assert rig.state == State.ACTIVE and rig.out.last("/progress/hold") == (0.0,)
+    rig.head.shake(rig.t)
+    rig.run(0.8)
+    if rig.state == State.RESETTING:
+        assert rig.out.last("/progress/recentre")[0] > 0
+    rig.run(3.0)
+    assert rig.out.last("/progress/recentre") == (0.0,)
+
+
+def test_putdown_progress_rises_as_the_headset_lies_still():
+    rig = _from_the_stand(0.25)
+    rig.head.set_worn(False, rig.t)  # back on the stand
+    peak = 0.0
+    for _ in range(100):  # 2 s taking it off, the spread window, then idle_still_s
+        rig.run(0.25)
+        if rig.state != State.ACTIVE:
+            break
+        peak = max(peak, rig.out.last("/progress/putdown")[0])
+    assert rig.state == State.IDLE
+    assert peak > 0.5
+    assert rig.out.last("/progress/putdown") == (0.0,)
 
 
 def _confirmed_by_lifting(tmp_path, saved_floor: float | None = 0.27, noise: float = 0.27) -> Rig:

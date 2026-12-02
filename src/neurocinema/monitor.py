@@ -1,7 +1,7 @@
 """`nc-monitor`: print what the engine sends, without TouchDesigner.
 
 Discrete messages (state, target, events, errors) are printed as lines;
-continuous ones (pose, dwell, status) are folded into one live status line.
+continuous ones (pose, aim, progress, status) are folded into one live status line.
 """
 
 from __future__ import annotations
@@ -15,10 +15,13 @@ from pythonosc.osc_server import BlockingOSCUDPServer
 
 from .room import WALL_INDEX
 
-CONTINUOUS = ("pose", "gaze", "dwell", "calibration", "status", "status/stream", "heartbeat")
-# Re-sent every second by the snapshot; only print them when they change.
-SNAPSHOT = ("state", "phase", "target", "setup")
-# /gaze wall index -> name.
+CONTINUOUS = ("pose", "aimUv", "progress/calibration", "progress/dwell", "progress/putdown",
+              "progress/recentre", "progress/hold", "status", "status/stream", "heartbeat")
+# Re-sent every second by the snapshot; only print them when they change
+# (the ages in state/target and state/selected are left out of the comparison).
+SNAPSHOT = ("state", "phase", "state/target", "state/selected", "setup")
+AGED = ("state/target", "state/selected")
+# /aimUv tile -> name.
 WALLS = tuple(sorted(WALL_INDEX, key=WALL_INDEX.get))
 
 
@@ -41,9 +44,10 @@ class Monitor:
             self._draw()
             return
         if name in SNAPSHOT:
-            if self.last.get(name) == args:
+            key = args[:1] if name in AGED else args
+            if self.last.get(name) == key:
                 return
-            self.last[name] = args
+            self.last[name] = key
         self._line(f"{name:<14} {' '.join(map(str, args))}")
 
     def _line(self, text: str) -> None:
@@ -64,15 +68,14 @@ class Monitor:
         if "pose" in self.live:
             y, p, r = self.live["pose"]
             parts.append(f"yaw {y:+6.1f}  pitch {p:+6.1f}  roll {r:+5.1f}")
-        if "gaze" in self.live:
-            wall, x, _ = self.live["gaze"]
-            name = WALLS[int(wall)] if 0 <= int(wall) < len(WALLS) else str(wall)
-            parts.append(f"{name} x {float(x):.2f}")
-        if "dwell" in self.live:
-            d = float(self.live["dwell"][0])
-            parts.append("dwell " + "#" * int(d * 10) + "." * (10 - int(d * 10)))
-        if "calibration" in self.live and self.last.get("state") == ("calibrating",):
-            parts.append(f"calibrating {float(self.live['calibration'][0]) * 100:3.0f}%")
+        if "aimUv" in self.live:
+            tile, u, v = self.live["aimUv"][:3]
+            name = WALLS[int(tile)] if 0 <= int(tile) < len(WALLS) else "off"
+            parts.append(f"{name} u {float(u):.2f} v {float(v):.2f}")
+        for prog in ("calibration", "dwell", "putdown", "recentre", "hold"):
+            d = float(self.live.get(f"progress/{prog}", (0.0,))[0])
+            if d > 0:
+                parts.append(f"{prog} " + "#" * int(d * 10) + "." * (10 - int(d * 10)))
         if "status" in self.live:
             c, age, rate, motion = self.live["status"]
             parts.append(f"{'link ok' if c else 'NO LINK'} {rate:4.1f} Hz age {age} ms motion {motion}")

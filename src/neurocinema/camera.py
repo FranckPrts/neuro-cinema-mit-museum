@@ -2,22 +2,33 @@
 
 The camera bench (bench/camera) does its own pointing and dwell selection and
 sends its messages to the engine (camera.listen_port, default 7004). The
-engine is the only program TouchDesigner talks to, so it forwards them on its
-own outputs, with these changes:
+engine is the only program TouchDesigner talks to, so it re-publishes them on
+its own outputs in the engine's layout, under /nc/cam/:
+
+  bench sends                     engine publishes
+  /state name                     /state name
+  /target col row                 /state/target surface age_s   (as /nc/state/target)
+  /selected col row               /state/selected surface age_s (as /nc/state/selected)
+  /dwell x                        /progress/dwell x
+  /pose yaw pitch roll            /pose (yaw wrapped to [-180, 180)), then /aimUv tile u v
+  /event selected col row         /event selected surface
+  /event ..., /calib ...          unchanged
+
+with these changes:
 
   - /nc/cam/heartbeat and the bench's camera_started / camera_stopped events
     are not forwarded; the engine sends /nc/cam/event camera_connected on the
     first message and camera_lost after camera_stopped or stale_after_s of
-    silence, then /nc/cam/state idle and /nc/cam/target none none, so no stale
-    highlight stays on screen;
-  - while the phase is watching, selections are blocked as nods are:
-    /nc/cam/selected is dropped, /nc/cam/event selected becomes
-    /nc/cam/event selected_ignored watching, and /nc/cam/state selected is
-    sent as active;
+    silence, then /nc/cam/state idle, /nc/cam/state/target -1 -1 and
+    /nc/cam/progress/dwell 0, so no stale highlight stays on screen;
+  - while the phase is watching, selections are blocked as nods are: the
+    bench's /selected is dropped, /event selected becomes
+    /nc/cam/event selected_ignored watching, and /state selected is sent as
+    active;
+  - the camera's selections are forgotten when it goes idle (a new visitor);
   - the bench's legacy /nc/cam/aim, /highlight and /select are dropped;
-  - each /nc/cam/pose is followed by /nc/cam/gaze wall_index x angle_deg,
-    worked out by the engine as /nc/gaze is (the camera's yaw is already in
-    the room frame: 0 = straight at the middle screen).
+  - /nc/cam/aimUv is worked out by the engine as /nc/aimUv is (the camera's
+    yaw is already in the room frame: 0 = straight at the middle screen).
 """
 
 from __future__ import annotations
@@ -31,20 +42,35 @@ from collections.abc import Callable
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_server import BlockingOSCUDPServer
 
-from .engine import Output, gaze_args
+from .engine import Output, Selections, aim_args
+from .room import wrap_deg
+from .setups import COLUMNS
+from .targets import Target
 from .oscwatch import CAM, OscWatch
 
 log = logging.getLogger(__name__)
 
-# What the engine re-publishes (after the prefix /nc/cam/).
+# What the engine takes from the bench (after the prefix /nc/cam/).
 FORWARD = ("state", "target", "dwell", "selected", "pose", "event", "calib")
+
+
+def surface_of(col: object, row: object) -> str | None:
+    """The bench's `col row` as a surface ID ("1", "2.1"); None = no target."""
+    col, row = str(col), str(row)
+    if col == "none" or col not in COLUMNS:
+        return None
+    try:
+        return (Target(col) if row == "none" else Target(col, row)).surface_id
+    except KeyError:
+        log.debug("camera: unknown row %r", row)
+        return None
 
 
 class CameraRelay:
     def __init__(self, out: Output, prefix: str, stale_after_s: float,
                  clock: Callable[[], float] = time.monotonic, watch: OscWatch | None = None,
                  room: dict | None = None):
-        """`room`: the room for /cam/gaze (None: no /cam/gaze)."""
+        """`room`: the room for /cam/aimUv (None: no /cam/aimUv)."""
         self.out = out
         self.room = room
         self.watch = watch
@@ -53,7 +79,9 @@ class CameraRelay:
         self.clock = clock
         self.connected = False
         self._last_msg = 0.0
-        self._latest: dict[str, tuple] = {}  # last state / target sent, for snapshots
+        self._state: str | None = None  # last state sent, for snapshots
+        self._target: str | None = None  # surface aimed at
+        self.selections = Selections()
         self._queue: queue.SimpleQueue[tuple[str, tuple]] = queue.SimpleQueue()
         self._server: BlockingOSCUDPServer | None = None
 
@@ -95,11 +123,11 @@ class CameraRelay:
             self._lose(f"nothing for {self.stale_after_s:g} s")
 
     def snapshot(self) -> None:
-        """Re-send the camera's state and target (for /nc/cmd/snapshot)."""
-        if self.connected:
-            for name in ("state", "target"):
-                if name in self._latest:
-                    self._send(name, *self._latest[name])
+        """Re-send the camera's state, target and selection (for /nc/cmd/snapshot)."""
+        if self.connected and self._state is not None:
+            self._send("state", self._state)
+            self._send_target(self.clock())
+            self._send_selected(self.clock())
 
     def _handle(self, address: str, args: tuple, phase: str, now: float) -> None:
         if not address.startswith(self.cam):
@@ -118,30 +146,72 @@ class CameraRelay:
             self._send("event", "camera_connected")
         if name not in FORWARD or event == "camera_started":
             return
-        if phase == "watching":
-            if name == "selected":
-                return
-            if event == "selected":
+        watching = phase == "watching"
+        if name == "selected":
+            surface = surface_of(*args[:2]) if len(args) >= 2 else None
+            if not watching and surface is not None:
+                self.selections.add(surface, now)
+                self._send_selected(now)
+                self._send_target(now)  # its age is now 0
+            return
+        if event == "selected":
+            if watching:
                 self._send("event", "selected_ignored", "watching")
-                return
-            if name == "state" and args and args[0] == "selected":
-                args = ("active",)
-        self._send(name, *args)
-        if name == "pose" and self.room is not None and args:
+            else:
+                self._send("event", "selected", surface_of(*args[1:3]) or "-1")
+            return
+        if name == "state":
+            state = str(args[0]) if args else "idle"
+            if watching and state == "selected":
+                state = "active"
+            self._send_state(state)
+            return
+        if name == "target":
+            surface = surface_of(*args[:2]) if len(args) >= 2 else None
+            if surface is None and self._target is not None:
+                self._send("progress/dwell", 0.0)
+            self._target = surface
+            self._send_target(now)
+            return
+        if name == "dwell":
+            self._send("progress/dwell", *args)
+            return
+        yaw = None
+        if name == "pose" and args:
             try:
-                yaw = float(args[0])
+                yaw = wrap_deg(float(args[0]))
+                args = (yaw, *args[1:])
             except (TypeError, ValueError):
-                return
-            self._send("gaze", *gaze_args(self.room, yaw))
+                pass
+        self._send(name, *args)
+        if yaw is not None and self.room is not None:
+            try:
+                pitch = float(args[1]) if len(args) > 1 else 0.0
+            except (TypeError, ValueError):
+                pitch = 0.0
+            self._send("aimUv", *aim_args(self.room, yaw, pitch))
 
     def _lose(self, why: str) -> None:
         self.connected = False
         log.info("camera lost (%s)", why)
         self._send("event", "camera_lost")
-        self._send("state", "idle")
-        self._send("target", "none", "none")
+        self._send_state("idle")
+        self._target = None
+        self._send_target(self.clock())
+        self._send("progress/dwell", 0.0)
+
+    def _send_state(self, state: str) -> None:
+        if state == "idle" and self.selections.last is not None:
+            self.selections.clear()  # a new visitor starts with nothing selected
+            self._send_selected(self.clock())
+        self._state = state
+        self._send("state", state)
+
+    def _send_target(self, now: float) -> None:
+        self._send("state/target", *self.selections.target_args(self._target, now))
+
+    def _send_selected(self, now: float) -> None:
+        self._send("state/selected", *self.selections.selected_args(now))
 
     def _send(self, name: str, *args: object) -> None:
-        if name in ("state", "target"):
-            self._latest[name] = args
         self.out.send(self.cam + name, *args)

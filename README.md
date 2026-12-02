@@ -95,6 +95,10 @@ look up/down (top/bottom with the split on), `n` nod, `h` shake, `o` take the he
 the connection, `q` quit. The virtual head starts idle: move it (or press `o`
 twice) to start calibration, then keep still for 2 s.
 
+**Closest to the museum without hardware** (headset manager, status page,
+battery, heart rate, and the same keys): `nc-engine --sim-headsets`, see
+[Headset manager](#headset-manager-proof-of-concept).
+
 **With the headset:**
 
 ```bash
@@ -146,7 +150,7 @@ in `config/local.toml`) and run `nc-monitor --port 7002` and
 `python viewer/nc_viewer.py --osc-port 7003`.
 
 In VS Code, "Tasks: Run Task" has these ready: each `Try: ...` task (headset,
-camera, sim, alone or together, with the viewer and monitor) first runs
+camera, sim, sim headsets, alone or together, with the viewer and monitor) first runs
 `scripts/nc-cleanup.sh`, which stops whatever this repo left running and shows
 who still holds the ports. From a terminal: `bash scripts/nc-cleanup.sh`
 (Windows: `.\scripts\nc-cleanup.ps1`).
@@ -266,8 +270,15 @@ shows the headsets, their battery and the swap buttons.
 
 ```bash
 nc-engine --sim-headsets
-# open http://127.0.0.1:8081, tap "Use headset B"; the fake headset is "lifted" after 3 s
+# open http://127.0.0.1:8081, tap "Use headset B", then press o in the engine's terminal to pick it up
 ```
+
+The simulator keys (see [Running](#running)) then drive the headset in use:
+`o` picks it up (confirms it) and later takes it off, `c` takes it out of range
+and back (the manager reconnects), arrows / `1 2 3` / `n` / `h` look, select and
+reset. Each fake headset stays where it was across a reconnect or a swap. With
+`--no-keyboard` (or no terminal) the chosen headset lifts itself 3 s after
+connecting. VS Code task: "sim headsets + viewer + monitor (closest to the museum)".
 
 **With real headsets**, in `config/local.toml`:
 
@@ -301,7 +312,7 @@ the default.
 | `disconnected` | no data from the headset | data returns (to `calibrating` if a visitor was mid-session, otherwise `idle`) |
 | `idle` | headset not worn (attract mode) | strong motion (someone picks it up), or `/cmd/start` |
 | `calibrating` | "look at the middle screen and keep still" | 2 s of stillness (→ `active`); back to `idle` if that stillness was as quiet as the headset's stand (handled on the stand, then left there) |
-| `active` | tracking: `/target` and `/dwell` update | nod (`selected`), shake (`resetting`), headset off (`idle`) |
+| `active` | tracking: `/state/target` and `/progress/dwell` update | nod (`selected`), shake (`resetting`), headset off (`idle`) |
 | `selected` | a choice was made; target frozen | after 2 s, back to `active` |
 | `resetting` | shake seen; waiting for the head to settle | still for 0.3 s (or 3 s), yaw zeroed, `active` |
 
@@ -321,19 +332,20 @@ the default.
   came from across the shared zone) or leave gaps (no target). `[targets] setup`
   picks the one at startup, `nc-engine --setup <name>` overrides it, and
   `/nc/cmd/setup <name>` (or the viewer's dropdown, or `s` in the simulator)
-  switches while running without recalibrating. `/nc/target` and `/nc/selected`
-  are unchanged; only which angles map to which column changes.
+  switches while running without recalibrating. The surface IDs in
+  `/nc/state/target` and `/nc/state/selected` are unchanged; only which angles
+  map to which column changes.
 
 ### Selection areas
 
 `[targets] areas` says how each column is divided:
 
-- `"full"` (default): one full-height target per column. `/nc/target` and
-  `/nc/selected` send the row as `none`: `/nc/target left none`. `none none`
-  still means no target.
+- `"full"` (default): one full-height target per column. Surface IDs `"0"`
+  `"1"` `"2"` (left, middle, right).
 - `"split"` (parked): top and bottom halves divided by pitch at
   `split_pitch_deg`, with a `pitch_hysteresis_deg` dead band, and the row
-  held while a nod is under way: six targets, rows `top` / `bottom`, as before.
+  held while a nod is under way: six targets, surface IDs `"0.0"` (left top)
+  to `"2.1"` (right bottom).
 
 To turn the split back on, set it for every setup in `config/local.toml` (or
 `config/installation.toml`):
@@ -377,15 +389,32 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 | `/nc/status/error` | code (`stream_unrecoverable` / `ok`), message | after repeated stream failures; `ok` once recovered |
 | `/nc/headset` | label (string, `""` = none), battery_percent (float, -1 = unknown), minutes_left (float, -1 = unknown), phase (`no_headset` `connecting` `confirming` `active` `reconnecting`), alert (`ok` `swap_soon` `offline`) | 2 Hz, `muse_direct` only |
 | `/nc/heart` | bpm (float, -1 = unknown), quality (0..1, of the last estimate), age_s (float, seconds since bpm was measured, -1 = unknown), moving (int, 1 = head moving, estimates paused) | 2 Hz, `muse_direct` with `heart_rate.enabled` |
+The engine's output comes in three groups, plus progress and health:
+
+- **aim, per wall**: `/nc/aimUv`, where the gaze falls on the wall it faces;
+- **absolute**: `/nc/pose`, the head's yaw, pitch and roll;
+- **state**: `/nc/state`, `/nc/state/target`, `/nc/state/selected`: the
+  interaction state, the target aimed at and the last selection;
+- **progress**: `/nc/progress/*`, how far each pending state change has got.
+
+Surface IDs (strings) name the selection targets: the wall index as in
+`/nc/aimUv` (`0` left, `1` middle, `2` right), then `.area` when the columns are
+split (`.0` top, `.1` bottom): `"1"`, `"2.1"`. `"-1"` = none.
+
+| Address | Arguments | When |
+|---|---|---|
+| `/nc/aimUv` | tile (int: `0` left, `1` front = middle screen, `2` right, `-1` off the screens), u, v (floats) | 30 Hz while tracking (with each `/nc/pose`). See [aimUv](#aimuv) |
+| `/nc/pose` | yaw, pitch, roll (degrees) | 30 Hz while tracking. + = right / up / right ear down. yaw is -180 to 180, 0 = middle screen |
 | `/nc/state` | `disconnected` `idle` `calibrating` `active` `selected` `resetting` | on change, and every second |
+| `/nc/state/target` | surface (string, `"-1"` = none), age_s (float: seconds since that surface was last selected, `-1` = not this session) | on change, after a selection, and every second. The target with hysteresis: what a nod would select |
+| `/nc/state/selected` | surface (string), age_s (float: seconds since). `"-1" -1` = nothing selected this session | on a selection, when a new visitor starts (`idle`), and every second |
+| `/nc/progress/calibration` | 0.0 to 1.0 | 30 Hz, always (0 unless `calibrating`): calibrating → active |
+| `/nc/progress/dwell` | 0.0 to 1.0 | 30 Hz, always (0 unless `active`): time facing the target; 1.0 = a nod would be accepted |
+| `/nc/progress/putdown` | 0.0 to 1.0 | 30 Hz, always: as still as the stand for `idle_still_s` → `idle` (drops to 0 when the headset moves) |
+| `/nc/progress/recentre` | 0.0 to 1.0 | 30 Hz, always (0 unless `resetting`): head settling after a shake |
+| `/nc/progress/hold` | 0.0 to 1.0 | 30 Hz, always (0 unless `selected`): selected → active |
 | `/nc/phase` | `choosing` / `watching` | on change, and every second |
-| `/nc/target` | column (`left` `middle` `right` `none`), row (`none` = the whole column, the default `areas = "full"`; `top` `bottom` with `areas = "split"`). `none none` = no target | on change, and every second |
-| `/nc/selected` | column, row, as `/nc/target` | when a nod selects |
-| `/nc/dwell` | 0.0 to 1.0 | 30 Hz in `active`; reaches 1.0 when a nod would be accepted |
-| `/nc/calibration` | 0.0 to 1.0 | 30 Hz in `calibrating` |
-| `/nc/pose` | yaw, pitch, roll (degrees) | 30 Hz while tracking. + = right / up / right ear down |
-| `/nc/gaze` | wall (int: 0 left, 1 front = middle screen, 2 right, 3 back), x (0.0 to 1.0 across that wall's screen, left to right as seen facing the wall: the left wall runs back to front, the right wall front to back), angle (degrees, -180 to 180: yaw from the middle screen's calibration point, + = right) | with each `/nc/pose`. Where the gaze falls left/right, worked out from the room file (`[targets] room`); pitch does not change it (looking down still gives the wall in front). `angle` is the pose yaw wrapped, for a receiver that ignores the walls |
-| `/nc/event` | name [args] | `engine_started`, `engine_stopped`, `calibrated`, `calibration_slow`, `nod`, `shake`, `reset`, `selected <col> <row>`, `nod_ignored <watching\|no_target\|dwell>`, `setup <name>` |
+| `/nc/event` | name [args] | `engine_started`, `engine_stopped`, `calibrated`, `calibration_slow`, `nod`, `shake`, `reset`, `selected <surface>`, `nod_ignored <watching\|no_target\|dwell>`, `setup <name>` |
 | `/nc/calib/imu` | backend, bias_source (`idle` `worn` `vqf` `none`), bias_dps (float), since_s (float, -1 = not calibrated), yaw_corrected_deg (float: re-anchoring + shake resets since calibration; large = drift), clipped (int: gyro samples at full scale since calibration) | on calibration, `/cmd/snapshot`, and every 5 s |
 | `/nc/calib/room` | from_room (0/1), room_hash (string), left, middle, right screen centre yaws, then column bounds lo, left\|middle, middle\|right, hi (degrees) | same |
 | `/nc/setup` | name, then yaw ranges left lo hi, middle lo hi, right lo hi, then column centres left middle right, split_pitch, max_pitch (degrees), then areas (`full` / `split`) | on a switch, every second, and with `/nc/calib/*` |
@@ -395,12 +424,12 @@ Camera, re-published by the engine on the same port (only while the camera bench
 | Address | Arguments | When |
 |---|---|---|
 | `/nc/cam/state` | `idle` `active` `selected` (`idle` when the camera is lost; `selected` is sent as `active` while watching) | on change, and every second |
-| `/nc/cam/target` | column, row, as `/nc/target` (row `none` unless the bench runs with `--halves`) | on change, and every second |
-| `/nc/cam/selected` | column, row | when a dwell selects (not while watching) |
-| `/nc/cam/dwell` | 0.0 to 1.0 | every camera frame while a target is highlighted |
-| `/nc/cam/pose` | yaw, pitch, roll (degrees, roll = 0) | every camera frame while someone is aiming |
-| `/nc/cam/gaze` | wall, x, angle, as `/nc/gaze` | after each `/nc/cam/pose` |
-| `/nc/cam/event` | name [args] | `camera_connected`, `camera_lost` (nothing for `camera.stale_after_s`, 3 s), `selected <col> <row>`, `selected_ignored watching` |
+| `/nc/cam/state/target` | surface, age_s, as `/nc/state/target` (`.0`/`.1` areas only when the bench runs with `--halves`) | on change, and every second |
+| `/nc/cam/state/selected` | surface, age_s, as `/nc/state/selected` (cleared when the camera goes `idle`) | when a dwell selects (not while watching) |
+| `/nc/cam/progress/dwell` | 0.0 to 1.0 | every camera frame while a target is highlighted; 0 when the target goes |
+| `/nc/cam/pose` | yaw, pitch, roll (degrees, yaw -180 to 180, roll = 0) | every camera frame while someone is aiming |
+| `/nc/cam/aimUv` | tile, u, v, as `/nc/aimUv` | after each `/nc/cam/pose` |
+| `/nc/cam/event` | name [args] | `camera_connected`, `camera_lost` (nothing for `camera.stale_after_s`, 3 s), `selected <surface>`, `selected_ignored watching` |
 | `/nc/cam/calib` | x y z, aim x y z (room frame, m), bearing, tilt (deg), eye_height (m), split, pitch_offset | on change, and every 5 s (for the viewer) |
 
 TouchDesigner → engine (default `127.0.0.1:7001`):
@@ -413,13 +442,42 @@ TouchDesigner → engine (default `127.0.0.1:7001`):
 | `/nc/cmd/phase` `choosing\|watching` | allow or block selections |
 | `/nc/cmd/restart_stream` | restart muselsl (not counted as a failure) |
 | `/nc/cmd/ping` [args] | replies `/nc/pong` [args] |
-| `/nc/cmd/snapshot` | re-send state, phase and target now (and the camera's state and target) |
-| `/nc/cmd/setup` [name] | switch selection setup (sends `/nc/target none none`, then re-classifies; yaw and calibration are kept). Unknown name: a warning, no change. No name: re-read `config/selection_setups.toml` and re-apply the active setup |
+| `/nc/cmd/snapshot` | re-send state, phase, target and selection now (and the camera's) |
+| `/nc/cmd/setup` [name] | switch selection setup (sends `/nc/state/target -1 -1`, then re-classifies; yaw and calibration are kept). Unknown name: a warning, no change. No name: re-read `config/selection_setups.toml` and re-apply the active setup |
 
-TouchDesigner tips: string messages (`/state`, `/target`, `/event`) need an
-**OSC In DAT**; numeric ones (`/pose`, `/gaze`, `/dwell`, `/calibration`, `/status`)
-work well in an **OSC In CHOP**. `/state`, `/phase` and `/target` repeat every
-second, so a TouchDesigner that starts after the engine catches up by itself.
+TouchDesigner tips: string messages (`/state`, `/state/target`,
+`/state/selected`, `/event`) need an **OSC In DAT**; numeric ones (`/aimUv`,
+`/pose`, `/progress/*`, `/status`) work well in an **OSC In CHOP**. Every
+`/progress/*` is sent all the time (0 when not under way), so a CHOP channel
+never stays stuck at its last value. `/state`, `/state/target`,
+`/state/selected` and `/phase` repeat every second, so a TouchDesigner that
+starts after the engine catches up by itself.
+
+### aimUv
+
+Where the gaze ray (yaw and pitch, from the eyes) meets the wall the yaw faces.
+Floor and ceiling are ignored (each wall is an infinite plane), so the gaze
+always belongs to a wall.
+
+- **u**: metres from the screen's left edge ÷ screen width, left to right as
+  seen facing the wall (the left wall runs back to front, the right wall front
+  to back). **v**: metres above the screen's bottom edge ÷ screen height.
+- Both run 0 to 1 across the screen and carry on linearly past its edges:
+  v = 1.5 is half a screen height above the top. v is clamped to -2..3 (it
+  grows without bound as the pitch nears ±90°).
+- **tile** is 0..2 only while 0 ≤ u, v ≤ 1. Above or below a screen, in the
+  3.7 cm corner gaps and on the back wall it is -1; u and v stay on the wall
+  faced (u just under 0 or over 1 in a corner gap).
+- u and v are proportional to distance on the wall, not to head angle. On the
+  MIT Museum front screen, 10° of yaw gives u 0.65, 20° gives 0.81, the edge
+  is about 30.5°; v = 1 (the top) is about 15° of pitch, v = 2 about 40°. v
+  moves less per degree on the side walls (closer) than on the front wall, and
+  less towards a wall's far ends.
+- One unit of u and one of v are different lengths (front screen: about 6.3 m
+  and 3 m); scale by the screen's aspect ratio for a round cursor.
+- v depends on `eye_height_m` and `ceiling_m`, both still unconfirmed in the
+  room files, and head pitch is not eye gaze: treat v as approximate until the
+  room is measured.
 
 ## Recovery
 
@@ -463,7 +521,7 @@ ever written to disk.
 | `src/neurocinema/gestures.py` | nod and shake detection |
 | `src/neurocinema/targets.py` | yaw/pitch → a target per column (or six, top/bottom, with `areas = "split"`), with hysteresis |
 | `src/neurocinema/setups.py`, `config/selection_setups.toml` | named selection setups: the yaw range of each column |
-| `src/neurocinema/room.py` | room and screens from `config/rooms/<room>.toml`: screen yaws for the targets, gaze hits for the viewer |
+| `src/neurocinema/room.py` | room and screens from `config/rooms/<room>.toml`: screen yaws for the targets, `/aimUv`, gaze hits for the viewer |
 | `src/neurocinema/engine.py` | the state machine and OSC messages |
 | `src/neurocinema/app.py` | main loop, status, commands |
 | `src/neurocinema/supervisor.py`, `musestream.py` | running and restarting muselsl |

@@ -5,12 +5,13 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Callable
+from contextlib import nullcontext
 from typing import TYPE_CHECKING
 
-from ..sources.sim import SimSource
-
 if TYPE_CHECKING:
+    from ..ble import FakeDriver
     from ..engine import Engine
+    from ..sources.sim import SimSource
 
 HELP = """\
 simulator keys:
@@ -21,8 +22,8 @@ simulator keys:
   0                  look straight ahead (calibration pose)
   n                  nod (confirm)
   h                  head shake (reset)
-  o                  take headset off / put it on
-  c                  drop / restore the Bluetooth connection
+  o                  take headset off / put it on (also: pick it up to confirm)
+  c                  drop / restore the Bluetooth connection (out of range)
   ?                  this help
   q                  quit
 """
@@ -79,18 +80,37 @@ class KeyReader:
             self._old = None
 
 
+HEADSETS_HINT = """\
+simulated headsets: choose one on the status page, then press o to pick it up
+(that confirms it, as staff lifting a real one). Keys act on the headset in use.
+"""
+
+# Keys that need a connected headset to act on.
+HEAD_KEYS = frozenset(("left", "right", "up", "down", "a", "d", "w", "x", "1", "2", "3",
+                       "t", "b", "0", "n", "h", "o"))
+
+
 class SimKeyboard:
-    """An App hook: reads keys each loop and moves the virtual head."""
+    """An App hook: reads keys each loop and moves the virtual head.
+
+    `source` is the simulator source (`--sim`, one head, always there) or the
+    fake Bluetooth driver (`--sim-headsets`), whose head is the connected
+    headset's and None while no headset is connected.
+    """
 
     COLUMN_KEYS = {"1": "left", "2": "middle", "3": "right"}
 
-    def __init__(self, source: SimSource, engine: Engine, quit_: Callable[[], None]):
+    def __init__(self, source: SimSource | FakeDriver, engine: Engine, quit_: Callable[[], None],
+                 hint: str = ""):
         self.source = source
         self.engine = engine
-        self.head = source.head
         self.quit = quit_
         self.reader = KeyReader()
-        print(HELP, file=sys.stderr)
+        print(HELP + hint, file=sys.stderr)
+
+    @property
+    def head(self):
+        return self.source.head
 
     def __call__(self, now: float) -> None:
         for key in self.reader.read():
@@ -100,6 +120,13 @@ class SimKeyboard:
         print(f"[sim] {text}", file=sys.stderr)
 
     def _handle(self, key: str, now: float) -> None:
+        if key in HEAD_KEYS and self.head is None:
+            self._say("no headset connected: choose one on the status page")
+            return
+        with getattr(self.source, "lock", None) or nullcontext():
+            self._handle_locked(key, now)
+
+    def _handle_locked(self, key: str, now: float) -> None:
         h = self.head
         if key in ("left", "a"):
             h.look(yaw=h.target_yaw - 10)
@@ -134,6 +161,9 @@ class SimKeyboard:
             self._say("headset on" if h.worn else "headset off")
             return
         elif key == "c":
+            if h is None and self.source.streaming:
+                self._say("no headset connected")
+                return
             self.source.streaming = not self.source.streaming
             self._say("connection restored" if self.source.streaming else "connection dropped")
             return

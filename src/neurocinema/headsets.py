@@ -259,7 +259,8 @@ class HeadsetManager:
                 self._set_phase(Phase.ACTIVE, now, f"Headset {label} connected.")
             else:
                 self._confirm_deadline = now + self.cfg.confirm_timeout_s
-                self._set_phase(Phase.CONFIRMING, now, f"Pick up headset {label} to confirm.")
+                code = self.headsets[label].name.removeprefix("Muse-")
+                self._set_phase(Phase.CONFIRMING, now, f"Lift headset {label} (#{code}) off its stand to confirm it.")
         elif kind == "connect_failed":
             _, label, reason = event
             if label != self.current:
@@ -377,6 +378,9 @@ class HeadsetManager:
             "message": self.message,
             "phase": self.phase.value,
             "phase_s": round(now - self.phase_since),
+            # Seconds left to lift the chosen headset before it is released (confirming only).
+            "confirm_s_left": (max(0, round(self._confirm_deadline - now))
+                               if self.phase == Phase.CONFIRMING else None),
             "current": self.current,
             "auto_adopted": self.auto_adopted,
             "receiving": self.connected(),

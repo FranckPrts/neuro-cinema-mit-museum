@@ -131,9 +131,13 @@ def hit(cfg: dict, yaw_deg: float, pitch_deg: float = 0.0) -> dict:
     return out
 
 
-# Index of each wall in /nc/gaze: left to right as the visitor turns from the
-# left screen to the right one, then the (bare) back wall.
+# Index of each wall: left to right as the visitor turns from the left screen
+# to the right one, then the (bare) back wall. /nc/aimUv's tile is 0..2.
 WALL_INDEX = {"left": 0, "front": 1, "right": 2, "back": 3}
+
+# /nc/aimUv v grows without bound as the pitch nears +-90 deg.
+AIM_V_RANGE = (-2.0, 3.0)
+_MAX_PITCH_DEG = 89.9
 
 
 def wrap_deg(a: float) -> float:
@@ -142,31 +146,39 @@ def wrap_deg(a: float) -> float:
 
 
 @dataclass(frozen=True)
-class WallGaze:
-    """Where the gaze falls left/right, wall by wall (what /nc/gaze sends).
+class WallAim:
+    """Where the gaze falls on the wall it faces (what /nc/aimUv sends).
 
-    wall: the wall faced (WALL_INDEX). x: across that wall's screen, 0 = its
-    left edge, 1 = its right edge, as seen facing the wall from inside (the
-    left wall runs back to front, the right wall front to back), clamped to
-    0..1. u_m: the same in metres from the wall's left corner. angle_deg: the
-    yaw itself, wrapped to [-180, 180), 0 = the middle screen's calibration
-    point, + = right.
+    The gaze ray (yaw and pitch, from the eyes) meets the wall the yaw faces;
+    floor and ceiling are ignored (the wall is taken as an infinite plane), so
+    the gaze always belongs to a wall.
+
+    u: metres from the screen's left edge / screen width, left to right as seen
+    facing the wall from inside (the left wall runs back to front, the right
+    wall front to back). v: metres above the screen's bottom edge / screen
+    height, clamped to AIM_V_RANGE. Both run 0..1 across the screen and carry
+    on linearly past its edges; neither is linear in degrees.
+    tile: WALL_INDEX of the wall when (u, v) is on its screen, else -1 (above
+    or below a screen, in a corner gap, on the back wall).
     """
 
     wall: str
-    index: int
-    x: float
-    u_m: float
-    angle_deg: float
+    tile: int
+    u: float
+    v: float
 
 
-def wall_gaze(cfg: dict, yaw_deg: float) -> WallGaze:
-    """The wall the yaw faces and where across it, whatever the pitch: walls are
-    vertical, so a ray's left/right position on a wall depends on its yaw only.
-    Floor and ceiling never come in; the gaze always belongs to a wall."""
-    yaw = wrap_deg(yaw_deg)
-    h = hit(cfg, yaw, 0.0)  # level ray: always meets a wall
-    return WallGaze(h["surface"], WALL_INDEX[h["surface"]], min(1.0, max(0.0, h["su"])), h["u"], yaw)
+def wall_aim(cfg: dict, yaw_deg: float, pitch_deg: float = 0.0) -> WallAim:
+    """The wall the gaze faces, and where on its screen (see WallAim)."""
+    h = hit(cfg, wrap_deg(yaw_deg), 0.0)  # level ray: always meets a wall, at horizontal distance d
+    wall, d = h["surface"], h["distance"]
+    w, i = walls(cfg)[wall], cfg["screens"]["inset_m"]
+    pitch = max(-_MAX_PITCH_DEG, min(_MAX_PITCH_DEG, pitch_deg))
+    y = cfg["room"]["eye_height_m"] + d * math.tan(math.radians(pitch))
+    u = h["su"]
+    v = max(AIM_V_RANGE[0], min(AIM_V_RANGE[1], (y - i) / (w["height"] - 2 * i)))
+    on = wall in cfg["screens"]["walls"] and wall != "back" and 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0
+    return WallAim(wall, WALL_INDEX[wall] if on else -1, u, v)
 
 
 @dataclass(frozen=True)

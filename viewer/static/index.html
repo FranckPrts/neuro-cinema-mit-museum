@@ -88,7 +88,7 @@
   <div id="setupranges"></div>
   <div class="row"><span class="k">target</span><span id="target">-</span></div>
   <div class="row"><span class="k">yaw pitch roll</span><span id="pose">-</span></div>
-  <div class="row"><span class="k">gaze wall</span><span id="gaze">-</span></div>
+  <div class="row"><span class="k">aimUv</span><span id="gaze">-</span></div>
   <div class="row"><span class="k" id="barlabel">dwell</span><span id="barval"></span></div>
   <div class="bar"><div id="bar"></div></div>
   <div id="vs" hidden>
@@ -407,12 +407,21 @@ const camHit = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 8), new THREE.M
 camHit.visible = false;
 scene.add(camHit);
 
-// /nc/gaze and /nc/cam/gaze: wall index, x across that wall's screen (0..1,
-// left to right facing the wall), angle. Drawn as a vertical line, floor to
-// ceiling, on that wall. Walls as in room.py walls(), in the scene frame
+// /nc/aimUv and /nc/cam/aimUv: tile (wall index, -1 off the screens), u v on
+// that wall's screen (0..1, u left to right facing the wall). Drawn as a
+// vertical line, floor to ceiling, on that wall while on a screen. Walls as in room.py walls(), in the scene frame
 // (the room frame moved by the visitor's position): origin = bottom-left
 // corner seen from inside, u = the wall's left-to-right direction.
 const WALL_NAMES = ["left", "front", "right", "back"];  // room.WALL_INDEX
+const COLS = ["left", "middle", "right"];
+// /state/target and /state/selected surface ID -> region key: "1" -> "middle",
+// "2.1" -> "right/bottom"; "-1" -> null.
+function surfaceKey(id) {
+  const [c, a] = String(id).split(".");
+  const col = COLS[Number(c)];
+  if (!col) return null;
+  return a === undefined ? col : `${col}/${["top", "bottom"][Number(a)]}`;
+}
 const WALLS = (() => {
   const hw = ROOM_W / 2, hd = ROOM_D / 2;
   return {
@@ -476,33 +485,31 @@ function onMessage(a, v) {
   switch (a) {
     case "pose": [S.yaw, S.pitch, S.roll] = v.map(Number); S.lastPose = performance.now(); break;
     case "cam/pose": [C.yaw, C.pitch] = v.map(Number); C.lastPose = C.lastMsg = performance.now(); break;
-    case "gaze": S.gaze = v.map(Number); S.lastGaze = performance.now(); break;
-    case "cam/gaze": C.gaze = v.map(Number); C.lastGaze = performance.now(); break;
-    case "cam/target":
-      C.target = v[0] === "none" ? null : (v[1] === "none" ? v[0] : `${v[0]}/${v[1]}`);
-      C.lastMsg = performance.now(); break;
-    case "cam/dwell": C.dwell = Number(v[0]); break;
+    case "aimUv": S.gaze = v.map(Number); S.lastGaze = performance.now(); break;
+    case "cam/aimUv": C.gaze = v.map(Number); C.lastGaze = performance.now(); break;
+    case "cam/state/target": C.target = surfaceKey(v[0]); C.lastMsg = performance.now(); break;
+    case "cam/progress/dwell": C.dwell = Number(v[0]); break;
     case "cam/state": C.state = v[0]; C.lastMsg = performance.now(); break;
-    case "cam/selected": C.selected = v[1] === "none" ? v[0] : `${v[0]}/${v[1]}`; C.selectedAt = performance.now(); break;
+    case "cam/state/selected":
+      // age 0: just selected (re-sent every second with a growing age).
+      if (v[0] !== "-1" && Number(v[1]) < 0.5) { C.selected = surfaceKey(v[0]); C.selectedAt = performance.now(); }
+      break;
     case "cam/event": logLine(`camera ${v.join(" ")}`); break;
-    case "dwell": S.dwell = Number(v[0]); break;
-    case "calibration": S.calibration = Number(v[0]); break;
+    case "progress/dwell": S.dwell = Number(v[0]); break;
+    case "progress/calibration": S.calibration = Number(v[0]); break;
     case "heartbeat": S.lastBeat = performance.now(); break;
     case "state":
       if (v[0] !== S.state) logLine(`state ${v[0]}`);
       S.state = v[0]; $("state").textContent = v[0]; break;
     case "phase": $("phase").textContent = v[0]; break;
-    case "target": {
-      // row "none" = a full-height column (areas "full"); column "none" = no target.
-      const t = v[0] === "none" ? null : (v[1] === "none" ? v[0] : `${v[0]}/${v[1]}`);
+    case "state/target": {
+      const t = surfaceKey(v[0]);
       S.target = t; $("target").textContent = t ?? "none"; break;
     }
-    case "selected":
-      S.selected = v[1] === "none" ? v[0] : `${v[0]}/${v[1]}`; S.selectedAt = performance.now(); break;
     case "event":
       logLine(v.join(" "));
       if (["confirm", "recenter", "calibrated", "reset"].includes(v[0])) S.flashAt = performance.now();
-      if (v[0] === "selected") { S.selected = v[2] === "none" ? v[1] : `${v[1]}/${v[2]}`; S.selectedAt = performance.now(); }
+      if (v[0] === "selected") { S.selected = surfaceKey(v[1]); S.selectedAt = performance.now(); }
       break;
     case "calib/imu": onCalibImu(v); break;
     case "calib/room": onCalibRoom(v); break;
@@ -789,14 +796,14 @@ function frame() {
   }
   $("disagree").textContent = String(V.count);
 
-  // Gaze lines (/gaze, /cam/gaze): hidden when the stream stops.
+  // Gaze lines (/aimUv, /cam/aimUv): hidden off the screens and when the stream stops.
   for (const [line, G] of [[gazeLineImu, S], [gazeLineCam, C]]) {
-    const p = G.gaze && now - G.lastGaze < 1000 ? gazeLinePosition(G.gaze[0], G.gaze[1]) : null;
+    const p = G.gaze && G.gaze[0] >= 0 && now - G.lastGaze < 1000 ? gazeLinePosition(G.gaze[0], G.gaze[1]) : null;
     if (p) line.position.copy(p);
     line.visible = p !== null;
   }
   $("gaze").textContent = S.gaze && now - S.lastGaze < 1000
-    ? `${WALL_NAMES[S.gaze[0]] ?? S.gaze[0]} x ${S.gaze[1].toFixed(2)} · ${S.gaze[2].toFixed(1)}°` : "-";
+    ? `${WALL_NAMES[S.gaze[0]] ?? "off"} u ${S.gaze[1].toFixed(2)} v ${S.gaze[2].toFixed(2)}` : "-";
   stepCheck(now, imuLive, camLive);
 
   // HUD

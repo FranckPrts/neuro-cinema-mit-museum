@@ -306,10 +306,10 @@ def _summary_of(messages: list[dict]) -> dict:
 
 
 # Sent continuously (headset and camera): left out of --info's event list.
-_CONTINUOUS = ("/pose", "/gaze", "/aim", "/dwell", "/calibration", "/calib", "/status", "/status/stream",
+_CONTINUOUS = ("/pose", "/gaze", "/aim", "/aimUv", "/dwell", "/calibration", "/calib", "/status", "/status/stream",
                "/heartbeat")
 # Re-sent regularly by the snapshot: --info shows them only when they change.
-_SNAPSHOT = ("/state", "/phase", "/target", "/setup", "/screen", "/half", "/headset")
+_SNAPSHOT = ("/state", "/state/target", "/state/selected", "/phase", "/target", "/setup", "/screen", "/half", "/headset")
 
 
 def _print_events(messages: list[dict]) -> None:
@@ -317,7 +317,7 @@ def _print_events(messages: list[dict]) -> None:
     last: dict[str, list] = {}
     for m in messages:
         a, args = m["address"], m.get("args", [])
-        if a.endswith(_CONTINUOUS):
+        if a.endswith(_CONTINUOUS) or "/progress/" in a:
             continue
         if a.endswith(_SNAPSHOT):
             if last.get(a) == args:

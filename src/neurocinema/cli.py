@@ -44,14 +44,17 @@ def setup_logging(cfg: Config, level_override: str | None) -> None:
 SIM_BATTERY = {"A": 22.0, "B": 96.0, "C": 71.0, "D": 100.0}
 
 
-def make_headset_manager(cfg: Config, simulated: bool):
+def make_headset_manager(cfg: Config, simulated: bool, keyboard: bool = False):
     from .ble import BleWorker
     from .headsets import HeadsetManager
 
     if simulated:
         from .ble import FakeDriver
 
-        driver = FakeDriver({f"Muse-SIM{label}": pct for label, pct in SIM_BATTERY.items()})
+        # With the keyboard, staff "pick up" the chosen headset with `o`; without
+        # it, the fake headset lifts itself 3 s after connecting.
+        driver = FakeDriver({f"Muse-SIM{label}": pct for label, pct in SIM_BATTERY.items()},
+                            lifted_after_s=None if keyboard else 3.0)
     else:
         if not cfg.headsets.registry:
             log.error("source.kind = 'muse_direct' needs headsets.registry, e.g. "
@@ -74,15 +77,18 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="nc-engine", description=__doc__)
     p.add_argument("-c", "--config", type=Path, action="append",
                    help=f"TOML config file (repeatable; default {DEFAULT_CONFIG} then {LOCAL_CONFIG} if present)")
-    p.add_argument("--sim", action="store_true", help="use the virtual head instead of the headset")
-    p.add_argument("--no-headset", action="store_true",
-                   help="run without a headset (source.kind = none): only relay the camera")
+    kind = p.add_mutually_exclusive_group()
+    kind.add_argument("--sim", action="store_true", help="use the virtual head instead of the headset")
+    kind.add_argument("--no-headset", action="store_true",
+                      help="run without a headset (source.kind = none): only relay the camera")
     p.add_argument("--no-camera", action="store_true", help="do not listen for the camera bench")
-    p.add_argument("--no-keyboard", action="store_true", help="simulator without keyboard control")
+    p.add_argument("--no-keyboard", action="store_true",
+                   help="simulator (--sim, --sim-headsets) without keyboard control")
     p.add_argument("--unmanaged", action="store_true",
                    help="do not launch muselsl; read LSL streams published by something else")
-    p.add_argument("--sim-headsets", action="store_true",
-                   help="in-process headset manager with four simulated headsets (try the status page)")
+    kind.add_argument("--sim-headsets", action="store_true",
+                      help="in-process headset manager with four simulated headsets, as in the museum: "
+                           "choose one on the status page, then drive it from the keyboard")
     p.add_argument("--setup", metavar="NAME",
                    help="selection setup to start with (overrides targets.setup; names in "
                         "config/selection_setups.toml, or the built-in 'room' / 'manual')")
@@ -139,10 +145,10 @@ def main(argv: list[str] | None = None) -> int:
     camera = None
     if cfg.camera.enabled:
         from .camera import CameraRelay
-        from .engine import gaze_room
+        from .engine import aim_room
 
         camera = CameraRelay(out, cfg.osc.prefix, cfg.camera.stale_after_s, watch=watch,
-                             room=gaze_room(cfg.targets))
+                             room=aim_room(cfg.targets))
         try:
             camera.listen(cfg.camera.listen_host, cfg.camera.listen_port)
         except OSError as e:
@@ -150,6 +156,7 @@ def main(argv: list[str] | None = None) -> int:
                         cfg.camera.listen_host, cfg.camera.listen_port, e)
             camera = None
 
+    keyboard = not args.no_keyboard and sys.stdin.isatty() and (cfg.source.kind == "sim" or args.sim_headsets)
     closers = []
     if cfg.source.kind == "none":
         from .sources.none import NoSource
@@ -160,7 +167,7 @@ def main(argv: list[str] | None = None) -> int:
 
         source = SimSource()
     elif cfg.source.kind == "muse_direct":
-        source = make_headset_manager(cfg, simulated=args.sim_headsets)
+        source = make_headset_manager(cfg, simulated=args.sim_headsets, keyboard=keyboard)
         if source is None:
             return 4
     else:
@@ -189,10 +196,13 @@ def main(argv: list[str] | None = None) -> int:
             log.info("OSC monitor on %s/osc", page.address)
             closers.append(page.close)
 
-    if cfg.source.kind == "sim" and not args.no_keyboard and sys.stdin.isatty():
-        from .sim.keyboard import SimKeyboard
+    if keyboard:
+        from .sim.keyboard import HEADSETS_HINT, SimKeyboard
 
-        kb = SimKeyboard(source, app.engine, app.stop_event.set)
+        if args.sim_headsets:  # drive whichever fake headset is connected
+            kb = SimKeyboard(source.worker.driver, app.engine, app.stop_event.set, hint=HEADSETS_HINT)
+        else:
+            kb = SimKeyboard(source, app.engine, app.stop_event.set)
         app.hooks.append(kb)
         closers.append(kb.close)
 

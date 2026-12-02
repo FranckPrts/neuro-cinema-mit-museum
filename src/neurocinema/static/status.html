@@ -118,6 +118,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let soundOn = false, audio = null, lastAlert = "ok", lastBeep = 0, current = null, pulse = null;
+let hsPhase = null;  // the headset manager's phase (managed only)
 
 function beep() {
   if (!soundOn || !audio) return;
@@ -187,7 +188,7 @@ function fact(dl, name, value, cls) {
 function renderEngine(e) {
   const tracking = TRACKING.includes(e.state);
   $("e-state").textContent = STATE[e.state] || e.state;
-  $("e-since").textContent = `for ${ago(Math.round(e.state_s)).replace(" ago", "")}`;
+  $("e-since").textContent = e.state_s === null ? "" : `for ${ago(Math.round(e.state_s)).replace(" ago", "")}`;
   const bar = $("e-bar");
   bar.style.display = e.calibration_progress === null ? "none" : "block";
   bar.firstElementChild.style.width = `${Math.round(100 * (e.calibration_progress || 0))}%`;
@@ -196,6 +197,29 @@ function renderEngine(e) {
     idle: "Picking the headset up starts calibration.",
     calibrating: "The visitor looks at the centre of the middle screen and keeps still.",
   }[e.state] || "";
+  // The chosen headset sends nothing to the engine until it is confirmed: say so
+  // instead of "switch it on".
+  if (managed && e.state === "disconnected" && (hsPhase === "connecting" || hsPhase === "confirming")) {
+    $("e-state").textContent = "Waiting for the chosen headset";
+    $("e-detail").textContent = hsPhase === "connecting"
+      ? "Connecting to the chosen headset."
+      : "It is used once lifted (see the top of the page).";
+  }
+  // After a swap the engine waits for the headset to lie on its stand (gyro bias,
+  // stand noise) before a visitor can start a session.
+  if (e.awaiting_stand) {
+    const who = current ? `headset ${current}` : "the headset";
+    const still = `still on the stand ${Math.floor(e.swap_stand_s)} of ${e.swap_stand_needed_s} s`;
+    const late = `starts without it in ${e.swap_timeout_s_left} s`;
+    $("e-state").textContent = `Put ${who} back on its stand`;
+    $("e-detail").textContent = `It learns its gyro bias there before the first visitor: ${still}; ${late}.`;
+    $("banner").className = "banner action";
+    $("headline").textContent = `Put ${who} back on its stand`;
+    $("detail").textContent = `Leave it there until this says "Ready for a visitor" (${still}). ` +
+      `If it is not put down, it ${late}.`;
+  } else if (e.state === "idle") {
+    $("e-state").textContent = "Ready for a visitor (headset on its stand)";
+  }
 
   const dl = $("e-facts");
   dl.replaceChildren();
@@ -289,10 +313,14 @@ function render(s) {
   $("hs-section").style.display = managed ? "" : "none";
   for (const b of document.querySelectorAll(".hs-only")) b.style.display = managed ? "" : "none";
   if (!managed) return;
+  hsPhase = s.phase;
   const busy = s.phase === "connecting" || s.phase === "confirming";
   $("banner").className = "banner " + (busy && s.alert !== "offline" ? "action" : s.alert);
   $("headline").textContent = busy ? s.message : s.headline;
-  $("detail").textContent = busy || s.headline === s.message ? "" : s.message;
+  $("detail").textContent = s.phase === "confirming"
+    ? "Lifting it shows the engine it is the headset you chose; it is used from then on. " +
+      `Not lifted within ${s.confirm_s_left} s: it is released and you choose again.`
+    : busy || s.headline === s.message ? "" : s.message;
 
   current = s.current;
   const box = $("headsets");
@@ -330,7 +358,9 @@ function render(s) {
     }
     if (h.in_use && h.battery_trace.length >= 2) card.appendChild(sparkline(h.battery_trace, s.swap_soon_percent));
     const b = document.createElement("button");
-    b.textContent = h.chosen ? (h.in_use ? "In use" : "Waiting…") : "Use this headset";
+    b.textContent = h.chosen
+      ? (h.in_use ? "In use" : s.phase === "confirming" ? "Lift it to confirm" : "Connecting…")
+      : "Use this headset";
     b.className = h.chosen ? "" : "primary";
     b.disabled = h.chosen;
     b.onclick = () => {

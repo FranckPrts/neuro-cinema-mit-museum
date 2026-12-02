@@ -84,7 +84,7 @@ class Target:
 
     @property
     def surface_id(self) -> str:
-        """Column index as in /gaze (left 0, middle 1, right 2), then .area
+        """Column index as in /aimUv tile (left 0, middle 1, right 2), then .area
         when the column is split (top .0, bottom .1): "1", "2.1"."""
         col = str(COLUMNS.index(self.column))
         return col if self.area == FULL else f"{col}.{_AREA_INDEX[self.area]}"

@@ -31,7 +31,7 @@ import numpy as np
 from .config import Config, ConfigError, TargetsConfig, repo_path, room_path
 from .fusion import CalibrationError, Calibrator, NoiseFloor, make_fusion
 from .gestures import Gesture, OscillationDetector
-from .room import RoomError, load_room, wall_gaze
+from .room import RoomError, load_room, wall_aim, wrap_deg
 from .samples import ImuSample
 from .standnoise import StandNoiseStore
 from .setups import SelectionSetup, SetupError, load_setups, startup_name
@@ -60,7 +60,7 @@ class Phase(StrEnum):
 _TRACKING = (State.ACTIVE, State.SELECTED, State.RESETTING)
 # States that belong to a visitor's session (resumed after a short dropout).
 _SESSION = (State.CALIBRATING, *_TRACKING)
-# Entering these drops the target (/target none none).
+# Entering these drops the target (/state/target -1 -1).
 _CLEARS_TARGET = (State.CALIBRATING, State.IDLE, State.DISCONNECTED, State.RESETTING)
 
 
@@ -68,21 +68,51 @@ class Output(Protocol):
     def send(self, address: str, *args: object) -> None: ...
 
 
-def gaze_room(t: TargetsConfig) -> dict:
-    """The room /gaze is worked out in: the room file `t` picks (also with
+def aim_room(t: TargetsConfig) -> dict:
+    """The room /aimUv is worked out in: the room file `t` picks (also with
     from_room = false, where the screens' yaws come from [targets] instead),
     else the default room, with a warning."""
     try:
         return load_room(room_path(t))
     except (ConfigError, RoomError) as e:
-        log.warning("gaze: %s; using the default room", e)
+        log.warning("aimUv: %s; using the default room", e)
         return load_room(None)
 
 
-def gaze_args(room: dict, yaw_deg: float) -> tuple[int, float, float]:
-    """/gaze wall_index x angle_deg (see room.wall_gaze)."""
-    g = wall_gaze(room, yaw_deg)
-    return g.index, round(g.x, 4), round(g.angle_deg, 2)
+def aim_args(room: dict, yaw_deg: float, pitch_deg: float) -> tuple[int, float, float]:
+    """/aimUv tile u v (see room.wall_aim)."""
+    a = wall_aim(room, yaw_deg, pitch_deg)
+    return a.tile, round(a.u, 4), round(a.v, 4)
+
+
+NO_SURFACE = "-1"  # /state/target and /state/selected with nothing there
+
+
+class Selections:
+    """The surfaces selected during the current visitor's session, for the
+    ages in /state/target and /state/selected. Cleared for a new visitor."""
+
+    def __init__(self) -> None:
+        self.clear()
+
+    def clear(self) -> None:
+        self._at: dict[str, float] = {}
+        self.last: str | None = None
+
+    def add(self, surface: str, t: float) -> None:
+        self._at[surface] = t
+        self.last = surface
+
+    def age(self, surface: str | None, now: float) -> float:
+        """Seconds since `surface` was last selected; -1 = never (or no surface)."""
+        t = self._at.get(surface) if surface is not None else None
+        return -1.0 if t is None else round(max(0.0, now - t), 1)
+
+    def target_args(self, surface: str | None, now: float) -> tuple[str, float]:
+        return (surface or NO_SURFACE), self.age(surface, now)
+
+    def selected_args(self, now: float) -> tuple[str, float]:
+        return self.target_args(self.last, now)
 
 
 class Engine:
@@ -99,10 +129,10 @@ class Engine:
         self.nod = OscillationDetector("nod", cfg.gestures.nod)
         self.shake = OscillationDetector("shake", cfg.gestures.shake)
         self.calibrator = Calibrator(cfg.calibration.still_s)
-        self.room = gaze_room(cfg.targets)  # for /gaze
+        self.room = aim_room(cfg.targets)  # for /aimUv
         self.phase = Phase(cfg.interaction.start_phase)
         self.state = State.DISCONNECTED
-        self.state_since = 0.0
+        self.state_since: float | None = None  # None until the first state change
         self.connected = False
         self.headset: str | None = None  # identity of the connected headset, if the source knows it
         self._resume_session = False
@@ -122,11 +152,13 @@ class Engine:
         self._swap_since: float | None = None
         self._swap_stand_s = 0.0
         self._swap_tick: float | None = None
-        # /target goes out at most once per tick: a burst of samples (the Muse
+        # /state/target goes out at most once per tick: a burst of samples (the Muse
         # sends 3 at a time) can cross a boundary and back, or change column and
         # then row, and TouchDesigner must not see the in-between targets.
         self._sent_target: Target | None = None
         self._target_pending = False
+        self.selections = Selections()
+        self._now = 0.0  # latest sample or tick time, for the ages
         self._next_pose = 0.0
         self._next_snapshot = 0.0
         # For /calib/imu: when calibration happened, yaw corrected since, clipped samples then.
@@ -140,6 +172,7 @@ class Engine:
     def process(self, s: ImuSample) -> None:
         self.fusion.update(s)
         t = s.t
+        self._now = max(self._now, t)
 
         if self.state == State.CALIBRATING:
             self.calibrator.add(s, self.fusion.stillness.is_still())
@@ -178,6 +211,7 @@ class Engine:
 
     def tick(self, now: float) -> None:
         ic = self.cfg.interaction
+        self._now = max(self._now, now)
         self._flush_target()
 
         if self.state == State.SELECTED and now - self.state_since >= ic.selected_hold_s:
@@ -310,7 +344,7 @@ class Engine:
             self.targets.set_setup(setup)
             self._sent_target, self._target_pending = None, False
             log.info("selection setup %s: %s", name, setup.describe())
-            self.out.send(f"{self.p}/target", "none", "none")
+            self.out.send(f"{self.p}/state/target", *self.selections.target_args(None, self._now))
             self._event("setup", name)
         self._emit_setup()
 
@@ -334,6 +368,9 @@ class Engine:
             self._calibration_slow_sent = False
         if new in _CLEARS_TARGET:
             self._clear_target()
+        if new == State.IDLE and self.selections.last is not None:
+            self.selections.clear()  # the next visitor starts with nothing selected
+            self._emit_selected()
         if new == State.RESETTING:
             self._reset_still_since = None
         if new == State.ACTIVE:
@@ -407,8 +444,10 @@ class Engine:
         self._yaw_corrected += abs(self.fusion.yaw_deg - before)
         log.info("selected %s", target)
         self._flush_target()
-        self.out.send(f"{self.p}/selected", target.column, target.row)
-        self._event("selected", target.column, target.row)
+        self.selections.add(target.surface_id, t)
+        self._emit_selected()
+        self._emit_target()  # its age is now 0
+        self._event("selected", target.surface_id)
         self._set_state(State.SELECTED, t, f"nod on {target}")
 
     @property
@@ -514,19 +553,25 @@ class Engine:
         self.out.send(f"{self.p}/setup", *self.targets.setup.osc_args())
 
     def _flush_target(self) -> None:
-        """Send /target if it changed since the last one sent."""
+        """Send /state/target if the target changed since the last one sent."""
         if self._target_pending:
             self._target_pending = False
             if self.targets.current != self._sent_target:
                 self._emit_target()
 
     def _emit_target(self) -> None:
+        """/state/target surface age_s: the surface aimed at (hysteresis
+        included: what a nod would select), "-1" for none, and the seconds
+        since it was last selected (-1 = not this session)."""
         t = self.targets.current
         self._sent_target, self._target_pending = t, False
-        if t is None:
-            self.out.send(f"{self.p}/target", "none", "none")
-        else:
-            self.out.send(f"{self.p}/target", t.column, t.row)
+        surface = t.surface_id if t is not None else None
+        self.out.send(f"{self.p}/state/target", *self.selections.target_args(surface, self._now))
+
+    def _emit_selected(self) -> None:
+        """/state/selected surface age_s: the last surface selected this
+        session ("-1" -1 = none yet), and the seconds since."""
+        self.out.send(f"{self.p}/state/selected", *self.selections.selected_args(self._now))
 
     def _clear_target(self) -> None:
         self.targets.reset()
@@ -534,16 +579,42 @@ class Engine:
         if self._sent_target is not None:
             self._emit_target()
 
-    def _emit_continuous(self, now: float) -> None:
+    PROGRESS = ("calibration", "dwell", "putdown", "recentre", "hold")
+
+    def progress(self, now: float) -> dict[str, float]:
+        """How far along each pending transition is, 0..1 (0 = not under way).
+
+        calibration: calibrating -> active (still for calibration.still_s).
+        dwell: in active, time facing the target / min_dwell_s (1 = a nod selects).
+        putdown: tracking -> idle (as still as the stand for idle_still_s).
+        recentre: resetting -> active (still for reset_settle_s, or the timeout).
+        hold: selected -> active (selected_hold_s).
+        """
+        ic = self.cfg.interaction
+        p = dict.fromkeys(self.PROGRESS, 0.0)
         if self.state == State.CALIBRATING:
-            self.out.send(f"{self.p}/calibration", round(self.calibrator.progress(now), 3))
+            p["calibration"] = self.calibrator.progress(now)
+        if self.state == State.ACTIVE:
+            p["dwell"] = self.targets.dwell(now) / max(ic.min_dwell_s, 1e-6)
+        if self.state in _TRACKING and self._idle_still_since is not None:
+            p["putdown"] = (now - self._idle_still_since) / max(ic.idle_still_s, 1e-6)
+        if self.state == State.RESETTING:
+            settle = (0.0 if self._reset_still_since is None
+                      else (now - self._reset_still_since) / max(ic.reset_settle_s, 1e-6))
+            p["recentre"] = max(settle, (now - self.state_since) / max(ic.reset_timeout_s, 1e-6))
+        if self.state == State.SELECTED:
+            p["hold"] = (now - self.state_since) / max(ic.selected_hold_s, 1e-6)
+        return {k: round(min(1.0, max(0.0, v)), 3) for k, v in p.items()}
+
+    def _emit_continuous(self, now: float) -> None:
+        # Every progress, always: an OSC In CHOP keeps the last value it got,
+        # so one that stopped being sent would stay stuck where it was.
+        for name, value in self.progress(now).items():
+            self.out.send(f"{self.p}/progress/{name}", value)
         if self.state in _TRACKING:
             f = self.fusion
-            self.out.send(f"{self.p}/pose", round(f.yaw_deg, 2), round(f.pitch_deg, 2), round(f.roll_deg, 2))
-            self.out.send(f"{self.p}/gaze", *gaze_args(self.room, f.yaw_deg))
-        if self.state == State.ACTIVE:
-            dwell = self.targets.dwell(now) / max(self.cfg.interaction.min_dwell_s, 1e-6)
-            self.out.send(f"{self.p}/dwell", round(min(1.0, dwell), 3))
+            self.out.send(f"{self.p}/pose", round(wrap_deg(f.yaw_deg), 2), round(f.pitch_deg, 2), round(f.roll_deg, 2))
+            self.out.send(f"{self.p}/aimUv", *aim_args(self.room, f.yaw_deg, f.pitch_deg))
 
     CALIB_EVERY_S = 5.0
 
@@ -581,7 +652,7 @@ class Engine:
         tracking = self.state in _TRACKING
         return {
             "state": self.state.value,
-            "state_s": round(now - self.state_since, 1),
+            "state_s": None if self.state_since is None else round(now - self.state_since, 1),
             "connected": self.connected,
             "phase": self.phase.value,
             "setup": self.setup_name,
@@ -624,3 +695,4 @@ class Engine:
         self.out.send(f"{self.p}/phase", self.phase.value)
         self._emit_setup()
         self._emit_target()
+        self._emit_selected()

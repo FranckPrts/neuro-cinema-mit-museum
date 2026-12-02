@@ -88,6 +88,16 @@
       "problemMatcher": []
     },
     {
+      "label": "Engine: sim headsets (status page + keyboard)",
+      "icon": { "id": "code", "color": "terminal.ansiBlue" },
+      "type": "shell",
+      // As in the museum, with four fake headsets: choose one on the status page
+      // (http://127.0.0.1:8081), press o in this terminal to pick it up, then drive it.
+      "command": "nc-engine --sim-headsets",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
       "label": "Engine: no headset (camera only)",
       "type": "shell",
       "command": "nc-engine --no-headset",
@@ -188,6 +198,18 @@
       "problemMatcher": []
     },
     {
+      "label": "sim headsets + camera + viewer + monitor",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: sim headsets + camera"],
+      "problemMatcher": []
+    },
+    {
+      "label": "sim headsets + viewer + monitor (closest to the museum)",
+      "dependsOrder": "sequence",
+      "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: sim headsets"],
+      "problemMatcher": []
+    },
+    {
       "label": "sim + viewer + monitor",
       "dependsOrder": "sequence",
       "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: sim"],
@@ -215,6 +237,18 @@
       "label": "start: sim + camera",
       "hide": true,
       "dependsOn": ["Engine: sim (keyboard)", "Camera bench (-> engine :7004)", "Monitor", "Viewer (three.js)"],
+      "problemMatcher": []
+    },
+    {
+      "label": "start: sim headsets + camera",
+      "hide": true,
+      "dependsOn": ["Engine: sim headsets (status page + keyboard)", "Camera bench (-> engine :7004)", "Monitor", "Viewer (three.js)"],
+      "problemMatcher": []
+    },
+    {
+      "label": "start: sim headsets",
+      "hide": true,
+      "dependsOn": ["Engine: sim headsets (status page + keyboard)", "Monitor", "Viewer (three.js)"],
       "problemMatcher": []
     },
     {

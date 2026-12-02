@@ -1,7 +1,8 @@
 """The camera bench's output in the engine's OSC format, under /nc/cam/.
 
-Same addresses and arguments as nc-engine's (see the README's OSC reference),
-with the /nc/cam prefix so the two never mix:
+What the bench sends to the engine, which re-publishes it in its own layout
+(/nc/cam/state/target, /nc/cam/aimUv, ...; see src/neurocinema/camera.py and
+the README's OSC reference):
 
   /nc/cam/heartbeat  uptime_s                     1 Hz
   /nc/cam/state      idle | active | selected     on change and every second

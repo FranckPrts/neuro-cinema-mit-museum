@@ -370,6 +370,12 @@ class FakeDriver:
     PPG on, it also streams a 64 Hz pulse at a steady heart rate per headset
     (`heart_bpm`), with some noise. `first_data_after_s` delays the first
     sample after connecting, as a real Muse does.
+
+    Each headset keeps its own virtual head across connections, as a real one
+    stays where it is (on a visitor's head, on the stand) when its link drops.
+    `head` and `streaming` let the simulator keyboard drive the connected one
+    (`nc-engine --sim-headsets`); hold `lock` while changing the head, since
+    `pump` steps it on the Bluetooth thread.
     """
 
     def __init__(
@@ -396,6 +402,9 @@ class FakeDriver:
         self._head_cls = VirtualHead
         self._name: str | None = None
         self._head = None
+        self._heads: dict[str, VirtualHead] = {}  # BLE name -> its virtual head
+        self._dropped: str | None = None  # headset taken out of range with `streaming = False`
+        self.lock = threading.RLock()
         self._t_next = 0.0
         self._connected_at = 0.0
         self._next_battery = 0.0
@@ -406,6 +415,28 @@ class FakeDriver:
         self.heart_bpm = {n: 62.0 + (sum(map(ord, n)) % 25) for n in headsets}
         self._noise = random.Random(7)
         self.link_up = True  # set False to simulate the link dying
+
+    @property
+    def head(self):
+        """The connected headset's virtual head, or None."""
+        return self._head
+
+    @property
+    def streaming(self) -> bool:
+        """False while a headset is out of range (set by the simulator's `c` key)."""
+        return self._dropped is None
+
+    @streaming.setter
+    def streaming(self, on: bool) -> None:
+        with self.lock:
+            if not on and self._name is not None and self._dropped is None:
+                # Out of range: data stops and reconnects fail until it is back.
+                self._dropped = self._name
+                self.link_up = False
+                self.fail_connect.add(self._name)
+            elif on and self._dropped is not None:
+                self.fail_connect.discard(self._dropped)  # the manager's next retry succeeds
+                self._dropped = None
 
     def address(self, name: str) -> str:
         return f"SIM-{name}"
@@ -421,21 +452,28 @@ class FakeDriver:
             raise ConnectError(f"{name} did not answer")
         if self.battery.get(name, 0.0) <= 0.0:
             raise ConnectError(f"{name} battery is empty")
-        self._name = name
-        self._head = self._head_cls(seed=hash(name) & 0xFFFF, worn=False)
-        self._on_imu, self._on_battery, self._on_ppg = on_imu, on_battery, on_ppg
-        now = self.clock()
-        self._connected_at = now
-        self._t_next = now + self.first_data_after_s
-        self._t_next_ppg = now + self.first_data_after_s
-        self._next_battery = now
-        self._last_drain = now
-        self.link_up = True
-        self._lifted = False
+        with self.lock:
+            self._name = name
+            if name not in self._heads:
+                self._heads[name] = self._head_cls(seed=sum(map(ord, name)) & 0xFFFF, worn=False)
+            self._head = self._heads[name]
+            self._on_imu, self._on_battery, self._on_ppg = on_imu, on_battery, on_ppg
+            now = self.clock()
+            self._connected_at = now
+            self._t_next = now + self.first_data_after_s
+            self._t_next_ppg = now + self.first_data_after_s
+            self._next_battery = now
+            self._last_drain = now
+            self.link_up = True
+            self._lifted = False
 
     def pump(self, seconds: float) -> None:
         if self.realtime:
             time.sleep(seconds)
+        with self.lock:
+            self._pump()
+
+    def _pump(self) -> None:
         if self._name is None or not self.link_up:
             return
         now = self.clock()
@@ -470,5 +508,6 @@ class FakeDriver:
                 self.link_up = False  # dead headset: data stops
 
     def disconnect(self) -> None:
-        self._name = None
-        self._head = None
+        with self.lock:
+            self._name = None
+            self._head = None

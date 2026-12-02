@@ -63,12 +63,12 @@ the page always shows what the engine uses (also after a switch from
 TouchDesigner or the simulator's `s`). "reload" asks the engine to re-read the
 file. The ranges of the active setup are listed below the dropdown.
 
-**Gaze line**: from the engine's `/nc/gaze` (wall, x across its screen,
-angle), a vertical line from floor to ceiling on the wall faced, where the
-gaze falls left/right; white for the IMU, gold for the camera
-(`/nc/cam/gaze`). It is drawn from what the engine sends, not from the pose,
-so it shows what TouchDesigner receives. The panel's "gaze wall" row shows the
-same values; the line disappears 1 s after the messages stop.
+**Gaze line**: from the engine's `/nc/aimUv` (tile, u v on its screen), a
+vertical line from floor to ceiling at u on the screen faced; white for the
+IMU, gold for the camera (`/nc/cam/aimUv`). It is drawn from what the engine
+sends, not from the pose, so it shows what TouchDesigner receives. It is hidden
+off the screens (tile -1) and 1 s after the messages stop. The panel's "aimUv"
+row shows the same values.
 
 Press `v` to toggle the visitor's own view. Reload the page after editing the
 target angles. Room: 16.5 x 16.5 ft, visitor centred on one edge, 2 ft in,
@@ -131,8 +131,8 @@ are at ±29.64° yaw.
 | `uConeAngle` | float | cone half-angle, radians |
 | `uTex` | sampler2D | screen content (screens only), uv (0,0) = bottom-left |
 | `uTime` | float | seconds |
-| `uHighlight` | float | `/nc/dwell` while a target is faced, else 0 |
-| `uSelected` | float | 1 at `/nc/selected`, fading to 0 over 2 s |
+| `uHighlight` | float | `/nc/progress/dwell` while a target is faced, else 0 |
+| `uSelected` | float | 1 at `/nc/event selected`, fading to 0 over 2 s |
 | `uOrigin` | vec3 | world position of the room origin (the vertex shader subtracts it) |
 
 Screenshots: `screenshots/` (room view, visitor's view at a corner, back wall).
