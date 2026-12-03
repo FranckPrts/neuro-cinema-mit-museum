@@ -435,8 +435,9 @@ camHit.visible = false;
 scene.add(camHit);
 
 // /nc/aimTile and /nc/cam/aimTile: tile (wall index, -1 off the screens);
-// /nc/aimUv and /nc/cam/aimUv: u v on that wall's screen (0..1, u left to right facing the wall). Drawn as a
-// vertical line, floor to ceiling, on that wall while on a screen. Walls as in room.py walls(), in the scene frame
+// /nc/aimUv and /nc/cam/aimUv: u v, u across the three screens as one strip (0 = left screen's left end,
+// 1 = right screen's right end; room.strip_u), v on the screen. Drawn as a
+// vertical line, floor to ceiling, on that tile's wall while on a screen. Walls as in room.py walls(), in the scene frame
 // (the room frame moved by the visitor's position): origin = bottom-left
 // corner seen from inside, u = the wall's left-to-right direction.
 const WALL_NAMES = ["left", "front", "right", "back"];  // room.WALL_INDEX
@@ -459,10 +460,14 @@ const WALLS = (() => {
   };
 })();
 const INSET = conf.room.screens.inset_m;
-function gazeLinePosition(index, x) {
+const STRIP = ["left", "front", "right"];  // room.STRIP_WALLS
+function gazeLinePosition(index, u) {
   const w = WALLS[WALL_NAMES[index]];
-  if (!w) return null;
-  const s = INSET + x * (w.w - 2 * INSET);
+  if (!w || index >= STRIP.length) return null;
+  const widths = STRIP.map(n => WALLS[n].w - 2 * INSET);
+  const before = widths.slice(0, index).reduce((a, b) => a + b, 0);
+  const along = Math.min(Math.max(u * widths.reduce((a, b) => a + b, 0) - before, 0), widths[index]);
+  const s = INSET + along;
   // 1 cm in front of the wall, so it is not hidden in the wall's plane.
   const inward = [-w.u[1], w.u[0]];  // the wall's normal, into the room
   return new THREE.Vector3(w.o[0] + w.u[0] * s + inward[0] * 0.01, CEILING / 2,

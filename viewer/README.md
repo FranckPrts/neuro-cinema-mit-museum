@@ -64,8 +64,8 @@ TouchDesigner or the simulator's `s`). "reload" asks the engine to re-read the
 file. The ranges of the active setup are listed below the dropdown.
 
 **Gaze line**: from the engine's `/nc/aimTile` (the wall's screen) and
-`/nc/aimUv` (u v on it), a vertical line from floor to ceiling at u on the
-screen faced; white for the IMU, gold for the camera (`/nc/cam/aimTile`,
+`/nc/aimUv` (u across the three screens as one strip, v), a vertical line from
+floor to ceiling at u on that screen; white for the IMU, gold for the camera (`/nc/cam/aimTile`,
 `/nc/cam/aimUv`). It is drawn from what the engine
 sends, not from the pose, so it shows what TouchDesigner receives. It is hidden
 off the screens (tile -1) and 1 s after the messages stop. The panel's "aimTile aimUv"

@@ -153,12 +153,15 @@ class WallAim:
     floor and ceiling are ignored (the wall is taken as an infinite plane), so
     the gaze always belongs to a wall.
 
-    u: metres from the screen's left edge / screen width, left to right as seen
-    facing the wall from inside (the left wall runs back to front, the right
-    wall front to back). v: metres above the screen's bottom edge / screen
-    height, clamped to AIM_V_RANGE. Both run 0..1 across the screen and carry
-    on linearly past its edges; neither is linear in degrees.
-    tile: WALL_INDEX of the wall when (u, v) is on its screen, else -1 (above
+    u: across the three screens as one strip (see strip_u): 0 = the left
+    screen's left end, 1 = the right screen's right end, in metres along the
+    screens / their summed width. It does not restart from one screen to the
+    next; past the strip's ends it carries on along the walls (back wall
+    included), flipping from > 1 to < 0 behind the visitor (yaw 180).
+    v: metres above the screen's bottom edge / screen height, clamped to
+    AIM_V_RANGE (same on every screen: they share a height).
+    Neither is linear in degrees.
+    tile: WALL_INDEX of the wall when the gaze is on its screen, else -1 (above
     or below a screen, in a corner gap, on the back wall).
     """
 
@@ -168,17 +171,53 @@ class WallAim:
     v: float
 
 
+STRIP_WALLS = ("left", "front", "right")  # the screens, left to right: /nc/aimUv u runs across them
+
+
+def strip_widths(cfg: dict) -> tuple[float, float, float]:
+    """Screen widths (m) on the left, front and right walls, in strip order."""
+    i, w = cfg["screens"]["inset_m"], walls(cfg)
+    return tuple(w[name]["width"] - 2 * i for name in STRIP_WALLS)
+
+
+def strip_u(cfg: dict, wall: str, wall_u_m: float) -> float:
+    """/nc/aimUv u for a point `wall_u_m` metres along `wall`'s u axis.
+
+    The left, front and right screens join into one strip, 0..1 from the left
+    screen's left end to the right screen's right end, each screen taking its
+    share by width. The corner gaps between screens are left out (u holds at
+    the join while the gaze crosses one). Past the strip's ends, u carries on
+    in metres along the walls and around the back wall, meeting at its middle
+    (behind the visitor): < 0 on the left side, > 1 on the right.
+    """
+    i = cfg["screens"]["inset_m"]
+    left, front, right = strip_widths(cfg)
+    total = left + front + right
+    if wall == "left":      # runs back -> front: towards the strip's start, u < 0
+        s = min(wall_u_m - i, left)
+    elif wall == "front":
+        s = left + min(max(wall_u_m - i, 0.0), front)
+    elif wall == "right":   # runs front -> back: past the strip's end, u > 1
+        s = left + front + max(wall_u_m - i, 0.0)
+    else:                   # back: runs from the right corner to the left one
+        back = walls(cfg)["back"]["width"]
+        if wall_u_m <= back / 2:
+            s = total + i + wall_u_m
+        else:
+            s = -i - (back - wall_u_m)
+    return s / total
+
+
 def wall_aim(cfg: dict, yaw_deg: float, pitch_deg: float = 0.0) -> WallAim:
-    """The wall the gaze faces, and where on its screen (see WallAim)."""
+    """The wall the gaze faces, and where on the screens (see WallAim)."""
     h = hit(cfg, wrap_deg(yaw_deg), 0.0)  # level ray: always meets a wall, at horizontal distance d
     wall, d = h["surface"], h["distance"]
     w, i = walls(cfg)[wall], cfg["screens"]["inset_m"]
     pitch = max(-_MAX_PITCH_DEG, min(_MAX_PITCH_DEG, pitch_deg))
     y = cfg["room"]["eye_height_m"] + d * math.tan(math.radians(pitch))
-    u = h["su"]
     v = max(AIM_V_RANGE[0], min(AIM_V_RANGE[1], (y - i) / (w["height"] - 2 * i)))
-    on = wall in cfg["screens"]["walls"] and wall != "back" and 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0
-    return WallAim(wall, WALL_INDEX[wall] if on else -1, u, v)
+    on = wall in cfg["screens"]["walls"] and wall != "back" and 0.0 <= h["su"] <= 1.0 and 0.0 <= v <= 1.0
+    return WallAim(wall, WALL_INDEX[wall] if on else -1, strip_u(cfg, wall, h["u"]), v)
 
 
 @dataclass(frozen=True)

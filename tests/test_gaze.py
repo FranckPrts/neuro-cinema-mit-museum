@@ -1,4 +1,5 @@
-"""/nc/aimTile + /nc/aimUv and /nc/cam/aimTile + /nc/cam/aimUv: the wall faced, and where on its screen."""
+"""/nc/aimTile + /nc/aimUv and /nc/cam/aimTile + /nc/cam/aimUv: the wall faced, and where on the screens
+(u across the three screens as one strip)."""
 
 import math
 from pathlib import Path
@@ -9,7 +10,8 @@ from helpers import RecordingOutput, Rig
 from neurocinema.camera import CameraRelay
 from neurocinema.config import Config
 from neurocinema.engine import State, aim_args, aim_room
-from neurocinema.room import AIM_V_RANGE, WALL_INDEX, load_room, wall_aim, walls, wrap_deg
+from neurocinema.room import (AIM_V_RANGE, STRIP_WALLS, WALL_INDEX, hit, load_room, screen_layout, strip_u, strip_widths,
+                              wall_aim, walls, wrap_deg)
 
 ROOMS = Path(__file__).resolve().parents[1] / "config/rooms"
 
@@ -38,22 +40,58 @@ def test_each_wall(room, yaw, wall):
     assert a.tile == (-1 if wall == "back" else WALL_INDEX[wall])
 
 
-def test_u_runs_left_to_right_on_every_wall_as_the_head_turns_right(room):
-    last = None
-    for yaw in range(-180, 181):
-        a = wall_aim(room, yaw + 0.5)
-        if last is not None and a.wall == last.wall:
-            assert a.u >= last.u
-        last = a
+def strip_point(room, u):
+    """The wall and metres along it for a strip u on a screen (the inverse of room.strip_u)."""
+    i, widths = room["screens"]["inset_m"], strip_widths(room)
+    s = u * sum(widths)
+    for wall, width in zip(STRIP_WALLS, widths):
+        if s <= width + 1e-9:
+            return wall, i + s
+        s -= width
+    raise AssertionError(f"u {u} is past the strip")
 
 
-def test_u_and_v_are_metres_on_the_wall(room):
+def test_u_runs_left_to_right_across_all_screens_flipping_once_behind(room):
+    us = [wall_aim(room, yaw + 0.5).u for yaw in range(-180, 180)]
+    drops = [k for k in range(1, len(us)) if us[k] < us[k - 1]]
+    assert drops == []  # from just right of straight back (-179.5) round to just left of it (179.5)
+    assert us[0] < 0 and us[-1] > 1
+    # Straight behind, the end of the right side meets the start of the left one.
+    assert wall_aim(room, 179.9).u > 1 > 0 > wall_aim(room, -179.9).u
+
+
+def test_u_is_0_and_1_at_the_strip_ends_and_holds_across_corner_gaps(room):
+    left, front, right = strip_widths(room)
+    total = left + front + right
+    w, i = walls(room), room["screens"]["inset_m"]
+    assert strip_u(room, "left", i) == pytest.approx(0.0)
+    assert strip_u(room, "right", w["right"]["width"] - i) == pytest.approx(1.0)
+    # Both sides of the left|front corner, gap included, give the join.
+    for wall, m in (("left", w["left"]["width"] - i), ("left", w["left"]["width"]), ("front", 0.0), ("front", i)):
+        assert strip_u(room, wall, m) == pytest.approx(left / total)
+    for wall, m in (("front", w["front"]["width"] - i), ("front", w["front"]["width"]), ("right", 0.0), ("right", i)):
+        assert strip_u(room, wall, m) == pytest.approx((left + front) / total)
+
+
+def test_each_screen_takes_its_share_of_the_strip_by_width(room):
+    left, front, right = strip_widths(room)
+    total = left + front + right
+    lay = screen_layout(room)
+    for col, wall, lo in (("left", "left", 0.0), ("middle", "front", left), ("right", "right", left + front)):
+        width = dict(zip(STRIP_WALLS, (left, front, right)))[wall]
+        a = wall_aim(room, lay.centre[col])
+        assert a.tile == WALL_INDEX[wall]
+        assert a.u == pytest.approx((lo + width / 2) / total, abs=1e-6)
+
+
+def test_u_and_v_are_metres_on_the_screens(room):
     inset = room["screens"]["inset_m"]
     eye = room["room"]["eye_height_m"]
-    for yaw, pitch in ((-120.0, 10.0), (-60.0, -20.0), (-20.0, 5.0), (10.0, 30.0), (45.0, -5.0), (75.0, 0.0)):
+    for yaw, pitch in ((-95.0, 10.0), (-60.0, -20.0), (-20.0, 5.0), (10.0, 30.0), (45.0, -5.0), (75.0, 0.0)):
         a = wall_aim(room, yaw, pitch)
-        w = walls(room)[a.wall]
-        u_m = inset + a.u * (w["width"] - 2 * inset)
+        wall, u_m = strip_point(room, a.u)
+        assert wall == a.wall
+        w = walls(room)[wall]
         x, z = w["origin"][0] + u_m * w["u"][0], w["origin"][2] + u_m * w["u"][2]
         # The point lies on the gaze's bearing and elevation from the eye.
         assert math.degrees(math.atan2(x, -z)) == pytest.approx(yaw, abs=1e-6)
@@ -66,7 +104,8 @@ def test_tile_is_set_only_on_a_screen():
     for yaw in range(-180, 180, 3):
         for pitch in range(-80, 81, 10):
             a = wall_aim(room, yaw, pitch)
-            on = 0 <= a.u <= 1 and 0 <= a.v <= 1 and a.wall != "back"
+            su = hit(room, wrap_deg(yaw), 0.0)["su"]
+            on = 0 <= su <= 1 and 0 <= a.v <= 1 and a.wall != "back"
             assert a.tile == (WALL_INDEX[a.wall] if on else -1)
 
 
@@ -85,10 +124,12 @@ def test_v_is_clamped_near_straight_up_and_down():
     assert wall_aim(room, 0.0, -90.0).v == AIM_V_RANGE[0]
 
 
-def test_past_a_screen_edge_u_leaves_0_1():
+def test_in_a_corner_gap_tile_is_off_and_u_holds_at_the_join():
     room = load_room(ROOMS / "mit-museum.toml")
+    left, front, right = strip_widths(room)
     a = wall_aim(room, 30.5)  # just past the front screen's right edge, in the corner gap
-    assert a.wall == "front" and a.tile == -1 and a.u > 1
+    assert a.wall == "front" and a.tile == -1
+    assert a.u == pytest.approx((left + front) / (left + front + right))
 
 
 def test_yaw_is_wrapped():

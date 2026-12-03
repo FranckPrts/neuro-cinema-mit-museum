@@ -614,8 +614,8 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 | `/nc/eeg/status` | streaming (0/1), rate_hz (float, samples per second per electrode), packet_age_ms (int, -1 = never), good_count (int, electrodes ok or good), moving (0/1, head turning faster than `eeg.motion_dps`), label (string, `""` = none) | 2 Hz |
 The engine's output comes in three groups, plus progress and health:
 
-- **aim, per wall**: `/nc/aimTile`, the screen the gaze is on, and `/nc/aimUv`,
-  where it falls on the wall it faces;
+- **aim**: `/nc/aimTile`, the screen the gaze is on, and `/nc/aimUv`,
+  where it falls across the three screens taken as one strip;
 - **absolute**: `/nc/pose`, the head's yaw, pitch and roll;
 - **state**: `/nc/state`, `/nc/state/target`, `/nc/state/selected`: the
   interaction state, the target aimed at and the last selection;
@@ -628,7 +628,7 @@ split (`.0` top, `.1` bottom): `"1"`, `"2.1"`. `"-1"` = none.
 | Address | Arguments | When |
 |---|---|---|
 | `/nc/aimTile` | tile (int: `0` left, `1` front = middle screen, `2` right, `-1` off the screens) | 30 Hz while tracking (with each `/nc/pose`, just before `/nc/aimUv`). See [aimTile, aimUv](#aimtile-aimuv) |
-| `/nc/aimUv` | u, v (floats) | 30 Hz while tracking (with each `/nc/pose`). See [aimTile, aimUv](#aimtile-aimuv) |
+| `/nc/aimUv` | u, v (floats; u 0..1 across all three screens as one strip, v 0..1 up a screen) | 30 Hz while tracking (with each `/nc/pose`). See [aimTile, aimUv](#aimtile-aimuv) |
 | `/nc/pose` | yaw, pitch, roll (degrees) | 30 Hz while tracking. + = right / up / right ear down. yaw is -180 to 180, 0 = middle screen |
 | `/nc/state` | `disconnected` `idle` `calibrating` `active` `selected` `resetting` | on change, and every second |
 | `/nc/state/target` | surface (string, `"-1"` = none), age_s (float: seconds since that surface was last selected, `-1` = not this session) | on change, after a selection, and every second. The target with hysteresis: what a nod would select |
@@ -685,22 +685,32 @@ Where the gaze ray (yaw and pitch, from the eyes) meets the wall the yaw faces.
 Floor and ceiling are ignored (each wall is an infinite plane), so the gaze
 always belongs to a wall.
 
-- **u**: metres from the screen's left edge ÷ screen width, left to right as
-  seen facing the wall (the left wall runs back to front, the right wall front
-  to back). **v**: metres above the screen's bottom edge ÷ screen height.
-- Both run 0 to 1 across the screen and carry on linearly past its edges:
-  v = 1.5 is half a screen height above the top. v is clamped to -2..3 (it
-  grows without bound as the pitch nears ±90°).
-- **tile** (`/aimTile`) is 0..2 only while 0 ≤ u, v ≤ 1. Above or below a screen, in the
-  3.7 cm corner gaps and on the back wall it is -1; u and v stay on the wall
-  faced (u just under 0 or over 1 in a corner gap).
-- u and v are proportional to distance on the wall, not to head angle. On the
-  MIT Museum front screen, 10° of yaw gives u 0.65, 20° gives 0.81, the edge
-  is about 30.5°; v = 1 (the top) is about 15° of pitch, v = 2 about 40°. v
-  moves less per degree on the side walls (closer) than on the front wall, and
-  less towards a wall's far ends.
-- One unit of u and one of v are different lengths (front screen: about 6.3 m
-  and 3 m); scale by the screen's aspect ratio for a round cursor.
+- **u** runs across the left, front and right screens as **one continuous
+  strip**, for a single render spanning all three: 0 = the left screen's left
+  end, 1 = the right screen's right end. It does not restart from one screen
+  to the next. Each screen takes its share by width (MIT Museum: left
+  0–0.326, front 0.326–0.674, right 0.674–1; the front screen is wider). The
+  3.7 cm corner gaps between screens are left out: u holds at the join while
+  the gaze crosses one.
+- Past the strip's ends u carries on in metres along the walls and round the
+  back wall, below 0 on the left side and above 1 on the right, flipping
+  between the two straight behind the visitor (yaw 180°).
+- **v**: metres above the screen's bottom edge ÷ screen height (the screens
+  share a height). It runs 0 to 1 across the screen and carries on linearly
+  past its edges: v = 1.5 is half a screen height above the top. v is clamped
+  to -2..3 (it grows without bound as the pitch nears ±90°).
+- **tile** (`/aimTile`) is 0..2 while the gaze is on that wall's screen. Above
+  or below a screen, in the corner gaps and on the back wall it is -1; u and v
+  are still sent.
+- u and v are proportional to distance on the screens, not to head angle. In
+  the MIT Museum room, 10° of yaw gives u 0.55, 20° gives 0.61, the front
+  screen's right edge (u 0.674) is about 30.5°, 60° gives 0.87 and 90° 0.97;
+  v = 1 (the top) is about 15° of pitch, v = 2 about 40°. Both move less per
+  degree on the side walls (closer) than on the front wall, and less towards
+  a wall's far ends.
+- One unit of u and one of v are different lengths (MIT Museum: u spans the
+  strip's 18 m, v a screen's 3 m); scale by the strip's aspect ratio for a
+  round cursor.
 - v depends on `eye_height_m` and `ceiling_m`, both still unconfirmed in the
   room files, and head pitch is not eye gaze: treat v as approximate until the
   room is measured.
@@ -747,7 +757,7 @@ ever written to disk.
 | `src/neurocinema/gestures.py` | nod and shake detection |
 | `src/neurocinema/targets.py` | yaw/pitch → a target per column (or six, top/bottom, with `areas = "split"`), with hysteresis |
 | `src/neurocinema/setups.py`, `config/selection_setups.toml` | named selection setups: the yaw range of each column |
-| `src/neurocinema/room.py` | room and screens from `config/rooms/<room>.toml`: screen yaws for the targets, `/aimTile` and `/aimUv`, gaze hits for the viewer |
+| `src/neurocinema/room.py` | room and screens from `config/rooms/<room>.toml`: screen yaws for the targets, `/aimTile` and `/aimUv` (u across the screens as one strip), gaze hits for the viewer |
 | `src/neurocinema/engine.py` | the state machine and OSC messages |
 | `src/neurocinema/app.py` | main loop, status, commands |
 | `src/neurocinema/supervisor.py`, `musestream.py` | running and restarting muselsl |
