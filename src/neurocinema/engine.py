@@ -51,7 +51,7 @@ class State(StrEnum):
 
 class Phase(StrEnum):
     # Set by TouchDesigner from the film timeline. Nods only select while
-    # choosing; watching is where Layer C will read EEG.
+    # choosing; EEG band powers (Layer C, app.py) are only sent while watching.
     CHOOSING = "choosing"
     WATCHING = "watching"
 

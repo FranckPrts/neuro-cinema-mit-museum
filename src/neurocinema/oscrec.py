@@ -15,7 +15,9 @@ The engine sends to every address in [osc] destinations, so to record next to
 TouchDesigner add "127.0.0.1:7005" there (config/local.toml).
 
 Only what the engine sends on OSC is recorded (pose, targets, gestures, state,
-events, /nc/cam/...): no raw sensor samples, no EEG, nothing about the visitor.
+events, /nc/cam/...): no raw sensor samples, nothing about the visitor. EEG
+band powers (/nc/eeg/...) are always dropped, even with --filter: EEG is
+never written to disk.
 
 File format: JSON Lines, written as messages arrive (a crash loses nothing).
 The first line is {"meta": {...}}, then one {"t", "address", "args", "types"}
@@ -48,6 +50,12 @@ DEFAULT_RECORD_PORT = 7005  # 7000 TD, 7001 engine commands, 7002 monitor, 7003 
 SCHEMA = "nc-osc-recording/1"
 # Type tags replayed as recorded; anything else (arrays, MIDI, ...) is inferred from the value.
 _PLAIN_TAGS = set("ifdhsTFNbc")
+# Never recorded, whatever --filter says: EEG is never written to disk.
+NEVER_RECORDED = ("/eeg/",)
+
+
+def never_recorded(address: str) -> bool:
+    return any(part in address for part in NEVER_RECORDED)
 
 
 # ---- recording ------------------------------------------------------------
@@ -116,6 +124,8 @@ class Recorder:
 
     def _record(self, t: float, msg) -> None:
         address = msg.address
+        if never_recorded(address):
+            return
         if self.prefixes and not any(address.startswith(p) for p in self.prefixes):
             return
         if self.first_t is None:

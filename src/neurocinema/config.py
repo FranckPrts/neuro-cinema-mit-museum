@@ -128,6 +128,35 @@ class HeartRateConfig:
 
 
 @dataclass
+class EegConfig:
+    """EEG band powers from the Muse 2 (source.kind = "muse_direct" only).
+
+    `enabled` subscribes to the four EEG electrodes for the whole connection:
+    about 107 more Bluetooth notifications a second next to the IMU (35) and
+    PPG (32). On since 2026-12-02, before the hardware soak run
+    (docs/layer-c-plan.md, step 2): if the IMU suffers, set it false. The five relative band powers are
+    sent on /nc/eeg/<band> while the phase is "watching" only; contact per
+    electrode goes to the status page.
+    """
+
+    enabled: bool = True
+    window_s: float = 2.0  # each estimate looks at this much signal (at least 1 s, one Welch segment)...
+    send_rate_hz: float = 10.0  # ...and is redone and sent this often
+    # Mains frequency, for the contact check (60 Hz in the US, 50 Hz in Europe);
+    # both are outside the bands (1-45 Hz).
+    line_hz: float = 60.0
+    # Electrode contact. Placeholders until tuned on a bench recording. An
+    # electrode is "off" when its signal is flat (std below min) or swings like a
+    # floating electrode (std above max), "poor" when mains pickup exceeds
+    # `contact_max_line_ratio` times its 1-45 Hz power, else "good". Only good
+    # electrodes go into the band average. Blinks and jaw clenches stay well
+    # inside these limits: they are not filtered out.
+    contact_min_std_uv: float = 0.5
+    contact_max_std_uv: float = 250.0
+    contact_max_line_ratio: float = 1.0
+
+
+@dataclass
 class CameraConfig:
     # The camera bench (bench/camera, --osc host:port) sends its /nc/cam/*
     # here; the engine re-publishes them on osc.destinations, so TouchDesigner
@@ -368,6 +397,7 @@ class Config:
     headsets: HeadsetsConfig = field(default_factory=HeadsetsConfig)
     status_page: StatusPageConfig = field(default_factory=StatusPageConfig)
     heart_rate: HeartRateConfig = field(default_factory=HeartRateConfig)
+    eeg: EegConfig = field(default_factory=EegConfig)
     imu: ImuConfig = field(default_factory=ImuConfig)
     calibration: CalibrationConfig = field(default_factory=CalibrationConfig)
     targets: TargetsConfig = field(default_factory=TargetsConfig)
@@ -392,6 +422,16 @@ class Config:
         if hr.window_s < 60.0 / hr.min_bpm * 2 or hr.update_every_s <= 0:
             raise ConfigError("heart_rate.window_s must cover at least two beats at min_bpm; "
                               "update_every_s must be positive")
+        eeg = self.eeg
+        if eeg.window_s < 1.0:
+            raise ConfigError("eeg.window_s must be at least 1 s (one Welch segment)")
+        if not 0 < eeg.send_rate_hz <= 50:
+            raise ConfigError("eeg.send_rate_hz must be between 0 and 50")
+        if eeg.line_hz not in (50.0, 60.0):
+            raise ConfigError("eeg.line_hz must be 50 or 60 (mains frequency)")
+        if not 0 <= eeg.contact_min_std_uv < eeg.contact_max_std_uv or eeg.contact_max_line_ratio <= 0:
+            raise ConfigError("eeg: expected 0 <= contact_min_std_uv < contact_max_std_uv "
+                              "and contact_max_line_ratio > 0")
         if self.imu.forward_axis not in AXIS_NAMES:
             raise ConfigError(f"imu.forward_axis must be one of {AXIS_NAMES}")
         if self.imu.backend not in ("complementary", "vqf"):

@@ -75,6 +75,18 @@ def test_record_filter(tmp_path):
     assert [m["address"] for m in msgs] == ["/nc/cam/target"]
 
 
+def test_eeg_is_never_recorded_even_when_asked(tmp_path):
+    # EEG is never written to disk (docs/layer-c-plan.md), whatever --filter says.
+    eeg = [(0.0, _msg("/nc/eeg/alpha", (0.31, "f"))), (0.05, _msg("/nc/state", ("active", "s"))),
+           (0.1, _msg("/nc/eeg/delta", (0.42, "f")))]
+    for prefixes in ((), ["/nc/eeg"], ["/nc"]):
+        path = _record(tmp_path, eeg, prefixes=prefixes)
+        lines = [json.loads(line) for line in path.read_text().splitlines()]
+        assert not any("eeg" in json.dumps(x) for x in lines if "meta" not in x)  # meta keeps --filter
+        _, msgs = oscrec.load_recording(path)
+        assert [m["address"] for m in msgs] == ([] if prefixes == ["/nc/eeg"] else ["/nc/state"])
+
+
 def test_playback_sends_same_bytes_with_timing(tmp_path):
     path = _record(tmp_path, MESSAGES)
     port = _free_port()

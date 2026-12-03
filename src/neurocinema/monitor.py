@@ -1,7 +1,8 @@
 """`nc-monitor`: print what the engine sends, without TouchDesigner.
 
 Discrete messages (state, target, events, errors) are printed as lines;
-continuous ones (pose, aim, progress, status) are folded into one live status line.
+continuous ones (pose, aim, progress, status, EEG bands) are folded into one
+live status line.
 """
 
 from __future__ import annotations
@@ -15,8 +16,10 @@ from pythonosc.osc_server import BlockingOSCUDPServer
 
 from .room import WALL_INDEX
 
+EEG_BANDS = ("delta", "theta", "alpha", "beta", "gamma")
 CONTINUOUS = ("pose", "aimTile", "aimUv", "progress/calibration", "progress/dwell", "progress/putdown",
-              "progress/recentre", "progress/hold", "status", "status/stream", "heartbeat")
+              "progress/recentre", "progress/hold", "status", "status/stream", "heartbeat",
+              *(f"eeg/{b}" for b in EEG_BANDS))
 # Re-sent every second by the snapshot; only print them when they change
 # (the ages in state/target and state/selected are left out of the comparison).
 SNAPSHOT = ("state", "phase", "state/target", "state/selected", "setup")
@@ -83,6 +86,10 @@ class Monitor:
         if "status/stream" in self.live:
             st, fails = self.live["status/stream"]
             parts.append(f"muselsl {st} ({fails} fail)")
+        if any(f"eeg/{b}" in self.live for b in EEG_BANDS):
+            vals = [float(self.live.get(f"eeg/{b}", (-1.0,))[0]) for b in EEG_BANDS]
+            parts.append("eeg " + " ".join(f"{b[0]} {'--' if v < 0 else f'{v:.2f}'}"
+                                           for b, v in zip(EEG_BANDS, vals)))
         sys.stdout.write("\r\x1b[2K" + "  |  ".join(parts))
         sys.stdout.flush()
 

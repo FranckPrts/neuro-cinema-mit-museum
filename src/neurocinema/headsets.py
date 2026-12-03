@@ -185,6 +185,16 @@ class HeadsetManager:
             return []
         return [r for r in readings if r.label == self.current]
 
+    def poll_eeg(self) -> list:
+        """EEG chunks (`ble.EegChunk`) from the headset in use, oldest first.
+
+        Its own stream, like PPG: read after `poll()` each loop.
+        """
+        chunks = self.worker.eeg_chunks()
+        if self.phase != Phase.ACTIVE:
+            return []
+        return [c for c in chunks if c.label == self.current]
+
     def reset(self) -> None:
         """`/nc/cmd/restart_stream`: reconnect the current headset."""
         self.submit("reconnect")

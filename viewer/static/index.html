@@ -31,6 +31,7 @@
   #hud .row[hidden] { display: none; }
   #hud .k { color: var(--color-dim); }
   #hud .bar { height: 0.75rem; background: var(--color-surface-hover); border-radius: 4px; margin: 6px 0 10px; overflow: hidden; }
+  #state { font-size: 18px; line-height: 1.3; margin-bottom: 2px; }
   #hud .bar div { height: 100%; width: 0; background: var(--color-paper); border-radius: 4px; }
   #hud a { color: var(--color-paper); text-decoration: underline; text-decoration-color: var(--color-dim);
     text-underline-offset: 3px; }
@@ -56,6 +57,12 @@
   #calib .row { display: flex; justify-content: space-between; gap: 8px; }
   #calib .k { color: var(--color-dim); }
   #calib .head { color: var(--color-dim); margin-bottom: 2px; }
+  #calib-toggle { font: inherit; color: var(--color-dim); background: none; border: 0; padding: 0; cursor: pointer;
+    display: flex; justify-content: space-between; width: 100%; }
+  #calib-toggle:hover { color: var(--color-paper); }
+  #calib.collapsed #calib-body { display: none; }
+  #calib.collapsed #calib-toggle .chev { transform: rotate(-90deg); }
+  #calib-toggle .chev { display: inline-block; transition: transform 0.15s; }
   #calib [hidden] { display: none; }
   #calib .warn { color: var(--color-warning); } #calib .bad { color: var(--color-danger); }
   #banner { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); max-width: min(640px, 90vw);
@@ -80,17 +87,18 @@
 </head>
 <body>
 <div id="hud">
+  <div id="statebox">
+    <div id="state">-</div>
+    <div id="bars"></div>
+  </div>
   <div class="row"><span class="k">engine</span><span id="link" class="bad">waiting for OSC</span></div>
   <div class="row" id="headsetrow" hidden><span class="k">headset</span><span id="headset">-</span></div>
-  <div class="row"><span class="k">state</span><span id="state">-</span></div>
   <div class="row"><span class="k">phase</span><span id="phase">-</span></div>
   <div class="row"><span class="k">setup</span><span><select id="setup" title="selection setup (sends /nc/cmd/setup to the engine)"></select><button id="setupreload" title="engine re-reads config/selection_setups.toml">reload</button></span></div>
   <div id="setupranges"></div>
   <div class="row"><span class="k">target</span><span id="target">-</span></div>
   <div class="row"><span class="k">yaw pitch roll</span><span id="pose">-</span></div>
   <div class="row"><span class="k">aimTile aimUv</span><span id="gaze">-</span></div>
-  <div class="row"><span class="k" id="barlabel">dwell</span><span id="barval"></span></div>
-  <div class="bar"><div id="bar"></div></div>
   <div id="vs" hidden>
     <div class="term-rule"></div>
     <div class="row"><span class="k">camera target</span><span id="camtarget">-</span></div>
@@ -109,7 +117,8 @@
   <div class="k" style="margin-top:8px">r: start again · Esc: close · c: copy as CSV</div>
 </div>
 <div id="calib">
-  <div class="head">calibration</div>
+  <button id="calib-toggle" class="head" aria-expanded="true" aria-controls="calib-body"><span>calibration</span><span class="chev">∨</span></button>
+  <div id="calib-body">
   <div class="row"><span class="k">room</span><span id="c-room">from this viewer's config</span></div>
   <div id="c-imu" hidden>
     <div class="term-rule"></div>
@@ -127,6 +136,7 @@
     <div class="row"><span class="k">bearing / tilt</span><span id="c-cdir">-</span></div>
     <div class="row"><span class="k">eye height</span><span id="c-ceye">-</span></div>
     <div class="row"><span class="k">divider / arm pitch</span><span id="c-csplit">-</span></div>
+  </div>
   </div>
 </div>
 <script type="module">
@@ -157,6 +167,13 @@ const D2R = Math.PI / 180;
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(devicePixelRatio);
 document.body.appendChild(renderer.domElement);
+// A long-open tab can lose its WebGL context (display sleep, GPU switch): three.js
+// then draws nothing while the text panels keep updating. Reload to get a fresh one.
+renderer.domElement.addEventListener("webglcontextlost", (e) => {
+  e.preventDefault();
+  console.warn("WebGL context lost; reloading the viewer");
+  setTimeout(() => location.reload(), 2000);
+});
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(PAL.void);
 scene.add(new THREE.HemisphereLight(0xfff4e6, 0x2a221d, 2.2));
@@ -180,6 +197,17 @@ addEventListener("keydown", (e) => {
   toggleView();
 });
 if (params.get("view") === "visitor") toggleView();
+
+// Calibration panel folds to its heading; the choice survives reloads.
+const calibEl = document.getElementById("calib");
+const calibToggle = document.getElementById("calib-toggle");
+function setCalibCollapsed(c) {
+  calibEl.classList.toggle("collapsed", c);
+  calibToggle.setAttribute("aria-expanded", String(!c));
+  localStorage.setItem("nc.calibCollapsed", c ? "1" : "0");
+}
+calibToggle.addEventListener("click", () => setCalibCollapsed(!calibEl.classList.contains("collapsed")));
+setCalibCollapsed(localStorage.getItem("nc.calibCollapsed") === "1");
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight);
@@ -456,6 +484,10 @@ const gazeLineCam = gazeLine(CAM_COLOR);
 const projection = new GazeProjection(scene, conf.room, new THREE.Vector3(VISITOR.x, 0, VISITOR.z), params);
 
 // --- live state -----------------------------------------------------------
+// Engine /progress/* (0..1), each a pending state change, with what it leads to.
+const PROGRESS = [["calibration", "calibration"], ["dwell", "dwell"], ["putdown", "put down → idle"],
+  ["recentre", "recentre → active"], ["hold", "hold → active"]];
+let barsSig = null;
 const S = { yaw: 0, pitch: 0, roll: 0, state: "-", target: null, dwell: 0, calibration: 0,
   lastBeat: 0, lastMsg: 0, selected: null, selectedAt: -1e9, flashAt: -1e9, lastHeadset: -1e9, lastPose: -1e9,
   gaze: null, lastGaze: -1e9 };
@@ -500,6 +532,9 @@ function onMessage(a, v) {
     case "cam/event": logLine(`camera ${v.join(" ")}`); break;
     case "progress/dwell": S.dwell = Number(v[0]); break;
     case "progress/calibration": S.calibration = Number(v[0]); break;
+    case "progress/putdown": S.putdown = Number(v[0]); break;
+    case "progress/recentre": S.recentre = Number(v[0]); break;
+    case "progress/hold": S.hold = Number(v[0]); break;
     case "heartbeat": S.lastBeat = performance.now(); break;
     case "state":
       if (v[0] !== S.state) logLine(`state ${v[0]}`);
@@ -811,11 +846,20 @@ function frame() {
 
   // HUD
   $("pose").textContent = `${S.yaw.toFixed(1)} / ${S.pitch.toFixed(1)} / ${S.roll.toFixed(1)}`;
-  const calibrating = S.state === "calibrating";
-  const val = calibrating ? S.calibration : S.dwell;
-  $("barlabel").textContent = calibrating ? "calibration" : "dwell";
-  $("barval").textContent = `${Math.round(val * 100)}%`;
-  $("bar").style.width = `${val * 100}%`;
+  // Every transition under way gets a bar under the state; dwell always shows while active.
+  const bars = PROGRESS.filter(([k]) => (S[k] || 0) > 0 || (k === "dwell" && S.state === "active"));
+  const sig = bars.map(([k]) => k).join();
+  if (sig !== barsSig) {
+    barsSig = sig;
+    $("bars").innerHTML = bars.map(([k, label]) =>
+      `<div class="row"><span class="k">${label}</span><span id="bv-${k}"></span></div>` +
+      `<div class="bar"><div id="b-${k}"></div></div>`).join("");
+  }
+  for (const [k] of bars) {
+    const val = S[k] || 0;
+    $(`bv-${k}`).textContent = `${Math.round(val * 100)}%`;
+    $(`b-${k}`).style.width = `${val * 100}%`;
+  }
   if (S.lastMsg) {
     const alive = now - S.lastBeat < 3000;
     $("link").textContent = alive ? "running" : "no heartbeat (engine down?)";

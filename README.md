@@ -165,7 +165,8 @@ error at each screen). Everything reads the room `[targets] room` picks
 `nc-osc-record` saves what the engine sends on OSC; `nc-osc-play` sends it
 again later with the original timing, so TouchDesigner can be built and tested
 without a headset or a visitor. Only the engine's OSC output is recorded (pose,
-targets, gestures, state, events, `/nc/cam/...`): no sensor samples, no EEG.
+targets, gestures, state, events, `/nc/cam/...`): no sensor samples, and never
+EEG: `/nc/eeg/...` is dropped on arrival, even with `--filter /nc/eeg`.
 
 1. Have the engine also send to 7005, in `config/local.toml` (then restart it):
 
@@ -305,6 +306,77 @@ after 60 s if none arrived), and bleak running on a background thread on macOS.
 The existing `muse` source (supervised `muselsl stream`) is unchanged and stays
 the default.
 
+## EEG band powers (Layer C)
+
+With `[eeg] enabled = true` and `source.kind = "muse_direct"`, the engine also
+reads the headset's four EEG electrodes and, while the film plays (phase
+`watching`), sends the share of each frequency band to TouchDesigner, ten times
+a second, one address per band: `/nc/eeg/delta`, `/nc/eeg/theta`,
+`/nc/eeg/alpha`, `/nc/eeg/beta`, `/nc/eeg/gamma` (see the
+[OSC reference](#osc-reference)). It is on by default (with any other source
+it is skipped, with a note in the log). EEG roughly quadruples the Bluetooth
+notifications next to the IMU, and a hardware soak run has not yet shown the
+gestures do not suffer (`docs/layer-c-plan.md`, step 2): if they do, set
+`enabled = false` in `[eeg]`.
+
+```toml
+# config/local.toml
+[source]
+kind = "muse_direct"
+
+[eeg]
+enabled = false   # only to switch it off
+```
+
+Try it without hardware: `nc-engine --sim-headsets` (simulated headsets stream
+a synthetic EEG), then send `/nc/cmd/phase watching`.
+The `/osc` page and `nc-monitor` show the five values.
+
+**How the values are made** (`src/neurocinema/eeg.py`, numpy only):
+
+1. The last `window_s` (2 s = 512 samples) of TP9, AF7, AF8 and TP10 at
+   256 Hz; the AUX channel is dropped.
+2. A Welch spectrum per electrode: 1 s segments, 50 % overlap, mean removed,
+   Hann window. No filters, no notch: mains (50 / 60 Hz) is outside the bands.
+3. Band power = the spectrum summed over the band, lower edge included, upper
+   excluded: delta 1–4, theta 4–8, alpha 8–13, beta 13–30, gamma 30–45 Hz.
+4. Each band divided by the 1–45 Hz total, per electrode, then averaged over
+   the usable electrodes (good contact, no lost packet in the window). The five
+   values sum to 1.
+
+All five are `-1` when no electrode is usable, the window is not full yet
+(2 s after connecting), nothing has arrived for 1 s, or a whole chunk was lost
+on every electrode (then until a full window has arrived after the hole).
+
+**What they mean, and don't**: shares, not levels, so no per-visitor baseline
+is needed, and one band rising pushes the others down. They are not evenly
+spread (delta usually the largest, gamma a few percent), so scale each one on
+its own in TouchDesigner. On a Muse, delta mostly reflects blinks, eye and
+head movement, and gamma mostly jaw and forehead muscles; they say little
+about brain state. Those artifacts are deliberately not filtered out (a blink
+or clench could be an input; `docs/layer-c-design-notes.md`).
+
+**Electrode contact** is for staff only, on the status page: four chips on the
+in-use headset card, TP9 / TP10 behind the ears, AF7 / AF8 on the forehead.
+Green = good; amber = poor (strong mains pickup: press the electrode on, move
+hair aside); red = no contact (flat, floating or railed signal); grey =
+checking. Only green electrodes count. Hover a chip for the numbers behind it
+(std in µV, mains ratio, railed share). The thresholds (`contact_*` in `[eeg]`)
+are placeholders: tune them with the EEG bench (`bench/eeg/README.md`), which
+records raw EEG under known conditions (staff only, with consent) and replays
+it through the engine's EEG code. Set `line_hz = 50` in Europe.
+
+**Never stored**: EEG is not written to disk: not logged, not recorded by
+`nc-osc-record`. The staff page shows only contact, never the band values; the
+`/osc` monitor shows their last value, held in memory. The engine logs only counts:
+once a minute, per stream, how many samples arrived, IMU gaps, EEG chunks lost
+and lost electrode packets, for the hardware soak run.
+
+Not verified on hardware yet: the Bluetooth load (IMU loss and timing with EEG
+on), that preset p50 (PPG on) streams EEG on this firmware, the contact
+thresholds, and how often packets are lost. EEG over the LSL path
+(`source.kind = "muse"`) is not supported.
+
 ## Interaction
 
 | State | Meaning | Leaves when |
@@ -389,6 +461,7 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 | `/nc/status/error` | code (`stream_unrecoverable` / `ok`), message | after repeated stream failures; `ok` once recovered |
 | `/nc/headset` | label (string, `""` = none), battery_percent (float, -1 = unknown), minutes_left (float, -1 = unknown), phase (`no_headset` `connecting` `confirming` `active` `reconnecting`), alert (`ok` `swap_soon` `offline`) | 2 Hz, `muse_direct` only |
 | `/nc/heart` | bpm (float, -1 = unknown), quality (0..1, of the last estimate), age_s (float, seconds since bpm was measured, -1 = unknown), moving (int, 1 = head moving, estimates paused) | 2 Hz, `muse_direct` with `heart_rate.enabled` |
+| `/nc/eeg/delta` `/nc/eeg/theta` `/nc/eeg/alpha` `/nc/eeg/beta` `/nc/eeg/gamma` | relative power (float 0..1, the band's share of 1–45 Hz power; the five sum to 1; -1 = unknown) | 10 Hz (`eeg.send_rate_hz`) while the phase is `watching`, `muse_direct` with `eeg.enabled`; nothing while choosing. Delta and gamma mostly carry eye and muscle activity on a Muse. See [EEG band powers](#eeg-band-powers-layer-c). |
 The engine's output comes in three groups, plus progress and health:
 
 - **aim, per wall**: `/nc/aimTile`, the screen the gaze is on, and `/nc/aimUv`,
@@ -529,11 +602,14 @@ ever written to disk.
 | `src/neurocinema/app.py` | main loop, status, commands |
 | `src/neurocinema/supervisor.py`, `musestream.py` | running and restarting muselsl |
 | `src/neurocinema/sources/` | LSL (headset) and simulator inputs |
-| `src/neurocinema/ble.py`, `headsets.py` | in-process headset link, registry, swaps, battery (`muse_direct`) |
+| `src/neurocinema/ble.py`, `headsets.py` | in-process headset link, registry, swaps, battery, PPG and EEG streams (`muse_direct`) |
+| `src/neurocinema/heartrate.py` | heart rate from the PPG (`/nc/heart`) |
+| `src/neurocinema/eeg.py` | EEG relative band powers (`/nc/eeg/*`) and electrode contact |
 | `src/neurocinema/statuspage.py`, `static/status.html` | local status page for staff |
 | `src/neurocinema/sim/` | virtual head and keyboard control |
 | `oscrec.py` | `nc-osc-record` / `nc-osc-play`: record the OSC output, replay it to TouchDesigner |
 | `bench/imu/` | IMU-only recording and replay, to compare orientation backends on real data |
+| `bench/eeg/` | raw EEG bench recording (staff only) and replay through `eeg.py`, to tune the contact check |
 | `config/installation.toml` | every setting, documented (mirrors the code defaults) |
 
 ## Not done yet
@@ -541,4 +617,5 @@ ever written to disk.
 - A4: live-reloading the config while running; a live debug plot.
 - A5: OS integration (auto-start, supervisor service, nightly reboot).
 - Swapping headsets without a restart: proof of concept (`muse_direct`), not yet tested on hardware.
-- Layer C: live EEG during `watching`.
+- Layer C (EEG band powers during `watching`): done in code, on by default; hardware soak run,
+  contact thresholds to tune with `bench/eeg` (`docs/layer-c-plan.md`).

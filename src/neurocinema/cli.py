@@ -70,7 +70,9 @@ def make_headset_manager(cfg: Config, simulated: bool, keyboard: bool = False):
     log.info("headsets: %s", ", ".join(cfg.headsets.registry))
     if cfg.heart_rate.enabled:
         log.info("headset PPG on (preset p50); heart rate on %s/heart", cfg.osc.prefix)
-    return HeadsetManager(cfg.headsets, BleWorker(driver, ppg=cfg.heart_rate.enabled))
+    if cfg.eeg.enabled:
+        log.info("headset EEG on; relative band powers on %s/eeg/<band> while watching", cfg.osc.prefix)
+    return HeadsetManager(cfg.headsets, BleWorker(driver, ppg=cfg.heart_rate.enabled, eeg=cfg.eeg.enabled))
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -121,6 +123,9 @@ def main(argv: list[str] | None = None) -> int:
         cfg.headsets.registry = [f"{label}=Muse-SIM{label}" for label in SIM_BATTERY]
     setup_logging(cfg, args.log_level)
     log.info("config: %s", ", ".join(map(str, paths)) or "built-in defaults")
+    if cfg.eeg.enabled and cfg.source.kind != "muse_direct":
+        log.info("no EEG this run: eeg.enabled needs source.kind = 'muse_direct' (or --sim-headsets), "
+                 "not %r", cfg.source.kind)
     t = cfg.targets
     if t.from_room:
         log.info("room: %s (%s), screen centres %.1f / %.1f / %.1f deg", t.room_file or t.room,

@@ -53,6 +53,19 @@ min_quality = 0.7             # pulse autocorrelation at the beat period (0..1) 
 motion_dps = 15.0             # head moving above this: pause estimates for one window
 hold_s = 15.0                 # keep the last good estimate this long, then report unknown
 
+[eeg]
+# Only used with source.kind = "muse_direct". Muse 2 EEG: five relative band powers on
+# /nc/eeg/delta, theta, alpha, beta, gamma while watching. On before the hardware soak run:
+# if the extra Bluetooth load hurts the IMU (gestures), set false (docs/layer-c-plan.md, step 2).
+enabled = true                # subscribe to TP9, AF7, AF8, TP10 (256 Hz) for the whole connection
+window_s = 2.0                # each estimate looks at this much signal (at least 1 s)...
+send_rate_hz = 10.0           # ...and is redone and sent this often
+line_hz = 60.0                # mains frequency for the contact check: 60 (US) or 50 (Europe)
+# Electrode contact (status page; only "good" electrodes go into the bands). Placeholders until tuned:
+contact_min_std_uv = 0.5      # flatter than this = off
+contact_max_std_uv = 250.0    # swinging more than this = off (floating electrode)
+contact_max_line_ratio = 1.0  # mains power above this x the 1-45 Hz power = poor
+
 [status_page]
 enabled = true                # staff page: engine state, calibrate / put down / re-centre; headsets with muse_direct
 host = "127.0.0.1"            # "0.0.0.0" to reach it from a tablet on the same network

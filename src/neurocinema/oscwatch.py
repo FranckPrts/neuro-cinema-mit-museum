@@ -30,6 +30,8 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
         ("/status/error", ["code", "message"], "after repeated stream failures"),
         ("/headset", ["label", "battery_pct", "minutes_left", "phase", "alert"], "2 Hz, muse_direct"),
         ("/heart", ["bpm", "quality", "age_s", "moving"], "2 Hz, muse_direct + heart_rate"),
+        *((f"/eeg/{band}", ["relative"], "10 Hz while watching, muse_direct + eeg; -1 = unknown")
+          for band in ("delta", "theta", "alpha", "beta", "gamma")),
         ("/state", ["state"], "on change + every second"),
         ("/phase", ["phase"], "on change + every second"),
         ("/state/target", ["surface", "age_s"], "on change + every second; -1 = none / never selected"),
@@ -138,6 +140,8 @@ def health(suffix: str, args: tuple) -> dict | None:
         unknown(0, "heart rate")
         if _num(at(3)) == 1:
             issues.append((WARN, "head moving, paused", 3))
+    elif suffix.startswith("/eeg/"):
+        unknown(0, "EEG " + suffix.removeprefix("/eeg/"))
     elif suffix == "/state":
         if at(0) == "disconnected":
             issues.append((BAD, "disconnected", 0))

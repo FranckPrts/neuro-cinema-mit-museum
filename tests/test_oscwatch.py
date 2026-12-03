@@ -78,6 +78,8 @@ def test_health_flags_values_not_freshness():
     assert health("/headset", ("A", 15.0, 20.0, "active", "swap_soon"))["level"] == WARN
     assert health("/heart", (-1.0, 0.0, -1.0, 0)) == {"level": WARN, "why": "heart rate unknown", "args": [0]}
     assert health("/heart", (72.0, 0.9, 1.0, 0)) is None
+    assert health("/eeg/alpha", (-1.0,)) == {"level": WARN, "why": "EEG alpha unknown", "args": [0]}
+    assert health("/eeg/gamma", (0.04,)) is None
     assert health("/state", ("disconnected",))["level"] == BAD
     assert health("/cam/event", ("camera_lost",))["level"] == BAD
     assert health("/cam/event", ("camera_connected",)) is None
@@ -92,3 +94,10 @@ def test_snapshot_carries_health_for_outputs_only():
     assert rows(snap, OUT)["/nc/status"]["health"]["level"] == "bad"
     assert rows(snap, OUT)["/nc/state"]["health"] is None  # never sent: nothing to judge
     assert rows(snap, CAM)["/nc/cam/event"]["health"] is None
+
+
+def test_eeg_bands_are_listed_before_they_arrive():
+    out = rows(OscWatch("/nc", clock=Clock()).snapshot(), OUT)
+    for band in ("delta", "theta", "alpha", "beta", "gamma"):
+        assert out[f"/nc/eeg/{band}"]["names"] == ["relative"]
+        assert out[f"/nc/eeg/{band}"]["count"] == 0

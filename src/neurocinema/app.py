@@ -10,7 +10,8 @@ from collections.abc import Callable
 
 from .camera import CameraRelay
 from .config import Config
-from .engine import Engine, Output
+from .eeg import BAND_NAMES, CHANNELS, EegBands, EegReading
+from .engine import Engine, Output, Phase
 from .heartrate import HeartRate, HeartReading
 from .osc import OscCommandServer
 from .setups import SelectionSetup
@@ -88,6 +89,14 @@ class App:
             self.heart = HeartRate(cfg.heart_rate)
         self._heart_headset: str | None = None
         self._heart_reading: HeartReading | None = None
+        # EEG band powers (muse_direct only: the source has poll_eeg). Sent on
+        # /nc/eeg/<band> while watching; never logged or written anywhere.
+        self.eeg: EegBands | None = None
+        if cfg.eeg.enabled and hasattr(source, "poll_eeg"):
+            self.eeg = EegBands(cfg.eeg)
+        self._eeg_headset: str | None = None
+        self._eeg_reading: EegReading | None = None
+        self._next_eeg: float | None = None
 
     def run(self) -> None:
         log.info("engine running (source=%s)", self.cfg.source.kind)
@@ -115,6 +124,8 @@ class App:
             self.engine.on_connection(connected, now, headset=source.headset_id() if connected else None)
         if self.heart:
             self._step_heart(now, connected)
+        if self.eeg:
+            self._step_eeg(now, connected)
         if self.supervisor:
             self.supervisor.tick(connected)
         if self.commands:
@@ -134,10 +145,13 @@ class App:
             self.page.publish(self._page_status(now))  # show the result at once
 
     def _page_status(self, now: float) -> dict:
-        """Engine status for the staff page, plus the PPG on-a-head check.
+        """Engine status for the staff page, plus the PPG on-a-head check and EEG contact.
 
         `pulse`: "worn", "not_worn", "waiting" (not enough signal yet), or None
         when there is no PPG. Only this word goes to the page, never the heart rate.
+        `eeg_contact`: {"TP9": "good" | "poor" | "off" | "waiting", ...} per
+        electrode, or None when EEG is off; `eeg_signal` the numbers behind it
+        (std, mains ratio, railed share), for tuning. Never the band powers.
         """
         status = self.engine.status(now)
         pulse = None
@@ -145,6 +159,15 @@ class App:
             worn = self._heart_reading.worn if self._heart_reading is not None else None
             pulse = "waiting" if worn is None else ("worn" if worn else "not_worn")
         status["pulse"] = pulse
+        eeg_contact = eeg_signal = None
+        if self.eeg is not None:
+            r = self._eeg_reading
+            eeg_contact = dict(zip(CHANNELS, r.contact if r is not None else ("waiting",) * len(CHANNELS)))
+            if r is not None and r.std_uv:  # what each verdict was made from, for tuning
+                eeg_signal = {c: {"std_uv": round(r.std_uv[i], 1), "line_ratio": round(r.line_ratio[i], 2),
+                                  "railed": round(r.railed[i], 2)} for i, c in enumerate(CHANNELS)}
+        status["eeg_contact"] = eeg_contact
+        status["eeg_signal"] = eeg_signal
         return status
 
     def _step_heart(self, now: float, connected: bool) -> None:
@@ -156,6 +179,26 @@ class App:
             self.heart.add(r.t, r.ambient, r.infrared, r.red)
         self.heart.motion(now, self.engine.fusion.stillness.gyro_range())
         self._heart_reading = self.heart.update(now)
+
+    def _step_eeg(self, now: float, connected: bool) -> None:
+        headset = self.source.headset_id() if connected else None
+        if headset != self._eeg_headset:
+            self._eeg_headset = headset
+            self.eeg.reset()  # never mix two heads (or a gap) in one window
+        for c in self.source.poll_eeg():
+            self.eeg.add(c.t, c.data, c.lost_before)
+        if self._next_eeg is not None and now < self._next_eeg:
+            return
+        period = 1.0 / self.cfg.eeg.send_rate_hz
+        # Keep the rate steady (the loop ticks at its own pace); after a stall, start over.
+        late = self._next_eeg is None or now - self._next_eeg > period
+        self._next_eeg = now + period if late else self._next_eeg + period
+        # Computed in every phase, for the contact on the status page; sent while watching only.
+        self._eeg_reading = r = self.eeg.update(now)
+        if self.engine.phase != Phase.WATCHING:
+            return
+        for i, band in enumerate(BAND_NAMES):
+            self.out.send(f"{self.p}/eeg/{band}", -1.0 if r.bands is None else round(r.bands[i], 4))
 
     def handle_command(self, name: str, args: tuple, now: float) -> None:
         log.info("command %s %s", name, " ".join(map(str, args)))

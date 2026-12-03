@@ -52,6 +52,13 @@
   .hs .pulse.worn { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
   .hs .pulse.not_worn { background: var(--bg); color: var(--ink); }
   .hs .pulse.waiting::before { content: "\25CB  "; }
+  /* EEG electrode contact on the in-use headset (eeg.enabled). Never shows the band powers. */
+  .hs .eeg { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 10px; }
+  .hs .eeg span { padding: 2px 7px; border-radius: 999px; font-size: 12px; font-weight: 600;
+                  border: 1px solid var(--line); color: var(--quiet); }
+  .hs .eeg .good { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+  .hs .eeg .poor { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+  .hs .eeg .off { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
   /* Battery over the last 2 hours: full width = 2 h, height = 0-100 %. Right edge is now. */
   .hs .spark { margin: -4px 0 10px; }
   .hs .spark svg { display: block; width: 100%; height: 44px; overflow: visible; }
@@ -117,7 +124,8 @@
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
-let soundOn = false, audio = null, lastAlert = "ok", lastBeep = 0, current = null, pulse = null;
+let soundOn = false, audio = null, lastAlert = "ok", lastBeep = 0, current = null, pulse = null, eegContact = null,
+    eegSignal = null;
 let hsPhase = null;  // the headset manager's phase (managed only)
 
 function beep() {
@@ -176,6 +184,14 @@ const PULSE = {
   not_worn: ["Not on a head", "No pulse: on its stand, or not touching the forehead."],
   waiting: ["Checking pulse…", "The pulse sensor needs about 10 s of signal, with the head fairly still."],
 };
+const CONTACT = {
+  good: "good contact",
+  poor: "poor contact (mains pickup): press the electrode onto the skin, move hair aside",
+  off: "no contact: the electrode is not touching the skin",
+  waiting: "checking (needs 2 s of signal)",
+};
+// Where each electrode sits: TP9 / TP10 behind the ears, AF7 / AF8 on the forehead.
+const ELECTRODE = { TP9: "left ear", AF7: "left forehead", AF8: "right forehead", TP10: "right ear" };
 let managed = true;
 
 function fact(dl, name, value, cls) {
@@ -356,6 +372,21 @@ function render(s) {
       [p.textContent, p.title] = PULSE[pulse];
       card.appendChild(p);
     }
+    if (h.in_use && eegContact) {
+      const box = document.createElement("div");
+      box.className = "eeg";
+      box.title = "EEG electrode contact";
+      for (const [name, q] of Object.entries(eegContact)) {
+        const chip = document.createElement("span");
+        chip.className = q;
+        chip.textContent = name;
+        const sig = eegSignal && eegSignal[name];
+        chip.title = `${name} (${ELECTRODE[name] || ""}): ${CONTACT[q] || q}` +
+          (sig ? `\nstd ${sig.std_uv} µV · mains ${sig.line_ratio}× · railed ${Math.round(sig.railed * 100)} %` : "");
+        box.appendChild(chip);
+      }
+      card.appendChild(box);
+    }
     if (h.in_use && h.battery_trace.length >= 2) card.appendChild(sparkline(h.battery_trace, s.swap_soon_percent));
     const b = document.createElement("button");
     b.textContent = h.chosen
@@ -393,6 +424,8 @@ async function refresh() {
                                          fetch("/api/engine", { cache: "no-store" })]);
     const e = eng.ok ? await eng.json() : null;
     pulse = e ? e.pulse : null;  // drawn on the in-use headset card
+    eegContact = e ? e.eeg_contact : null;  // likewise, per EEG electrode
+    eegSignal = e ? e.eeg_signal : null;  // the numbers behind each chip (tooltip)
     render(await hs.json());
     if (e && e.state) renderEngine(e);
     $("conn").style.display = "none";
