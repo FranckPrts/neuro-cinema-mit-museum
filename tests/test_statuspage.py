@@ -147,6 +147,9 @@ def test_eeg_page_and_incremental_api():
         feed.push(Signal(np.arange(24, 36) / 256, np.zeros((4, 12))))
         nxt = _get(page.address + f"/api/eeg?since={first['seq']}&session={first['session']}")
         assert not nxt["restart"] and nxt["seq"] == 36 and len(nxt["t"]) == 12
+        assert nxt["state"]["verdict"] == [3, 3, 2, 0]  # no state= given
+        q = f"since={nxt['seq']}&session={nxt['session']}&state={nxt['state_seq']}"
+        assert _get(page.address + "/api/eeg?" + q)["state"] is None  # unchanged: not sent again
         with pytest.raises(urllib.error.HTTPError):
             _get(page.address + "/api/eeg?since=x")
         got = _post(page.address + "/api/eeg/electrode", b'{"electrode": "AF7", "enabled": false}')

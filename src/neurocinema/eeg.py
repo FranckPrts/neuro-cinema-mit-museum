@@ -566,6 +566,7 @@ class EegFeed:
         self._seq = 0  # samples written since start; the newest is seq - 1
         self._session = 0  # bumped on reset: the page drops its buffer
         self._state: dict = {}
+        self._state_seq = 0  # bumped on publish: a page that has this state is not sent it again
         self._disabled: set[str] = set()  # electrodes switched off on the page (CHANNELS names)
 
     def set_enabled(self, electrode: str, enabled: bool) -> tuple[bool, ...]:
@@ -605,10 +606,13 @@ class EegFeed:
     def publish(self, state: dict) -> None:
         with self._lock:
             self._state = state
+            self._state_seq += 1
 
-    def since(self, seq: int, session: int | None = None) -> dict:
+    def since(self, seq: int, session: int | None = None, state_seq: int | None = None) -> dict:
         """Samples after `seq` (all that are kept if `seq` is unknown or from an
-        earlier session), and the latest state."""
+        earlier session), and the latest state unless the caller already has
+        `state_seq` (the state, with its spectrum, changes at update_hz, while
+        the page polls faster)."""
         with self._lock:
             oldest = max(0, self._seq - self.n)
             restart = session != self._session or not oldest <= seq <= self._seq
@@ -620,5 +624,6 @@ class EegFeed:
                 "restart": restart,
                 "t": np.round(self._t[idx], 4).tolist(),
                 "x": np.round(self._x[:, idx], 1).tolist(),
-                "state": self._state,
+                "state_seq": self._state_seq,
+                "state": None if state_seq == self._state_seq and not restart else self._state,
             }

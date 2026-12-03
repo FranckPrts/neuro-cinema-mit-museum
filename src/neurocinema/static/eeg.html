@@ -115,6 +115,8 @@ let state = null, rate = 256, n = 768;          // n = samples per sweep
 let channels = [], rows = [];                   // rows: {name, trace, meter, mini, vals, seqs, ts}
 let recvSeq = 0, playhead = null, lastFrame = null;
 let failures = 0;
+let stateSeq = null;      // the state we have; the engine sends it again only when it changes
+let drawnState = null, dirty = true;  // side panels and spectrum redraw only on new state or a change here
 
 function setupRows(chs, plotS, r) {
   channels = chs; rate = r; n = Math.round(plotS * rate);
@@ -167,12 +169,18 @@ function ingest(data) {
   }
   recvSeq = data.seq;
   seq = data.seq;
-  if (data.state && Object.keys(data.state).length) state = data.state;
+  if (data.state) {
+    stateSeq = data.state_seq;
+    if (Object.keys(data.state).length) state = data.state;
+  }
 }
 
 async function poll() {
+  // Nothing to fetch while paused or in a background tab (the page may stay open
+  // for hours); coming back starts a fresh sweep.
+  if (paused || document.hidden) { setTimeout(poll, 500); return; }
   try {
-    const q = session === null ? "" : `?since=${seq}&session=${session}`;
+    const q = session === null ? "" : `?since=${seq}&session=${session}&state=${stateSeq}`;
     const res = await fetch("/api/eeg" + q, { cache: "no-store" });
     const data = await res.json();
     if (!paused) ingest(data);
@@ -197,7 +205,7 @@ async function toggleElectrode(name) {
       body: JSON.stringify({ electrode: name, enabled }),
     });
     const data = await res.json();
-    if (res.ok && state) state.disabled = data.disabled;  // until the next state arrives
+    if (res.ok && state) { state.disabled = data.disabled; dirty = true; }  // until the next state arrives
   } catch (e) { /* the poll shows the connection problem */ }
 }
 
@@ -404,21 +412,30 @@ function frame(ts) {
     }
   }
   lastFrame = ts;
-  rows.forEach((row, i) => { drawTrace(row, i); drawSide(row, i); });
-  drawSpectrum(); drawHead(); drawHeader();
+  // The sweep moves every frame; the rest changes with the state (4 Hz).
+  if ((!paused && rows.length) || dirty) rows.forEach((row, i) => drawTrace(row, i));
+  if (state !== drawnState || dirty) {
+    rows.forEach((row, i) => drawSide(row, i));
+    drawSpectrum(); drawHead(); drawHeader();
+    drawnState = state;
+  }
+  dirty = false;
   requestAnimationFrame(frame);
 }
 
 function setRange(d) {
   rangeIdx = Math.max(0, Math.min(RANGES.length - 1, rangeIdx + d));
   $("lane").textContent = `lane = ±${RANGES[rangeIdx]} µV`;
+  dirty = true;
 }
 $("zin").onclick = () => setRange(-1);
 $("zout").onclick = () => setRange(1);
 $("pause").onclick = () => { paused = !paused; $("pause").classList.toggle("on", paused);
-                             if (!paused) { session = null; } };
-$("relbtn").onclick = () => { showDb = false; $("relbtn").classList.add("on"); $("dbbtn").classList.remove("on"); };
-$("dbbtn").onclick = () => { showDb = true; $("dbbtn").classList.add("on"); $("relbtn").classList.remove("on"); };
+                             if (!paused) { session = null; } dirty = true; };
+$("relbtn").onclick = () => { showDb = false; $("relbtn").classList.add("on"); $("dbbtn").classList.remove("on"); dirty = true; };
+$("dbbtn").onclick = () => { showDb = true; $("dbbtn").classList.add("on"); $("relbtn").classList.remove("on"); dirty = true; };
+window.addEventListener("resize", () => { dirty = true; });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { session = null; dirty = true; } });
 setRange(0);
 poll();
 requestAnimationFrame(frame);

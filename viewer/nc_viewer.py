@@ -25,7 +25,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from pythonosc.dispatcher import Dispatcher
-from pythonosc.osc_server import ThreadingOSCUDPServer
+from pythonosc.osc_server import BlockingOSCUDPServer
 from pythonosc.udp_client import SimpleUDPClient
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -197,7 +197,9 @@ def main(argv: list[str] | None = None) -> int:
     dispatcher = Dispatcher()
     dispatcher.set_default_handler(hub.handle)
     try:
-        osc = ThreadingOSCUDPServer((args.osc_host, args.osc_port), dispatcher)
+        # One thread for every packet: hub.handle is quick, and a thread per packet
+        # costs several % CPU at the engine's message rate.
+        osc = BlockingOSCUDPServer((args.osc_host, args.osc_port), dispatcher)
     except OSError as e:
         print(f"cannot listen for OSC on {args.osc_host}:{args.osc_port}: {e}\n"
               "If TouchDesigner or nc-monitor already uses this port, add another destination "

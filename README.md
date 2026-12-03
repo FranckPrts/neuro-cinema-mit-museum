@@ -434,9 +434,12 @@ worked out, so staff can see when it is worth switching back on. The engine
 log notes each switch. The page posts `POST /api/eeg/electrode` with
 `{"electrode": "AF8", "enabled": false}`.
 
-The page reads `GET /api/eeg?since=<seq>&session=<n>` ten times a second: the
-new samples since the last call (the page keeps its own 3 s buffer) and the
-latest verdicts, bands, spectrum, blinks and status.
+The page reads `GET /api/eeg?since=<seq>&session=<n>&state=<k>` ten times a
+second: the new samples since the last call (the page keeps its own 3 s buffer)
+and the latest verdicts, bands, spectrum, blinks and status, which are left out
+(`null`) when unchanged since state `k`. The page stops polling while paused or
+in a background tab, and redraws its side panels and spectrum only when the
+state changes, so it can stay open all day.
 
 ### Tuning EEG signal quality and blinks
 

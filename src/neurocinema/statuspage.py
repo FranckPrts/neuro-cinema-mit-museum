@@ -4,7 +4,8 @@
     GET  /osc          every OSC address in and out, with its last value
     GET  /api/osc      the same as JSON
     GET  /eeg          EEG: live traces, quality, spectrum, bands, blinks (eeg.enabled, muse_direct)
-    GET  /api/eeg?since=<seq>&session=<n>   new samples since seq, and the latest EEG state
+    GET  /api/eeg?since=<seq>&session=<n>&state=<k>   new samples since seq, and the
+                       latest EEG state (null when it is still state k)
     POST /api/eeg/electrode  {"electrode": "TP9", "enabled": false}   leave an electrode out (or back in)
     GET  /api/engine   the engine's state, calibration and "put down" numbers (JSON)
     POST /api/engine/recalibrate   calibrate now (visitor looks at the middle screen)
@@ -86,10 +87,11 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
                 try:
                     since = int(query.get("since", ["-1"])[0])
                     session = int(query["session"][0]) if "session" in query else None
+                    state_seq = int(query["state"][0]) if "state" in query else None
                 except ValueError:
-                    self._json(400, {"error": "since and session must be integers"})
+                    self._json(400, {"error": "since, session and state must be integers"})
                     return
-                self._json(200, eeg.since(since, session))
+                self._json(200, eeg.since(since, session, state_seq))
             elif self.path in ("/eeg", "/eeg/") and eeg is not None:
                 self._send(200, eeg_page, "text/html; charset=utf-8")
             elif self.path in ("/", "/index.html"):

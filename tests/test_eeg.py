@@ -690,6 +690,20 @@ def test_page_feed_gets_the_band_passed_signal_and_state():
     assert st["bands"][2] == ["alpha", 8.0, 13.0]
 
 
+def test_feed_sends_the_state_only_when_the_page_does_not_have_it():
+    feed = EegFeed(EegConfig())
+    feed.push(Signal(np.arange(24) / 256, np.ones((4, 24))))
+    feed.publish({"verdict": [3, 3, 3, 3]})
+    first = feed.since(-1)
+    assert first["state"] == {"verdict": [3, 3, 3, 3]}
+    same = feed.since(first["seq"], first["session"], first["state_seq"])
+    assert same["state"] is None and same["state_seq"] == first["state_seq"]
+    feed.publish({"verdict": [3, 3, 2, 3]})
+    assert feed.since(first["seq"], first["session"], first["state_seq"])["state"] == {"verdict": [3, 3, 2, 3]}
+    feed.reset()  # a restart always carries the state
+    assert feed.since(first["seq"], first["session"], feed.since(-1)["state_seq"])["state"] is not None
+
+
 def test_feed_switches_electrodes_by_name():
     feed = EegFeed(EegConfig())
     assert feed.disabled() == (False,) * 4
