@@ -24,58 +24,90 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--color-void);
     color: var(--color-paper); font: 13px/1.5 var(--font-terminal); }
   canvas { display: block; }
-  #hud { position: absolute; top: 12px; left: 12px; width: 300px; padding: 12px 14px;
-    background: var(--color-surface); border-radius: 4px; }
-  #hud .row { display: flex; justify-content: space-between; gap: 8px; }
-  #hud .row[hidden] { display: none; }
-  #hud .k { color: var(--color-dim); }
-  #hud .bar { height: 0.75rem; background: var(--color-surface-hover); border-radius: 4px; margin: 6px 0 10px; overflow: hidden; }
+  #stage { position: fixed; inset: 0; }
+  /* Two columns of 300 px cards over the 3D view: left = what is happening (state,
+     headset, scene), right = the set-up (room, backends) and the log. Each column
+     scrolls on its own when the window is short; the help line stays clear. The
+     wrapper lets clicks through to the 3D view between the columns. */
+  #cols { position: fixed; top: 12px; left: 12px; right: 12px; bottom: 36px; display: flex;
+    justify-content: space-between; align-items: flex-start; pointer-events: none; }
+  .col { width: 300px; max-width: 100%; max-height: 100%; display: flex; flex-direction: column; gap: 8px;
+    overflow-y: auto; scrollbar-width: thin; pointer-events: auto; }
+  .card { flex: none; padding: 10px 14px 12px; background: var(--color-surface); border-radius: 4px; }
+  .card .row { display: flex; justify-content: space-between; gap: 8px; }
+  .card .row > span:last-child { text-align: right; min-width: 0; overflow-wrap: anywhere; }
+  .card [hidden], .card .row[hidden] { display: none; }
+  .card .k { color: var(--color-dim); }
+  .card .row > .k { white-space: nowrap; }
+  .card .sub { color: var(--color-dim); margin-bottom: 2px; }
+  .card .warn { color: var(--color-warning); } .card .bad { color: var(--color-danger); }
+  .card .ok { color: var(--color-success); }
+  /* Each card's heading folds it; the choice survives reloads. */
+  .card > .head { font: inherit; color: var(--color-dim); background: none; border: 0; padding: 0 0 4px; cursor: pointer;
+    display: flex; justify-content: space-between; width: 100%; }
+  .card > .head:hover { color: var(--color-paper); }
+  .card > .head .chev { display: inline-block; transition: transform 0.15s; }
+  .card.collapsed > .head { padding-bottom: 0; }
+  .card > .head .end { display: flex; align-items: center; gap: 10px; }
+  /* Headset card heading: one dot per electrode (/eeg/quality: green good,
+     yellow ok, red bad, dark off / no headset) and a heart for the PPG (/heart). */
+  #eegdots { display: flex; gap: 4px; }
+  #eegdots i { width: 7px; height: 7px; border-radius: 50%;
+    background: color-mix(in oklab, var(--color-paper) 16%, var(--color-void)); }
+  #eegdots i.q3 { background: var(--color-success); }
+  #eegdots i.q2 { background: var(--color-warning); }
+  #eegdots i.q1 { background: var(--color-danger); }
+  #ppg { display: flex; align-items: center; gap: 3px;
+    color: color-mix(in oklab, var(--color-paper) 16%, var(--color-void)); }
+  #ppg svg { width: 11px; height: 11px; fill: currentColor; }
+  #ppg.on { color: var(--color-success); } #ppg.wait { color: var(--color-warning); }
+  #ppg.on svg { animation: beat var(--beat, 1s) ease-out infinite; }
+  #bpm { font-size: 11px; min-width: 2ch; }
+  @keyframes beat { 0%, 30%, 100% { transform: scale(1); } 12% { transform: scale(1.3); } }
+  @media (prefers-reduced-motion: reduce) { #ppg.on svg { animation: none; } }
+  .card.collapsed > .head .chev { transform: rotate(-90deg); }
+  .card.collapsed > .body { display: none; }
+  .card .bar { height: 0.75rem; background: var(--color-surface-hover); border-radius: 4px; margin: 6px 0 10px; overflow: hidden; }
+  .card .bar div { height: 100%; width: 0; background: var(--color-paper); border-radius: 4px; }
   #state { font-size: 18px; line-height: 1.3; margin-bottom: 2px; }
-  #hud .bar div { height: 100%; width: 0; background: var(--color-paper); border-radius: 4px; }
-  #hud a { color: var(--color-paper); text-decoration: underline; text-decoration-color: var(--color-dim);
+  /* Room for two progress bars, so the cards below move less when one starts. */
+  #bars { min-height: calc(2 * (1.5em + 0.75rem + 16px)); }
+  .card a { color: var(--color-paper); text-decoration: underline; text-decoration-color: var(--color-dim);
     text-underline-offset: 3px; }
-  #hud a:hover { text-decoration-color: var(--color-paper); }
-  #hud select { font: inherit; color: var(--color-paper); background: var(--color-surface-hover);
+  .card a:hover { text-decoration-color: var(--color-paper); }
+  .card select { font: inherit; color: var(--color-paper); background: var(--color-surface-hover);
     border: 0; border-radius: 4px; padding: 1px 4px; max-width: 170px; }
-  #hud button { font: inherit; color: var(--color-dim); background: none; border: 0; padding: 0 0 0 6px; cursor: pointer; }
-  #hud button:hover { color: var(--color-paper); }
+  .card .row button { font: inherit; color: var(--color-dim); background: none; border: 0; padding: 0 0 0 6px; cursor: pointer; }
+  .card .row button:hover { color: var(--color-paper); }
   #setupranges { color: var(--color-dim); font-size: 12px; text-align: right; }
-  #link.bad { color: var(--color-danger); } #link.ok { color: var(--color-success); }
-  #agree.warn { color: var(--color-warning); } #camtarget { color: #e0b25c; }
-  #headset.bad { color: var(--color-danger); } #headset.warn { color: var(--color-warning); }
-  /* The `------` rule from globals.css (.term-rule), between HUD sections. */
+  #camtarget { color: #e0b25c; }
+  /* The `------` rule from globals.css (.term-rule), between sections of a card. */
   .term-rule { height: 2px; margin: 10px 0 8px; color: var(--color-dim); opacity: 0.5;
     background-image: repeating-linear-gradient(to right, currentColor 0 10px, transparent 10px 17px); }
-  #log { max-height: 40vh; overflow: hidden; }
+  /* The log takes what is left of the right column, and scrolls. */
+  #card-log { flex: 1 1 auto; min-height: 7.5em; display: flex; flex-direction: column; }
+  #card-log.collapsed { flex: none; min-height: 0; }
+  #card-log > .body { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
   #log div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #log .t { color: var(--color-dim); }
   #log .err { color: var(--color-danger); }
-  #help { position: absolute; bottom: 12px; left: 14px; color: var(--color-dim); font-size: 12px; }
-  #calib { position: absolute; top: 12px; right: 12px; width: 300px; padding: 12px 14px;
-    background: var(--color-surface); border-radius: 4px; }
-  #calib .row { display: flex; justify-content: space-between; gap: 8px; }
-  #calib .k { color: var(--color-dim); }
-  #calib .head { color: var(--color-dim); margin-bottom: 2px; }
-  #calib-toggle { font: inherit; color: var(--color-dim); background: none; border: 0; padding: 0; cursor: pointer;
-    display: flex; justify-content: space-between; width: 100%; }
-  #calib-toggle:hover { color: var(--color-paper); }
-  #calib.collapsed #calib-body { display: none; }
-  #calib.collapsed #calib-toggle .chev { transform: rotate(-90deg); }
-  #calib-toggle .chev { display: inline-block; transition: transform 0.15s; }
-  #calib [hidden] { display: none; }
-  #calib .warn { color: var(--color-warning); } #calib .bad { color: var(--color-danger); }
-  #banner { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); max-width: min(640px, 90vw);
-    padding: 8px 12px; border-radius: 4px; background: var(--color-surface); color: var(--color-warning); }
-  #banner[hidden] { display: none; }
-  #check { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); min-width: 420px; max-width: 94vw;
-    padding: 14px 16px; border-radius: 4px; background: var(--color-surface); }
-  #check[hidden] { display: none; }
-  #check .prompt { font-size: 22px; margin-bottom: 6px; }
-  #check table { border-collapse: collapse; width: 100%; margin-top: 6px; }
-  #check td, #check th { padding: 2px 8px; text-align: right; font-weight: 400; white-space: nowrap; }
-  #check th { color: var(--color-dim); } #check td:first-child, #check th:first-child { text-align: left; }
-  #check .warn { color: var(--color-warning); } #check .bad { color: var(--color-danger); }
-  #check .k { color: var(--color-dim); }
+  #help { position: fixed; bottom: 12px; left: 14px; right: 14px; color: var(--color-dim); font-size: 12px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Narrow window (laptop split screen, tablet portrait, phone): the right
+     column's cards go under the left column's, still 300 px on the left, and
+     the two scroll together. */
+  @media (max-width: 900px) {
+    #cols { flex-direction: column; justify-content: flex-start; gap: 8px; overflow-y: auto;
+      pointer-events: auto; width: 300px; max-width: calc(100vw - 24px); scrollbar-width: thin; }
+    .col { max-height: none; overflow: visible; flex: none; width: 100%; }
+    #card-log { min-height: 0; }
+    #log { max-height: 40vh; overflow-y: auto; }
+  }
+  /* Short window: no help line, more room for the cards. */
+  @media (max-height: 640px) {
+    #help { display: none; }
+    #cols { bottom: 12px; }
+  }
 </style>
 <script type="importmap">
 { "imports": {
@@ -85,27 +117,80 @@
 </script>
 </head>
 <body>
-<div id="hud">
-  <div id="statebox">
-    <div id="state">-</div>
-    <div id="bars"></div>
-  </div>
-  <div class="row"><span class="k">engine</span><span id="link" class="bad">waiting for OSC</span></div>
-  <div class="row" id="headsetrow" hidden><span class="k">headset</span><span id="headset">-</span></div>
-  <div class="row"><span class="k">phase</span><span id="phase">-</span></div>
-  <div class="row"><span class="k">setup</span><span><select id="setup" title="selection setup (sends /nc/cmd/setup to the engine)"></select><button id="setupreload" title="engine re-reads config/selection_setups.toml">reload</button></span></div>
-  <div id="setupranges"></div>
-  <div class="row"><span class="k">target</span><span id="target">-</span></div>
-  <div class="row"><span class="k">yaw pitch roll</span><span id="pose">-</span></div>
-  <div class="row"><span class="k">aimTile aimUv</span><span id="gaze">-</span></div>
-  <div id="vs" hidden>
-    <div class="term-rule"></div>
-    <div class="row"><span class="k">camera target</span><span id="camtarget">-</span></div>
-    <div class="row"><span class="k">agree</span><span id="agree">-</span></div>
-    <div class="row"><span class="k">disagreements</span><span id="disagree">0</span></div>
-  </div>
-  <div class="term-rule"></div>
-  <div id="log"></div>
+<div id="stage"></div>
+<div id="cols">
+<div id="left" class="col">
+  <section class="card" id="card-state">
+    <button class="head" aria-expanded="true"><span>state</span><span class="chev">∨</span></button>
+    <div class="body">
+      <div id="state">-</div>
+      <div id="bars"></div>
+      <div class="row"><span class="k">engine</span><span id="link" class="bad">waiting for OSC</span></div>
+      <div class="row"><span class="k">phase</span><span id="phase">-</span></div>
+    </div>
+  </section>
+  <section class="card" id="card-headset">
+    <button class="head" aria-expanded="true"><span>headset</span><span class="end">
+      <span id="eegdots" title="EEG electrodes (/eeg/quality)"><i title="TP9"></i><i title="AF7"></i><i title="AF8"></i><i title="TP10"></i></span>
+      <span id="ppg" title="PPG heart rate (/heart)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 14.2S1.6 10.4 1.6 5.9A3.4 3.4 0 0 1 8 4.3a3.4 3.4 0 0 1 6.4 1.6C14.4 10.4 8 14.2 8 14.2z"/></svg><span id="bpm"></span></span>
+      <span class="chev">∨</span></span></button>
+    <div class="body">
+      <div class="row"><span class="k">headset</span><span id="headset">-</span></div>
+      <div class="row"><span class="k">yaw pitch roll</span><span id="pose">-</span></div>
+      <div class="term-rule"></div>
+      <div class="row"><span class="k">gyro bias</span><span id="c-bias">-</span></div>
+      <div class="row"><span class="k">calibrated</span><span id="c-since">-</span></div>
+      <div class="row"><span class="k">yaw corrected since</span><span id="c-corr">-</span></div>
+      <div class="row"><span class="k">gyro at full scale</span><span id="c-clip">-</span></div>
+      <div class="row" id="pagelinks" hidden><span class="k">status page</span><span><a id="link-eeg" target="_blank">eeg</a> · <a id="link-osc" target="_blank">osc streams</a></span></div>
+    </div>
+  </section>
+  <section class="card" id="card-scene">
+    <button class="head" aria-expanded="true"><span>scene</span><span class="chev">∨</span></button>
+    <div class="body">
+      <div class="row"><span class="k">target</span><span id="target">-</span></div>
+      <div class="row"><span class="k">aimTile aimUv</span><span id="gaze">-</span></div>
+      <div id="gp-slot"></div>
+      <div id="vs" hidden>
+        <div class="term-rule"></div>
+        <div class="row"><span class="k">camera target</span><span id="camtarget">-</span></div>
+        <div class="row"><span class="k">agree</span><span id="agree">-</span></div>
+        <div class="row"><span class="k">disagreements</span><span id="disagree">0</span></div>
+      </div>
+    </div>
+  </section>
+</div>
+<div id="right" class="col">
+  <section class="card" id="card-room">
+    <button class="head" aria-expanded="true"><span>room</span><span class="chev">∨</span></button>
+    <div class="body">
+      <div class="row"><span class="k">room</span><span id="c-room">from this viewer's config</span></div>
+      <div class="row"><span class="k">setup</span><span><select id="setup" title="selection setup (sends /nc/cmd/setup to the engine)"></select><button id="setupreload" title="engine re-reads config/selection_setups.toml">reload</button></span></div>
+      <div id="setupranges"></div>
+    </div>
+  </section>
+  <section class="card" id="card-backends">
+    <button class="head" aria-expanded="true"><span>imu · backends</span><span class="chev">∨</span></button>
+    <div class="body">
+      <div class="row"><span class="k">headset source</span><span id="b-source">-</span></div>
+      <div class="row"><span class="k">orientation filter</span><span id="c-backend">-</span></div>
+      <div class="row"><span class="k">room size</span><span id="b-dims">-</span></div>
+      <div class="row"><span class="k">eye height</span><span id="b-eye">-</span></div>
+      <div id="c-cam" hidden>
+        <div class="term-rule"></div>
+        <div class="sub">camera</div>
+        <div class="row"><span class="k">position (m)</span><span id="c-cpos">-</span></div>
+        <div class="row"><span class="k">bearing / tilt</span><span id="c-cdir">-</span></div>
+        <div class="row"><span class="k">eye height</span><span id="c-ceye">-</span></div>
+        <div class="row"><span class="k">divider / arm pitch</span><span id="c-csplit">-</span></div>
+      </div>
+    </div>
+  </section>
+  <section class="card" id="card-log">
+    <button class="head" aria-expanded="true"><span>log</span><span class="chev">∨</span></button>
+    <div class="body"><div id="log"></div></div>
+  </section>
+</div>
 </div>
 <div id="help">drag to orbit · scroll to zoom · v: visitor's view · b: view follows imu / camera · r: room check · [ ]: gaze cone size · white = imu, gold = camera</div>
 <div id="banner" hidden></div>
@@ -114,29 +199,6 @@
   <div class="k" id="check-sub"></div>
   <table id="check-table"></table>
   <div class="k" style="margin-top:8px">r: start again · Esc: close · c: copy as CSV</div>
-</div>
-<div id="calib">
-  <button id="calib-toggle" class="head" aria-expanded="true" aria-controls="calib-body"><span>calibration</span><span class="chev">∨</span></button>
-  <div id="calib-body">
-  <div class="row"><span class="k">room</span><span id="c-room">from this viewer's config</span></div>
-  <div id="c-imu" hidden>
-    <div class="term-rule"></div>
-    <div class="head">imu</div>
-    <div class="row"><span class="k">backend</span><span id="c-backend">-</span></div>
-    <div class="row"><span class="k">gyro bias</span><span id="c-bias">-</span></div>
-    <div class="row"><span class="k">calibrated</span><span id="c-since">-</span></div>
-    <div class="row"><span class="k">yaw corrected since</span><span id="c-corr">-</span></div>
-    <div class="row"><span class="k">gyro at full scale</span><span id="c-clip">-</span></div>
-  </div>
-  <div id="c-cam" hidden>
-    <div class="term-rule"></div>
-    <div class="head">camera</div>
-    <div class="row"><span class="k">position (m)</span><span id="c-cpos">-</span></div>
-    <div class="row"><span class="k">bearing / tilt</span><span id="c-cdir">-</span></div>
-    <div class="row"><span class="k">eye height</span><span id="c-ceye">-</span></div>
-    <div class="row"><span class="k">divider / arm pitch</span><span id="c-csplit">-</span></div>
-  </div>
-  </div>
 </div>
 <script type="module">
 import * as THREE from "three";
@@ -165,7 +227,8 @@ const D2R = Math.PI / 180;
 // --- scene --------------------------------------------------------------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(devicePixelRatio);
-document.body.appendChild(renderer.domElement);
+const stage = document.getElementById("stage");
+stage.appendChild(renderer.domElement);
 // A long-open tab can lose its WebGL context (display sleep, GPU switch): three.js
 // then draws nothing while the text panels keep updating. Reload to get a fresh one.
 renderer.domElement.addEventListener("webglcontextlost", (e) => {
@@ -197,20 +260,40 @@ addEventListener("keydown", (e) => {
 });
 if (params.get("view") === "visitor") toggleView();
 
-// Calibration panel folds to its heading; the choice survives reloads.
-const calibEl = document.getElementById("calib");
-const calibToggle = document.getElementById("calib-toggle");
-function setCalibCollapsed(c) {
-  calibEl.classList.toggle("collapsed", c);
-  calibToggle.setAttribute("aria-expanded", String(!c));
-  localStorage.setItem("nc.calibCollapsed", c ? "1" : "0");
+// Each card folds to its heading; the choice survives reloads.
+for (const card of document.querySelectorAll(".card")) {
+  const head = card.querySelector(":scope > .head");
+  const key = `nc.fold.${card.id}`;
+  const fold = (c) => {
+    card.classList.toggle("collapsed", c);
+    head.setAttribute("aria-expanded", String(!c));
+    localStorage.setItem(key, c ? "1" : "0");
+  };
+  head.addEventListener("click", () => { fold(!card.classList.contains("collapsed")); head.blur(); });
+  fold(localStorage.getItem(key) === "1");
 }
-calibToggle.addEventListener("click", () => setCalibCollapsed(!calibEl.classList.contains("collapsed")));
-setCalibCollapsed(localStorage.getItem("nc.calibCollapsed") === "1");
+
+// Static facts from the viewer's config: backends, room size, status page links.
+{
+  const m = (x) => `${x.toFixed(2)} m`;
+  const R = conf.room.room;
+  document.getElementById("b-source").textContent = conf.source || "-";
+  document.getElementById("c-backend").textContent = conf.imu_backend || "-";  // the engine's /calib/imu overrides
+  document.getElementById("b-dims").textContent = `${R.width_m.toFixed(2)} × ${R.depth_m.toFixed(2)} × ${R.ceiling_m.toFixed(2)} m`;
+  document.getElementById("b-eye").textContent = m(R.eye_height_m);
+  // The engine's status page (its own port, same machine as this viewer).
+  if (conf.status_page?.enabled) {
+    const base = `${location.protocol}//${location.hostname}:${conf.status_page.port}`;
+    document.getElementById("link-eeg").href = `${base}/eeg`;
+    document.getElementById("link-osc").href = `${base}/osc`;
+    document.getElementById("pagelinks").hidden = false;
+  }
+}
 
 function resize() {
-  renderer.setSize(innerWidth, innerHeight);
-  camera.aspect = innerWidth / innerHeight;
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h);
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
 addEventListener("resize", resize);
@@ -513,7 +596,7 @@ function logLine(text, cls = "") {
   d.innerHTML = `<span class="t">${new Date().toLocaleTimeString()}</span> `;
   d.appendChild(document.createTextNode(text));
   $("log").prepend(d);
-  while ($("log").children.length > 14) $("log").lastChild.remove();
+  while ($("log").children.length > 60) $("log").lastChild.remove();
 }
 
 function onMessage(a, v) {
@@ -559,6 +642,27 @@ function onMessage(a, v) {
     case "cam/calib": onCamCalib(v.map(Number)); break;
     case "status/error":
       if (v[0] !== "ok") logLine(`ERROR ${v.join(" ")}`, "err"); break;
+    case "eeg/quality": {
+      // TP9 AF7 AF8 TP10: 0 off, 1 bad, 2 ok, 3 good, -1 no headset / switched off on /eeg.
+      const names = ["TP9", "AF7", "AF8", "TP10"], words = { 3: "good", 2: "ok", 1: "bad", 0: "off" };
+      [...$("eegdots").children].forEach((d, i) => {
+        const q = Number(v[i]);
+        d.className = q >= 1 && q <= 3 ? `q${q}` : "";
+        d.title = `${names[i]}: ${words[q] ?? "no signal"}`;
+      });
+      S.lastEeg = performance.now(); break;
+    }
+    case "heart": {
+      // bpm (-1 = no estimate), quality 0..1, age_s, moving (1 = paused while the head turns).
+      const [bpm, quality, , moving] = v.map(Number);
+      const known = bpm > 0;
+      $("ppg").className = known ? "on" : "wait";
+      $("ppg").style.setProperty("--beat", known ? `${(60 / bpm).toFixed(2)}s` : "1s");
+      $("bpm").textContent = known ? String(Math.round(bpm)) : "";
+      $("ppg").title = known ? `PPG ${Math.round(bpm)} bpm, quality ${quality.toFixed(2)}`
+        : `PPG: no heart rate yet${moving ? " (head moving)" : ""}, quality ${quality.toFixed(2)}`;
+      S.lastHeart = performance.now(); break;
+    }
     case "headset": {
       // label, battery %, minutes left (-1 = unknown), phase, alert (muse_direct only)
       const [label, battery, left, phase, alert] = [v[0], Number(v[1]), Number(v[2]), v[3], v[4]];
@@ -623,7 +727,6 @@ function showBanner() {
 function setText(id, text, cls = "") { $(id).textContent = text; $(id).className = cls; }
 
 function onCalibImu([backend, source, bias, since, corrected, clipped]) {
-  $("c-imu").hidden = false;
   setText("c-backend", backend);
   setText("c-bias", source === "none" ? "none yet" : `${Number(bias).toFixed(2)} °/s from ${source}`,
     source === "worn" ? "warn" : "");  // worn = it did not rest on the stand long enough
@@ -869,8 +972,15 @@ function frame() {
     $("link").textContent = alive ? "running" : "no heartbeat (engine down?)";
     $("link").className = alive ? "ok" : "bad";
   }
-  // Only the in-process headset manager sends /headset; hide the row otherwise.
-  $("headsetrow").hidden = now - S.lastHeadset > 3000;
+  // EEG and PPG go dark when their messages stop (no headset, or not muse_direct).
+  if (now - (S.lastEeg ?? -1e9) > 3000) for (const d of $("eegdots").children) d.className = "";
+  if (now - (S.lastHeart ?? -1e9) > 3000) { $("ppg").className = ""; $("bpm").textContent = ""; }
+  // Only the in-process headset manager (muse_direct) sends /headset.
+  if (now - S.lastHeadset > 3000) {
+    const direct = conf.source === "muse_direct";
+    $("headset").textContent = direct ? "no report" : `not reported (${conf.source || "?"})`;
+    $("headset").className = direct && S.lastMsg ? "bad" : "k";
+  }
 
   if (firstPerson) {
     const useCam = viewFollows === "camera" && camLive;

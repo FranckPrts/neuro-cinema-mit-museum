@@ -53,6 +53,10 @@ class Hub:
 
     def handle(self, address: str, *args: object) -> None:
         name = address[len(self.prefix):] if address.startswith(self.prefix) else address
+        # Raw EEG (64 Hz x 4) and band powers would crowd out the rest; the page
+        # only uses the electrode verdicts.
+        if name.startswith("eeg/") and name not in ("eeg/quality", "eeg/status"):
+            return
         msg = json.dumps({"a": name, "v": list(args)})
         with self.lock:
             if name != "event":
@@ -86,13 +90,19 @@ def make_handler(hub: Hub, config_paths: list[Path], room_path: Path):
             if self.path == "/config.json":
                 # Re-read on every page load, so a reload picks up edited angles.
                 try:
-                    targets = load_config(config_paths).targets
+                    full = load_config(config_paths)
+                    targets = full.targets
                     setups = load_setups(targets)
                     body = json.dumps({"targets": asdict(targets), "bounds": list(targets.bounds()),
                                        "room": load_room(room_path),
                                        "room_name": room_path.stem,  # "onx", "mit-museum"
                                        "setups": {n: s.as_json() for n, s in setups.items()},
-                                       "active": startup_name(targets, setups)})
+                                       "active": startup_name(targets, setups),
+                                       # For the backends card and the status page links.
+                                       "source": full.source.kind,
+                                       "imu_backend": full.imu.backend,
+                                       "status_page": {"enabled": full.status_page.enabled,
+                                                       "port": full.status_page.port}})
                 except (ConfigError, RoomError, OSError) as e:
                     self.send_error(500, str(e))
                     return

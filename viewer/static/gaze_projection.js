@@ -279,17 +279,17 @@ export class GazeProjection {
   }
 
   _buildHud() {
-    const hud = document.getElementById("hud");
+    const slot = document.getElementById("gp-slot");  // in the viewer's scene card
     const box = document.createElement("div");
     box.id = "gp";
     box.style.cssText = "margin-top:0";
     const rows = [["gpSurf", "gaze hits"], ["gpUV", "u v (m)"], ["gpN", "u v (screen 0-1)"],
       ["gpD", "distance"], ["gpYP", "yaw pitch at hit"], ["gpCone", "cone ½-angle"]];
     box.innerHTML = `<div class="term-rule"></div>` + rows.map(([id, k]) => `<div class="row"><span class="k">${k}</span><span id="${id}">-</span></div>`).join("")
-      + `<div class="row"><span class="k">screen content</span><span><a href="#" id="gpLoad" >load file</a>`
+      + `<div class="row"><span class="k">screens</span><span><a href="#" id="gpLoad" >load file</a>`
       + ` · <a href="#" id="gpReset" >test card</a></span></div>`
       + `<input type="file" id="gpFile" accept="image/*,video/*" style="display:none">`;
-    hud.insertBefore(box, document.getElementById("log").previousElementSibling);
+    slot.replaceWith(box);
     const file = box.querySelector("#gpFile");
     box.querySelector("#gpLoad").onclick = (e) => { e.preventDefault(); file.click(); };
     box.querySelector("#gpReset").onclick = (e) => { e.preventDefault(); this.loadTexture(""); };

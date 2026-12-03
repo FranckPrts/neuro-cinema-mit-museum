@@ -8,7 +8,7 @@ column's colour; grey = column centres, faint = where the outer ends are
 entered / kept). Overlapping columns are drawn as overlapping translucent
 strips, so the shared zone shows brighter.
 The faced target lights up and fills with dwell; a selection flashes; events
-are listed in the panel. Separate from `nc-monitor`, which is unchanged.
+are listed in the log card. Separate from `nc-monitor`, which is unchanged.
 
 ```bash
 nc-engine --sim                    # or nc-engine with the headset
@@ -28,17 +28,34 @@ destinations = ["127.0.0.1:7000", "127.0.0.1:7003"]
 python viewer/nc_viewer.py --osc-port 7003
 ```
 
-**Calibration card** (top right): the room in use, then, once the engine
-sends `/nc/calib/imu`, the orientation backend, the gyro bias and where it came
-from (orange when it came from the 2 s worn mean instead of the stand), time
-since calibration, the yaw corrected since then (re-anchoring plus shake
-resets; orange above 12°, red above 30° = drift), and gyro samples at full
-scale. The dashed grey line is the calibration gaze (yaw 0, pitch 0). When the
+**Cards.** Left, what is happening: **state** (the engine state, a progress
+bar per pending change, with room kept for two so the cards below move less,
+the engine link and the phase), **headset** (label, battery and time left with
+`muse_direct`, yaw/pitch/roll; in its heading one dot per electrode from
+`/nc/eeg/quality`, TP9 AF7 AF8 TP10 left to right (green good, yellow ok, red
+bad, dark off or no headset; hover for the verdict) and a heart for the PPG
+from `/nc/heart` (green and beating at the heart rate with the bpm next to it,
+yellow while there is no estimate yet, dark when nothing arrives); and from `/nc/calib/imu` the gyro bias and where
+it came from (orange when it came from the 2 s worn mean instead of the stand),
+time since calibration, the yaw corrected since then (re-anchoring plus shake
+resets; orange above 12°, red above 30° = drift), gyro samples at full scale,
+and links to the status page's `/eeg` and `/osc` pages), and **scene** (what
+the 3D view shows: target, aim, the gaze projection's hit, the camera
+comparison). Right, the set-up: **room** (the room in use, the selection
+setup), **imu · backends** (headset source, orientation filter, room size and
+eye height, the camera's calibration) and the **log**, which takes the rest of
+the column and scrolls. Each card's heading folds it (remembered after a
+reload). Cards are 300 px wide, pinned left and right; each column scrolls
+when the window is short. Below 900 px wide (split screen, tablet portrait,
+phone) the right column's cards go under the left column's and scroll with
+them; below 640 px high the help line is hidden. The status page links use this
+page's host with `[status_page] port`, and are hidden when the status page is
+off. The dashed grey line is the calibration gaze (yaw 0, pitch 0). When the
 camera bench sends to the engine (`camera_bench.py --osc 127.0.0.1:7004`),
 the camera appears as a gold cone at its `camera.toml` position, aimed at its
-aim point, with its bearing, tilt, eye height and divider in the card. With both streams, the camera's gaze is a gold arrow next to the IMU's white
+aim point, with its bearing, tilt, eye height and divider in the backends card. With both streams, the camera's gaze is a gold arrow next to the IMU's white
 one, and its target is hatched in gold (a whole column in head mode). The
-panel shows the camera's target, the share of time both picked the same target
+scene card shows the camera's target, the share of time both picked the same target
 while both were tracking, and how many times they differed for more than 0.5 s
 (each one is logged). `b` makes the visitor's view (`v`) follow the camera
 instead of the IMU. A
@@ -55,7 +72,7 @@ middle top again, shows drift over the check. `c` copies it as CSV. Heads turn
 less than eyes, so a few degrees of yaw error toward the middle is normal for
 the IMU; a large error on one screen only usually means a wrong room number.
 
-**Selection setup** (panel, under phase): the dropdown lists the setups from
+**Selection setup** (room card): the dropdown lists the setups from
 `config/selection_setups.toml` plus the built-in one. Choosing one sends
 `/nc/cmd/setup <name>` to the engine (`osc.listen_host:listen_port` from the
 config); the regions are redrawn when the engine's `/nc/setup` comes back, so
@@ -68,7 +85,7 @@ file. The ranges of the active setup are listed below the dropdown.
 floor to ceiling at u on that screen; white for the IMU, gold for the camera (`/nc/cam/aimTile`,
 `/nc/cam/aimUv`). It is drawn from what the engine
 sends, not from the pose, so it shows what TouchDesigner receives. It is hidden
-off the screens (tile -1) and 1 s after the messages stop. The panel's "aimTile aimUv"
+off the screens (tile -1) and 1 s after the messages stop. The scene card's "aimTile aimUv"
 row shows the same values.
 
 Press `v` to toggle the visitor's own view. Reload the page after editing the
@@ -90,13 +107,13 @@ builds) and a faint ripple runs outward, to show the uniforms can drive
 content. Bare surfaces (the back wall, the 1.44 in gaps around each screen,
 floor, ceiling) show the footprint hatched in red, so "off-screen" stands out.
 
-The panel shows what the gaze ray hits: the screen (green) or a gap/bare wall
+The scene card shows what the gaze ray hits: the screen (green) or a gap/bare wall
 (red), `u v` in metres from the wall's bottom-left (as seen from inside the room,
 facing it), `u v` from 0 to 1 across the screen (outside 0-1 = in the gap),
 distance from the eye, and yaw/pitch of the hit point. Floor and ceiling hits
 show the room-frame `x` and forward distance.
 
-Controls: `[` / `]` cone half-angle -/+ 1°; "load file" in the panel puts an
+Controls: `[` / `]` cone half-angle -/+ 1°; "load file" in the scene card puts an
 image or video on every screen ("test card" goes back to the grid). URL
 parameters: `?cone=8`, `?tex=<image or video URL>`, `?view=visitor`.
 
