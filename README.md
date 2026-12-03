@@ -123,6 +123,10 @@ nc-engine --no-headset
 nc-monitor
 ```
 
+It prints a line when something changes; values that are re-sent all the time
+(pose, progress, status, heart rate, EEG) share a live status at the bottom.
+`--raw` prints every message.
+
 Port 7000 can only be bound by one program. To watch alongside
 TouchDesigner, add a second destination in `config/local.toml`:
 
@@ -728,8 +732,11 @@ always belongs to a wall.
 
 Restarting the engine itself after a crash, starting at login and nightly
 reboots are handled by the operating system (milestone A5, once the host OS is
-chosen). Logs: `logs/neurocinema.log` (rotated, 5 × 2 MB). No sensor data is
-ever written to disk.
+chosen). Logs: `logs/neurocinema.log` (rotated, 5 × 2 MB). A fault that keeps
+repeating is written in full once, then counted in one line every 10 minutes
+(`logthrottle.py`), so it cannot push the history out. While Bluetooth scans
+fail (Bluetooth off), they are retried less often, up to once a minute. No
+sensor data is ever written to disk.
 
 ## Field-test checklist
 
@@ -760,6 +767,7 @@ ever written to disk.
 | `src/neurocinema/room.py` | room and screens from `config/rooms/<room>.toml`: screen yaws for the targets, `/aimTile` and `/aimUv` (u across the screens as one strip), gaze hits for the viewer |
 | `src/neurocinema/engine.py` | the state machine and OSC messages |
 | `src/neurocinema/app.py` | main loop, status, commands |
+| `src/neurocinema/logthrottle.py` | keeps a repeating fault from filling the log |
 | `src/neurocinema/supervisor.py`, `musestream.py` | running and restarting muselsl |
 | `src/neurocinema/sources/` | LSL (headset) and simulator inputs |
 | `src/neurocinema/ble.py`, `headsets.py` | in-process headset link, registry, swaps, battery, PPG and EEG streams (`muse_direct`) |

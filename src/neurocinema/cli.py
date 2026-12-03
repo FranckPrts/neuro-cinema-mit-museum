@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .app import App
 from .config import Config, ConfigError, load_config
+from .logthrottle import LogThrottle
 from .osc import OscCommandServer, OscOutput
 from .setups import load_setups, startup_name
 
@@ -25,8 +26,10 @@ def setup_logging(cfg: Config, level_override: str | None) -> None:
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s", "%H:%M:%S")
     root = logging.getLogger()
     root.setLevel(level)
+    throttle = LogThrottle()  # a fault repeating for hours must not push the history out
     console = logging.StreamHandler(sys.stderr)
     console.setFormatter(fmt)
+    console.addFilter(throttle)
     root.addHandler(console)
     if cfg.logging.file:
         path = Path(cfg.logging.file)
@@ -34,6 +37,7 @@ def setup_logging(cfg: Config, level_override: str | None) -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             fh = logging.handlers.RotatingFileHandler(path, maxBytes=2_000_000, backupCount=5)
             fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s"))
+            fh.addFilter(throttle)
             root.addHandler(fh)
         except OSError as e:
             log.warning("cannot write log file %s: %s", path, e)

@@ -1,5 +1,6 @@
 """Headset manager + Bluetooth worker with simulated headsets on a fake clock."""
 
+import itertools
 import json
 import urllib.request
 
@@ -237,6 +238,43 @@ def test_threaded_worker_end_to_end():
         assert m.connected()
     finally:
         m.close()
+
+
+def _bluetooth_off(h):
+    """Every scan raises, as with Bluetooth switched off; returns the call log."""
+    calls = []
+
+    def scan(timeout_s):
+        calls.append(h.clock.t)
+        raise OSError("Bluetooth device is turned off")
+
+    h.driver.scan = scan
+    return calls
+
+
+def test_connecting_gives_up_when_the_scan_itself_fails():
+    h = Harness()
+    _bluetooth_off(h)
+    h.m.submit("select", "A")  # address not known yet: connecting scans first
+    h.run(5.0)
+    assert h.m.phase == Phase.NO_HEADSET
+    assert "Could not reach headset A" in h.snap["message"]
+
+
+def test_failing_scans_back_off_and_recover():
+    h = Harness(auto_adopt_after_s=0.0)
+    working = h.driver.scan
+    calls = _bluetooth_off(h)
+    h.run(600.0, dt=0.5)
+    gaps = [b - a for a, b in itertools.pairwise(calls)]
+    assert gaps[0] == pytest.approx(2 * h.cfg.scan_interval_s, abs=1.0)
+    assert gaps[-1] == pytest.approx(60.0, abs=1.0)
+    assert len(calls) <= 13  # 60 without the backoff
+
+    h.driver.scan = working  # Bluetooth back on
+    h.run(75.0, dt=0.5)
+    assert h.m.headsets["A"].last_seen is not None
+    assert h.clock.t - h.m.headsets["A"].last_seen <= 2 * h.cfg.scan_interval_s  # usual pace again
 
 
 class RecordingOut:

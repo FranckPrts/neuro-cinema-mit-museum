@@ -1,14 +1,16 @@
 """`nc-monitor`: print what the engine sends, without TouchDesigner.
 
 Discrete messages (state, target, events, errors) are printed as lines;
-continuous ones (pose, aim, progress, status, EEG) are folded into one live
-status line. The EEG signal addresses (/nc/eeg/tp9 ...) show as their rate;
-/nc/eeg/blink prints a line per blink.
+continuous ones (pose, aim, progress, status, heart rate, EEG) are folded into
+a live status at the bottom (one line, more if the window is narrow). Messages the engine repeats (state, headset,
+calibration) are printed only when they change. The EEG signal addresses
+(/nc/eeg/tp9 ...) show as their rate; /nc/eeg/blink prints a line per blink.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 
@@ -21,12 +23,11 @@ EEG_BANDS = ("delta", "theta", "alpha", "beta", "gamma")
 EEG_SIGNALS = ("eeg/tp9", "eeg/af7", "eeg/af8", "eeg/tp10", "eeg/aux")
 QUALITY = {0: "off", 1: "bad", 2: "ok", 3: "good", -1: "--"}
 CONTINUOUS = ("pose", "aimTile", "aimUv", "progress/calibration", "progress/dwell", "progress/putdown",
-              "progress/recentre", "progress/hold", "status", "status/stream", "heartbeat",
+              "progress/recentre", "progress/hold", "status", "status/stream", "heartbeat", "heart",
               *(f"eeg/{b}" for b in EEG_BANDS))
-# Re-sent every second by the snapshot; only print them when they change
-# (the ages in state/target and state/selected are left out of the comparison).
-SNAPSHOT = ("state", "phase", "state/target", "state/selected", "setup")
-AGED = ("state/target", "state/selected")
+# Re-sent by the engine (every second or so); only print them when they change.
+SNAPSHOT = ("state", "phase", "state/target", "state/selected", "setup", "headset",
+            "calib/imu", "calib/room")
 # /aimTile tile -> name.
 WALLS = tuple(sorted(WALL_INDEX, key=WALL_INDEX.get))
 
@@ -38,6 +39,8 @@ class Monitor:
         self.tty = sys.stdout.isatty()
         self.live: dict[str, tuple] = {}
         self.last: dict[str, tuple] = {}
+        self._calib_since = -1.0
+        self._rows = 0  # terminal rows the live status takes
         self._last_draw = 0.0
         self._signal_counts: dict[str, int] = {}
         self._signal_since = time.monotonic()
@@ -61,16 +64,36 @@ class Monitor:
             self._draw()
             return
         if name in SNAPSHOT:
-            key = args[:1] if name in AGED else args
+            if name == "headset":
+                self.live[name] = args  # battery and time left show in the live line
+            key = self._change_key(name, args)
             if self.last.get(name) == key:
+                self._draw()
                 return
             self.last[name] = key
         self._line(f"{name:<14} {' '.join(map(str, args))}")
 
+    def _change_key(self, name: str, args: tuple) -> tuple:
+        """The part of a repeated message that makes it worth printing again."""
+        if name in ("state/target", "state/selected"):
+            return args[:1]  # not the age
+        if name == "headset" and len(args) >= 5:
+            return args[0], args[3], args[4]  # label, phase, alert; not battery or time left
+        if name == "calib/imu" and len(args) >= 6:
+            backend, bias_source, _bias, since, _yaw, clipped = args[:6]
+            since = float(since)
+            restarted = since < self._calib_since  # calibrated again, or calibration cleared
+            self._calib_since = since
+            if restarted:
+                self.last.pop(name, None)
+            return backend, bias_source, since >= 0, clipped
+        return args
+
     def _line(self, text: str) -> None:
         stamp = time.strftime("%H:%M:%S")
         if self.tty:
-            sys.stdout.write("\r\x1b[2K")
+            sys.stdout.write(self._erase())
+            self._rows = 0
         print(f"{stamp}  {text}", flush=True)
         self._draw(force=True)
 
@@ -97,6 +120,12 @@ class Monitor:
         if "status" in self.live:
             c, age, rate, motion = self.live["status"]
             parts.append(f"{'link ok' if c else 'NO LINK'} {rate:4.1f} Hz age {age} ms motion {motion}")
+        if "headset" in self.live and len(self.live["headset"]) >= 5 and self.live["headset"][0]:
+            label, battery = self.live["headset"][:2]
+            parts.append(f"headset {label} " + ("--" if float(battery) < 0 else f"{float(battery):.0f} %"))
+        if "heart" in self.live:
+            bpm = float(self.live["heart"][0])
+            parts.append("heart " + ("--" if bpm < 0 else f"{bpm:.0f} bpm"))
         if "status/stream" in self.live:
             st, fails = self.live["status/stream"]
             parts.append(f"muselsl {st} ({fails} fail)")
@@ -108,8 +137,37 @@ class Monitor:
             parts.append("quality " + " ".join(QUALITY.get(int(v), "?") for v in self.live["eeg/quality"]))
         if self.signal_rates:
             parts.append("signal " + " ".join(f"{k[4:]} {v:.0f}/s" for k, v in sorted(self.signal_rates.items())))
-        sys.stdout.write("\r\x1b[2K" + "  |  ".join(parts))
+        rows = _rows(parts, _terminal_width())
+        sys.stdout.write(self._erase() + "\n".join(rows))
+        self._rows = len(rows)
         sys.stdout.flush()
+
+    def _erase(self) -> str:
+        """Back to where the live status starts, and clear from there down."""
+        up = f"\x1b[{self._rows - 1}A" if self._rows > 1 else ""
+        return "\r" + up + "\x1b[J"
+
+
+def _terminal_width() -> int | None:
+    try:
+        return os.get_terminal_size(sys.stdout.fileno()).columns
+    except (OSError, ValueError):
+        return None
+
+
+def _rows(parts: list[str], width: int | None) -> list[str]:
+    """The live status packed into rows narrower than the terminal. A line the
+    terminal wraps by itself cannot be redrawn: it would scroll at 20 Hz."""
+    if not width:
+        return ["  |  ".join(parts)]
+    rows: list[str] = []
+    for part in parts:
+        part = part[:width - 1]
+        if rows and len(rows[-1]) + 5 + len(part) < width:
+            rows[-1] += "  |  " + part
+        else:
+            rows.append(part)
+    return rows or [""]
 
 
 def main(argv: list[str] | None = None) -> int:

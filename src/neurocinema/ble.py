@@ -180,6 +180,7 @@ class BleWorker:
 
     Events (drained with `events()`), as tuples:
       ("scan", [Seen, ...])
+      ("scan_failed",)
       ("connected", label)
       ("connect_failed", label, message)
       ("disconnected", label)
@@ -313,18 +314,23 @@ class BleWorker:
         if kind == "scan":
             if self._label is not None:
                 return  # never scan while streaming
-            self._events.put(("scan", self.driver.scan(cmd[1])))
+            try:
+                seen = self.driver.scan(cmd[1])
+            except Exception:
+                self._events.put(("scan_failed",))
+                raise  # logged by step()
+            self._events.put(("scan", seen))
         elif kind == "connect":
             _, label, name, address = cmd
             self._drop()
-            if not address:
-                found = [s for s in self.driver.scan(5.0) if s.name == name]
-                if not found:
-                    self._events.put(("connect_failed", label, f"{name} not found; is it switched on?"))
-                    return
-                address = found[0].address
             extra = {"on_eeg": self._eeg_cb(label)} if self.eeg else {}
             try:
+                if not address:  # a failing scan must report back too, or the manager waits forever
+                    found = [s for s in self.driver.scan(5.0) if s.name == name]
+                    if not found:
+                        self._events.put(("connect_failed", label, f"{name} not found; is it switched on?"))
+                        return
+                    address = found[0].address
                 self.driver.connect(address, name, self._imu_cb(label), self._battery_cb(label),
                                     self._ppg_cb(label) if self.ppg else None, **extra)
             except Exception as e:  # noqa: BLE001

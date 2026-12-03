@@ -42,6 +42,7 @@ BATTERY_WINDOW_S = 20 * 60.0  # drain-rate estimate uses the last 20 minutes...
 BATTERY_MIN_SPAN_S = 5 * 60.0  # ...once it covers at least 5
 TRACE_SPAN_S = 2 * 3600.0  # the status page's battery graph shows the last 2 hours...
 TRACE_STEP_S = 60.0  # ...one point a minute
+SCAN_BACKOFF_MAX_S = 60.0  # longest wait between scans while they keep failing (Bluetooth off)
 
 
 class Phase(StrEnum):
@@ -120,6 +121,7 @@ class HeadsetManager:
         self.message = "Choose a headset to start."
         self._attempts = 0
         self._next_scan = now
+        self._scan_failures = 0
         self._next_connect = now
         self._confirm_deadline = 0.0
         self._last_receive: float | None = None
@@ -246,6 +248,9 @@ class HeadsetManager:
     def _event(self, event: tuple, now: float) -> None:
         kind = event[0]
         if kind == "scan":
+            if self._scan_failures:
+                log.info("Bluetooth scan working again after %d failed tries", self._scan_failures)
+                self._scan_failures = 0
             seen: list[Seen] = event[1]
             for s in seen:
                 h = self._by_name.get(s.name)
@@ -253,6 +258,10 @@ class HeadsetManager:
                     h.address, h.last_seen = s.address, now
                 else:
                     self.unknown[s.name] = now
+        elif kind == "scan_failed":
+            self._scan_failures += 1
+            wait = self.cfg.scan_interval_s * 2 ** min(self._scan_failures, 8)
+            self._next_scan = now + max(self.cfg.scan_interval_s, min(wait, SCAN_BACKOFF_MAX_S))
         elif kind == "battery":
             _, label, percent, t = event
             if label in self.headsets:

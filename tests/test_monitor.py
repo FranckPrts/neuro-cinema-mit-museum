@@ -37,3 +37,50 @@ def test_a_blink_prints_a_line(capsys):
     mon = Monitor("/nc", raw=False)
     mon.handle("/nc/eeg/blink", 142.5)
     assert "eeg/blink" in capsys.readouterr().out
+
+
+def test_repeated_headset_and_calibration_messages_print_only_changes(capsys):
+    mon = Monitor("/nc", raw=False)
+
+    def printed() -> list[str]:
+        return [line.split()[1] for line in capsys.readouterr().out.splitlines()]
+
+    for i in range(100):  # the engine's repeats: battery draining, calibration ageing
+        mon.handle("/nc/headset", "A", 80.0 - i * 0.1, 200.0 - i, "active", "ok")
+        mon.handle("/nc/heart", 60.0 + i % 5, 0.9, 0.5, 0)
+        mon.handle("/nc/calib/imu", "vqf", "rest", 0.5 + i * 0.001, 10.0 + 5 * i, i * 0.1, 0)
+        mon.handle("/nc/calib/room", 1, "abc", -90.0, 0.0, 90.0)
+    assert printed() == ["headset", "calib/imu", "calib/room"]
+
+    mon.handle("/nc/headset", "A", 14.0, 20.0, "active", "swap_soon")
+    mon.handle("/nc/calib/imu", "vqf", "rest", 0.5, 2.0, 0.0, 0)  # calibrated again
+    mon.handle("/nc/calib/imu", "vqf", "rest", 0.5, 7.0, 0.0, 0)
+    mon.handle("/nc/calib/imu", "vqf", "rest", 0.5, 12.0, 0.0, 3)  # new clipped samples
+    assert printed() == ["headset", "calib/imu", "calib/imu"]
+
+
+def test_heart_and_battery_show_in_the_live_line(capsys):
+    mon = Monitor("/nc", raw=False)
+    mon.tty = True
+    mon.handle("/nc/headset", "B", 71.0, -1.0, "active", "ok")
+    mon.handle("/nc/heart", 64.4, 0.9, 0.5, 0)
+    mon._draw(force=True)
+    live = capsys.readouterr().out.split("\r")[-1]
+    assert "headset B 71 %" in live and "heart 64 bpm" in live
+
+
+def test_a_narrow_terminal_gets_rows_instead_of_a_wrapped_line(capsys, monkeypatch):
+    monkeypatch.setattr("neurocinema.monitor._terminal_width", lambda: 60)
+    mon = Monitor("/nc", raw=False)
+    mon.tty = True
+    mon.handle("/nc/pose", 12.0, -3.0, 0.5)
+    mon.handle("/nc/status", 1, 20, 52.0, 0.4)
+    mon.handle("/nc/heart", 64.4, 0.9, 0.5, 0)
+    mon._draw(force=True)
+    capsys.readouterr()
+    mon._draw(force=True)
+    frame = capsys.readouterr().out
+    rows = frame.split("\x1b[J")[-1].split("\n")
+    assert len(rows) > 1 and all(len(r) < 60 for r in rows)
+    assert "heart 64 bpm" in frame and "link ok" in frame  # nothing cut off
+    assert frame.startswith(f"\r\x1b[{len(rows) - 1}A")  # redrawn in place
