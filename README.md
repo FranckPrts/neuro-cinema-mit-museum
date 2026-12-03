@@ -25,8 +25,8 @@ are `/nc/...`; the camera bench's are re-published as `/nc/cam/...`. The
 contract for TouchDesigner is the OSC reference below (and
 `docs/osc-contract.csv` locally).
 
-EEG is not used yet (Layer C will add live EEG on a separate `/nc/eeg/...`
-namespace; EEG is never recorded).
+With `muse_direct`, the headset's EEG goes out on its own `/nc/eeg/...`
+namespace ([EEG](#eeg-layer-c)); EEG is never recorded.
 
 ## Setup
 
@@ -259,6 +259,14 @@ sends (to `osc.destinations`) and receives (commands on 7001, camera bench on
 within 2 s, grey = never); a red or amber bar flags what the value says
 (headset not connected or lost, camera lost, -1 = unknown, swap soon...), so a
 fresh `/nc/status` reporting `connected=0` is green-dot, red-bar. JSON at `/api/osc`.
+The EEG signal addresses arrive 64 times a second each; the page shows their
+rate and last value only.
+
+**EEG page**: http://127.0.0.1:8081/eeg shows the headset's EEG live for staff:
+a sweep per electrode coloured by its quality verdict, the spectrum, band
+powers and blinks ([The /eeg page](#the-eeg-page)). The in-use headset's card
+on the status page also shows the four verdicts as chips (hover for the pooled
+SD).
 
 ## Headset manager (proof of concept)
 
@@ -306,76 +314,211 @@ after 60 s if none arrived), and bleak running on a background thread on macOS.
 The existing `muse` source (supervised `muselsl stream`) is unchanged and stays
 the default.
 
-## EEG band powers (Layer C)
+## EEG (Layer C)
 
-With `[eeg] enabled = true` and `source.kind = "muse_direct"`, the engine also
-reads the headset's four EEG electrodes and, while the film plays (phase
-`watching`), sends the share of each frequency band to TouchDesigner, ten times
-a second, one address per band: `/nc/eeg/delta`, `/nc/eeg/theta`,
-`/nc/eeg/alpha`, `/nc/eeg/beta`, `/nc/eeg/gamma` (see the
-[OSC reference](#osc-reference)). It is on by default (with any other source
-it is skipped, with a note in the log). EEG roughly quadruples the Bluetooth
-notifications next to the IMU, and a hardware soak run has not yet shown the
-gestures do not suffer (`docs/layer-c-plan.md`, step 2): if they do, set
-`enabled = false` in `[eeg]`.
+With `[eeg] enabled = true` (the default) and `source.kind = "muse_direct"`,
+the engine reads the headset's four EEG electrodes (TP9 and TP10 behind the
+ears, AF7 and AF8 on the forehead) at 256 Hz and, whenever a headset is in
+use, sends to TouchDesigner:
 
-```toml
-# config/local.toml
-[source]
-kind = "muse_direct"
+- each electrode's **signal** (band-passed 1–45 Hz, microvolts, 64 Hz);
+- a **quality verdict** per electrode (0 off, 1 bad, 2 ok, 3 good);
+- **band powers** per electrode (relative and in dB) and their **head average**;
+- an event per detected **blink**;
+- a 2 Hz **status** line.
 
-[eeg]
-enabled = false   # only to switch it off
-```
+See the [OSC reference](#osc-reference). With any other source EEG is skipped,
+with a note in the log. EEG roughly quadruples the Bluetooth notifications next
+to the IMU, and a hardware soak run has not yet shown the gestures do not
+suffer (`docs/layer-c-plan.md`, step 2): if they do, set `enabled = false` in
+`[eeg]`. All the settings are in `[eeg]`, `[eeg.bands]`, `[eeg.quality]` and
+`[eeg.blink]` of `config/installation.toml`, one line each.
 
-Try it without hardware: `nc-engine --sim-headsets` (simulated headsets stream
-a synthetic EEG), then send `/nc/cmd/phase watching`.
-The `/osc` page and `nc-monitor` show the five values.
+Try it without hardware: `nc-engine --sim-headsets`, pick a headset on
+http://127.0.0.1:8081 and open http://127.0.0.1:8081/eeg. The simulated
+headsets stream an EEG-like signal: pink noise, a 10 Hz alpha rhythm, a little
+60 Hz mains, and a blink every few seconds.
 
-**How the values are made** (`src/neurocinema/eeg.py`, numpy only):
+**How the values are made** (`src/neurocinema/eeg.py`, scipy.signal):
 
-1. The last `window_s` (2 s = 512 samples) of TP9, AF7, AF8 and TP10 at
-   256 Hz; the AUX channel is dropped.
-2. A Welch spectrum per electrode: 1 s segments, 50 % overlap, mean removed,
-   Hann window. No filters, no notch: mains (50 / 60 Hz) is outside the bands.
-3. Band power = the spectrum summed over the band, lower edge included, upper
-   excluded: delta 1–4, theta 4–8, alpha 8–13, beta 13–30, gamma 30–45 Hz.
-4. Each band divided by the 1–45 Hz total, per electrode, then averaged over
-   the usable electrodes (good contact, no lost packet in the window). The five
-   values sum to 1.
+1. **Signal**: each electrode through one causal Butterworth band-pass,
+   1–45 Hz (`band_lo_hz`, `band_hi_hz`; high-pass order 4, low-pass order 8 so
+   60 Hz loses 27 dB), its state carried from packet to packet. No notch. It
+   removes the ~800 µV offset, slow drift and mains; the highest band stops at
+   44 Hz, so nothing of interest is lost.
+   - `raw_filter = "none"` sends the true raw microvolts instead, with the
+     offset; quality and blinks still use the band-passed signal.
+   - On OSC the signal is thinned to 64 Hz (`raw_decimate = 4`) behind a
+     28 Hz low-pass that stops aliasing: plenty for a waveform, a quarter of
+     the messages. `raw_decimate` 2 or 1 sends 128 or 256 Hz. The engine
+     itself (quality, spectrum, blinks) always works on all 256 samples.
+2. **Spectrum**: Welch on the unfiltered signal, linearly detrended. Hann
+   window of `psd_window_s` (2 s, 0.5 Hz bins), 50 % overlap, over the last
+   `psd_span_s` (4 s), redone `update_hz` (4) times a second. Kept up to 64 Hz,
+   so the /eeg page shows the room's mains line.
+3. **Bands** (`[eeg.bands]`): delta 1–4, theta 4–8, alpha 8–13, beta 13–30,
+   gamma 30–44 Hz, lower edge included. Each is the spectrum summed over the
+   band times the bin width:
+   - absolute in µV² (sent in dB);
+   - relative to the five bands' total (they sum to 1).
+   The head average is the mean of the relative powers over the electrodes rated
+   ok or good; `-1` when there is none.
+4. **Quality verdict**: see [Tuning EEG signal quality and blinks](#tuning-eeg-signal-quality-and-blinks).
+5. **Blinks**: on AF7 and AF8 together, see the same section.
 
-All five are `-1` when no electrode is usable, the window is not full yet
-(2 s after connecting), nothing has arrived for 1 s, or a whole chunk was lost
-on every electrode (then until a full window has arrived after the hole).
+Everything is `-1` (or not sent, for the signal) with no headset in use. The
+bands are `-1` until 2 s of signal have arrived, after 1 s without data, and
+after a packet lost on every electrode, until 2 s have arrived after the hole.
+`moving` on `/nc/eeg/status` is 1 while the head turns faster than
+`motion_dps` (15 °/s): nothing is paused, but band values then mostly show the
+movement.
 
-**What they mean, and don't**: shares, not levels, so no per-visitor baseline
-is needed, and one band rising pushes the others down. They are not evenly
-spread (delta usually the largest, gamma a few percent), so scale each one on
-its own in TouchDesigner. On a Muse, delta mostly reflects blinks, eye and
-head movement, and gamma mostly jaw and forehead muscles; they say little
-about brain state. Those artifacts are deliberately not filtered out (a blink
-or clench could be an input; `docs/layer-c-design-notes.md`).
+**What the bands mean, and don't**: relative values are shares, not levels, so
+no per-visitor baseline is needed, and one band rising pushes the others down.
+They are not evenly spread (delta usually the largest, gamma a few percent), so
+scale each one on its own in TouchDesigner. On a Muse, delta mostly reflects
+blinks, eye and head movement, and gamma mostly jaw and forehead muscles: they
+say little about brain state. Those artifacts are deliberately not filtered out
+(`docs/layer-c-design-notes.md`).
 
-**Electrode contact** is for staff only, on the status page: four chips on the
-in-use headset card, TP9 / TP10 behind the ears, AF7 / AF8 on the forehead.
-Green = good; amber = poor (strong mains pickup: press the electrode on, move
-hair aside); red = no contact (flat, floating or railed signal); grey =
-checking. Only green electrodes count. Hover a chip for the numbers behind it
-(std in µV, mains ratio, railed share). The thresholds (`contact_*` in `[eeg]`)
-are placeholders: tune them with the EEG bench (`bench/eeg/README.md`), which
-records raw EEG under known conditions (staff only, with consent) and replays
-it through the engine's EEG code. Set `line_hz = 50` in Europe.
+### Receiving EEG in TouchDesigner
 
-**Never stored**: EEG is not written to disk: not logged, not recorded by
-`nc-osc-record`. The staff page shows only contact, never the band values; the
-`/osc` monitor shows their last value, held in memory. The engine logs only counts:
+- **Signal** (`/nc/eeg/tp9` ... `/nc/eeg/tp10`): an **OSC In CHOP** on port
+  7000 with **Queued** on, so the samples that arrive between two frames are
+  not dropped (they come in bursts at the engine's loop rate). Then a
+  **Trail CHOP** of 3 s for a waveform. 64 values a second per electrode.
+- **Quality and bands** (`/nc/eeg/quality`, `/nc/eeg/bands`,
+  `/nc/eeg/bands/<electrode>`, `/nc/eeg/delta` ...): an OSC In CHOP; each value
+  becomes a channel.
+- **Blinks** (`/nc/eeg/blink`): an OSC In CHOP or DAT, used as an event (one
+  message per blink, the value is its size in µV).
+- **Status** (`/nc/eeg/status`): its last value is the headset label, a string,
+  so read it with an **OSC In DAT**.
+
+### The /eeg page
+
+http://127.0.0.1:8081/eeg, for staff (also linked from the status page and
+`/osc`; works offline, plain canvas). From top to bottom:
+
+- **Header**: headset, a streaming dot, sample rate, packet age, head still or
+  moving, blinks in the last minute.
+- **One row per electrode**: a 3 s oscilloscope sweep of the band-passed
+  signal, mean removed, on a shared fixed scale (± and − buttons; "lane = ±N µV").
+  The trace is coloured by its verdict: green good, yellow ok, red bad, grey
+  off. Next to it:
+  - the verdict and the pooled SD, on a small scale with the off, ok and bad
+    thresholds marked;
+  - five relative band bars.
+  Detected blinks are shaded on the AF7 and AF8 rows.
+- **Power spectrum**: one line per electrode, 1–64 Hz in dB, the bands shaded
+  behind it, mains marked.
+- **Head average**: the five bands, relative or dB.
+
+**Switching an electrode off.** Click an electrode's name (TP9, AF7, AF8,
+TP10) to leave it out, for example one that keeps reading good while plainly
+not touching the skin. Until it is clicked again, or the headset in use
+changes:
+
+- it is left out of the head average (`/nc/eeg/bands`, `/nc/eeg/delta` ...) and
+  of `good_count` in `/nc/eeg/status`;
+- its own addresses (`/nc/eeg/<electrode>`, `/nc/eeg/bands/<electrode>` and
+  `/db`) are not sent, and it reads -1 in `/nc/eeg/quality`;
+- blinks stop while AF7 or AF8 is off (a blink needs both).
+
+Its row stays on the page, greyed and struck through, with its verdict still
+worked out, so staff can see when it is worth switching back on. The engine
+log notes each switch. The page posts `POST /api/eeg/electrode` with
+`{"electrode": "AF8", "enabled": false}`.
+
+The page reads `GET /api/eeg?since=<seq>&session=<n>` ten times a second: the
+new samples since the last call (the page keeps its own 3 s buffer) and the
+latest verdicts, bands, spectrum, blinks and status.
+
+### Tuning EEG signal quality and blinks
+
+**What the verdict measures**: every 250 ms (`quality.epoch_s`), the standard
+deviation of each electrode's band-passed (1–45 Hz) signal; the **median** of
+those over the last 3 s (`quality.window_s`) is the pooled SD. Using the median
+means one blink or electrode pop, a minority of the epochs, does not flip the
+verdict. The pooled SD is then classed:
+
+| Pooled SD | Verdict |
+|---|---|
+| below `off_below_uv` (1.5 µV) | 0 **off**: flat, not touching the skin |
+| at or above `bad_from_uv` (22.5 µV) | 1 **bad**: noisy |
+| at or above `ok_from_uv` (15 µV) | 2 **ok** |
+| otherwise | 3 **good** |
+
+A worse verdict must hold `worsen_s` (0.5 s, two epochs) before it is
+reported, a better one `improve_s` (1 s). Changes to or from off apply at once.
+An epoch spent mostly at the ends of the converter's range (railed) counts as
+flat; this rule is ours.
+
+**Where the defaults come from**: the BrainWaves project
+(github.com/makebrainwaves/BrainWaves at commit 2085710):
+- the method is in `src/renderer/utils/eeg/pipes.ts` (`parseMuseSignalQuality`);
+- the thresholds are in `src/renderer/constants/constants.ts`;
+- the blink detector is in `src/renderer/utils/eeg/exploreSignal.ts` (`ExploreSession.detect`).
+
+They are empirical, from their tests on a real Muse. They raised the bad
+threshold by 50 % after good TP9/TP10 contact read as noisy. They are not a
+validated standard.
+
+**Blinks** (`[eeg.blink]`), on AF7 and AF8. In their own words, an MNE-style
+1–10 Hz EOG heuristic, not a validated classifier. Reported only, not wired to
+any gesture.
+- **Thresholds**: each electrode's signal is filtered to 1–10 Hz (the blink
+  trace) and above 20 Hz (the muscle trace). A threshold per electrode,
+  max(6 × SD of the blink trace, 3 × SD of the raw signal) over the last 2 s, is
+  relearned while both electrodes are ok or good and quiet:
+  - raw variance below `bad_from_uv`²;
+  - muscle variance below 0.35 × the raw variance.
+- **Pauses**: not quiet for 0.75 s stops detection; an electrode off stops it
+  for 2 s.
+- **A blink** starts when both blink traces pass their thresholds with the same
+  sign. It counts if:
+  - it lasts 100–400 ms;
+  - the two traces correlate at 0.8 or more;
+  - their peaks are within 3× of each other;
+  - muscle energy is below 0.3 × blink energy;
+  - (our addition, `min_amplitude_ratio`) the raw signal moved by at least the
+    threshold. This stops the undershoot of a slow eye movement from counting.
+- **Amplitude**: the larger raw peak-to-peak of AF7 and AF8 during the blink.
+- **After each candidate**: 250 ms without detection.
+
+**One set for every headset, on purpose**: all our headsets are Muse 2s with
+the same amplifier and µV scale. Differences come from the wearer (hair, sweat,
+fit) and from sensor wear, not from the unit, so there are no per-headset
+settings.
+
+**Symptom → setting**. Watch the pooled SD on /eeg with a well-fitted headset,
+and retune with several visitors, not one. The EEG bench
+(`bench/eeg/README.md`) records raw EEG under known conditions (staff only,
+with consent) and suggests `ok_from_uv` and `bad_from_uv` from it.
+
+| Symptom | Setting |
+|---|---|
+| Good contact shown as bad or ok | raise `quality.bad_from_uv` and `quality.ok_from_uv`, just above the pooled SD of well-fitted headsets (keep bad ≈ 1.5 × ok) |
+| Verdict flickers | longer `quality.window_s` or `quality.worsen_s` |
+| A lifted electrode not shown as off | raise `quality.off_below_uv` |
+| Real blinks missed | lower `blink.blink_sd_factor` (6) and `blink.raw_sd_factor` (3) |
+| Eye movements or jaw clenches counted as blinks | raise those factors, raise `blink.min_correlation` or `blink.min_amplitude_ratio`, lower `blink.max_muscle_ratio` |
+| Traces drift or wander | raise `band_lo_hz` (display and quality only; bands use the unfiltered signal) |
+
+**Never stored**: EEG is not written to disk, logged, or recorded by
+`nc-osc-record` (it drops everything under `/nc/eeg/`). The status page and
+`/eeg` hold the last few seconds in memory only. The engine logs only counts:
 once a minute, per stream, how many samples arrived, IMU gaps, EEG chunks lost
 and lost electrode packets, for the hardware soak run.
 
-Not verified on hardware yet: the Bluetooth load (IMU loss and timing with EEG
-on), that preset p50 (PPG on) streams EEG on this firmware, the contact
-thresholds, and how often packets are lost. EEG over the LSL path
-(`source.kind = "muse"`) is not supported.
+Not verified on hardware yet:
+- the Bluetooth load (IMU loss and timing with EEG on);
+- that preset p50 (PPG on) streams EEG on this firmware, and whether it carries
+  AUX (`aux = true`);
+- the quality and blink thresholds on our headsets;
+- how often packets are lost.
+
+EEG over the LSL path (`source.kind = "muse"`) is not supported.
 
 ## Interaction
 
@@ -461,7 +604,14 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 | `/nc/status/error` | code (`stream_unrecoverable` / `ok`), message | after repeated stream failures; `ok` once recovered |
 | `/nc/headset` | label (string, `""` = none), battery_percent (float, -1 = unknown), minutes_left (float, -1 = unknown), phase (`no_headset` `connecting` `confirming` `active` `reconnecting`), alert (`ok` `swap_soon` `offline`) | 2 Hz, `muse_direct` only |
 | `/nc/heart` | bpm (float, -1 = unknown), quality (0..1, of the last estimate), age_s (float, seconds since bpm was measured, -1 = unknown), moving (int, 1 = head moving, estimates paused) | 2 Hz, `muse_direct` with `heart_rate.enabled` |
-| `/nc/eeg/delta` `/nc/eeg/theta` `/nc/eeg/alpha` `/nc/eeg/beta` `/nc/eeg/gamma` | relative power (float 0..1, the band's share of 1–45 Hz power; the five sum to 1; -1 = unknown) | 10 Hz (`eeg.send_rate_hz`) while the phase is `watching`, `muse_direct` with `eeg.enabled`; nothing while choosing. Delta and gamma mostly carry eye and muscle activity on a Muse. See [EEG band powers](#eeg-band-powers-layer-c). |
+| `/nc/eeg/tp9` `/nc/eeg/af7` `/nc/eeg/af8` `/nc/eeg/tp10` (`/nc/eeg/aux` with `eeg.aux`) | µV (float), band-passed 1–45 Hz unless `eeg.raw_filter = "none"` | 64 Hz each (`eeg.raw_decimate` = 4; 2 or 1: 128 or 256 Hz), in bursts at the loop rate, while a headset is in use; nothing otherwise. `muse_direct` with `eeg.enabled` and `eeg.send_raw`. See [EEG](#eeg-layer-c). |
+| `/nc/eeg/quality` | tp9, af7, af8, tp10 (int each): 0 off, 1 bad, 2 ok, 3 good; all -1 = no headset; one -1 = switched off on /eeg | 4 Hz (`eeg.update_hz`) |
+| `/nc/eeg/bands/<electrode>` (tp9, af7, af8, tp10) | delta, theta, alpha, beta, gamma (float 0..1, relative; -1 = unknown) | 4 Hz |
+| `/nc/eeg/bands/<electrode>/db` | the same five, absolute power in dB (10·log10 µV²; -1 = unknown) | 4 Hz |
+| `/nc/eeg/bands` | the five relative powers, head average over the ok and good electrodes (-1 = unknown) | 4 Hz |
+| `/nc/eeg/delta` `/nc/eeg/theta` `/nc/eeg/alpha` `/nc/eeg/beta` `/nc/eeg/gamma` | the head average again, one value per address (one CHOP channel per band) | 4 Hz. Delta and gamma mostly carry eye and muscle activity on a Muse. |
+| `/nc/eeg/blink` | amplitude_uv (float, raw peak-to-peak) | once per detected blink, `eeg.blink.enabled` |
+| `/nc/eeg/status` | streaming (0/1), rate_hz (float, samples per second per electrode), packet_age_ms (int, -1 = never), good_count (int, electrodes ok or good), moving (0/1, head turning faster than `eeg.motion_dps`), label (string, `""` = none) | 2 Hz |
 The engine's output comes in three groups, plus progress and health:
 
 - **aim, per wall**: `/nc/aimTile`, the screen the gaze is on, and `/nc/aimUv`,
@@ -604,12 +754,12 @@ ever written to disk.
 | `src/neurocinema/sources/` | LSL (headset) and simulator inputs |
 | `src/neurocinema/ble.py`, `headsets.py` | in-process headset link, registry, swaps, battery, PPG and EEG streams (`muse_direct`) |
 | `src/neurocinema/heartrate.py` | heart rate from the PPG (`/nc/heart`) |
-| `src/neurocinema/eeg.py` | EEG relative band powers (`/nc/eeg/*`) and electrode contact |
-| `src/neurocinema/statuspage.py`, `static/status.html` | local status page for staff |
+| `src/neurocinema/eeg.py` | EEG: band-pass, spectrum and band powers, quality verdict, blinks (`/nc/eeg/*`), the /eeg page's feed |
+| `src/neurocinema/statuspage.py`, `static/status.html`, `osc.html`, `eeg.html` | local status page for staff, the OSC monitor and the EEG page |
 | `src/neurocinema/sim/` | virtual head and keyboard control |
 | `oscrec.py` | `nc-osc-record` / `nc-osc-play`: record the OSC output, replay it to TouchDesigner |
 | `bench/imu/` | IMU-only recording and replay, to compare orientation backends on real data |
-| `bench/eeg/` | raw EEG bench recording (staff only) and replay through `eeg.py`, to tune the contact check |
+| `bench/eeg/` | raw EEG bench recording (staff only) and replay through `eeg.py`, to tune the quality thresholds |
 | `config/installation.toml` | every setting, documented (mirrors the code defaults) |
 
 ## Not done yet
@@ -617,5 +767,10 @@ ever written to disk.
 - A4: live-reloading the config while running; a live debug plot.
 - A5: OS integration (auto-start, supervisor service, nightly reboot).
 - Swapping headsets without a restart: proof of concept (`muse_direct`), not yet tested on hardware.
-- Layer C (EEG band powers during `watching`): done in code, on by default; hardware soak run,
-  contact thresholds to tune with `bench/eeg` (`docs/layer-c-plan.md`).
+- Layer C (EEG signal, quality, bands and blinks): done in code, on by default; hardware soak run,
+  quality and blink thresholds to tune with `bench/eeg` (`docs/layer-c-plan.md`).
+- EEG timing: samples are stamped by arrival, which carries Bluetooth jitter, and the headset's
+  crystal drifts from the computer's (~70 ppm, ~170 ms after 40 min, as measured by the BrainWaves
+  project, `src/renderer/utils/eeg/muse.ts` `createMuseClock`). Fine for live display and bands; if
+  EEG ever has to be aligned with events, rebuild sample times from the packet counter with a
+  minimum-arrival floor, as they do.

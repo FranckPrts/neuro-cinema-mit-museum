@@ -71,7 +71,7 @@ def make_headset_manager(cfg: Config, simulated: bool, keyboard: bool = False):
     if cfg.heart_rate.enabled:
         log.info("headset PPG on (preset p50); heart rate on %s/heart", cfg.osc.prefix)
     if cfg.eeg.enabled:
-        log.info("headset EEG on; relative band powers on %s/eeg/<band> while watching", cfg.osc.prefix)
+        log.info("headset EEG on; signal, quality, bands and blinks on %s/eeg/*, page /eeg", cfg.osc.prefix)
     return HeadsetManager(cfg.headsets, BleWorker(driver, ppg=cfg.heart_rate.enabled, eeg=cfg.eeg.enabled))
 
 
@@ -191,7 +191,7 @@ def main(argv: list[str] | None = None) -> int:
         managed = cfg.source.kind == "muse_direct"
         try:
             page = StatusPage(source if managed else None, cfg.status_page.host, cfg.status_page.port,
-                              engine=app.page, osc=watch)
+                              engine=app.page, osc=watch, eeg=app.eeg_feed)
         except OSError as e:
             log.error("cannot serve the status page on %s:%d (%s)", cfg.status_page.host, cfg.status_page.port, e)
             if managed:

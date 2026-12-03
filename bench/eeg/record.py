@@ -1,6 +1,6 @@
 """Record a bench session: raw Muse EEG (+ IMU), under known conditions, with spoken prompts.
 
-For tuning the EEG contact thresholds and checking the band powers. Staff-only,
+For tuning the EEG quality thresholds and blinks, and checking the band powers. Staff-only,
 with the participant's consent, under a code (P01), never during visits:
 nc-engine itself never records EEG.
 
@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import math
 import re
 import shutil
 import subprocess
 import sys
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -33,9 +35,9 @@ import protocol  # noqa: E402
 from session import EegWriter, EventWriter, ImuWriter, write_meta  # noqa: E402
 
 from neurocinema.config import ConfigError, load_config  # noqa: E402
-from neurocinema.eeg import CHANNELS, EegBands  # noqa: E402
+from neurocinema.eeg import CHANNELS, VERDICT_WORDS, EegProcessor  # noqa: E402
 
-SHORT = {"good": "ok", "poor": "POOR", "off": "OFF", "waiting": ".."}
+SHORT = {"good": "good", "ok": "ok", "bad": "BAD", "off": "OFF", "waiting": ".."}
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -131,7 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     imu = ImuWriter(folder / "imu.csv")
     events = EventWriter(folder / "events.csv")
     voice = Voice(not args.no_voice)
-    live = EegBands(cfg.eeg)  # the engine's own contact check, shown while recording
+    cfg.eeg.aux = False  # the recording keeps the four electrodes
+    live = EegProcessor(cfg.eeg)  # the engine's own verdicts, shown while recording
     t0 = manager.now()
     meta = {
         "participant": args.participant,
@@ -141,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
         "ppg_on": cfg.heart_rate.enabled, "preset": "p50" if cfg.heart_rate.enabled else "default (p21)",
         "simulated": args.fake_headset,
         "protocol": {"version": 1, "quick": args.quick, "phases": [s.name for s in steps if s.kind == "phase"]},
-        "eeg_config": vars(cfg.eeg).copy(),
+        "eeg_config": asdict(cfg.eeg),
         "config_files": [str(p) for p in paths],
         "tool": "bench/eeg/record.py",
     }
@@ -149,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nRecording to {folder} ({protocol.duration_s(steps) / 60:.1f} min). Ctrl-C stops.\n")
 
     idx = 0
+    blinks = 0
     was_connected = True
     next_status = next_flush = 0.0
     aborted = False
@@ -158,7 +162,8 @@ def main(argv: list[str] | None = None) -> int:
                 imu.sample(s)
             for c in manager.poll_eeg():
                 eeg.chunk(c.t, c.data, c.lost_before)
-                live.add(c.t, c.data, c.lost_before)
+                live.add([c])
+                blinks += len(live.blinks())
             manager.poll_ppg()  # not recorded
             now = manager.now()
             while idx < len(steps) and now - t0 >= steps[idx].t:
@@ -178,8 +183,10 @@ def main(argv: list[str] | None = None) -> int:
                 r = live.update(now)
                 cells = []
                 for i, ch in enumerate(CHANNELS):
-                    std = f" {r.std_uv[i]:5.0f}uV {r.line_ratio[i]:4.1f}x" if r.std_uv else ""
-                    cells.append(f"{ch} {SHORT.get(r.contact[i], r.contact[i]):4s}{std}")
+                    word = VERDICT_WORDS[r.verdict[i]]
+                    sd = r.pooled_sd[i]
+                    cells.append(f"{ch} {SHORT[word]:4s}" + ("" if math.isnan(sd) else f" {sd:5.1f}uV"))
+                cells.append(f"blinks {blinks}")
                 print("\r\x1b[2K  " + " | ".join(cells), end="", flush=True)
             if now >= next_flush:
                 next_flush = now + 1.0

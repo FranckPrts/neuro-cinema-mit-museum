@@ -3,6 +3,9 @@
     GET  /             the page
     GET  /osc          every OSC address in and out, with its last value
     GET  /api/osc      the same as JSON
+    GET  /eeg          EEG: live traces, quality, spectrum, bands, blinks (eeg.enabled, muse_direct)
+    GET  /api/eeg?since=<seq>&session=<n>   new samples since seq, and the latest EEG state
+    POST /api/eeg/electrode  {"electrode": "TP9", "enabled": false}   leave an electrode out (or back in)
     GET  /api/engine   the engine's state, calibration and "put down" numbers (JSON)
     POST /api/engine/recalibrate   calibrate now (visitor looks at the middle screen)
     POST /api/engine/idle          the headset is off (on its stand)
@@ -23,8 +26,10 @@ import logging
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
+from urllib.parse import parse_qs, urlsplit
 
 from .app import PAGE_COMMANDS, PageLink
+from .eeg import EegFeed
 from .headsets import HeadsetManager
 from .oscwatch import OscWatch
 
@@ -35,12 +40,13 @@ MAX_BODY = 1024
 
 class StatusPage:
     def __init__(self, manager: HeadsetManager | None, host: str, port: int, engine: PageLink | None = None,
-                 osc: OscWatch | None = None):
+                 osc: OscWatch | None = None, eeg: EegFeed | None = None):
         self.manager = manager
         static = files("neurocinema").joinpath("static")
         page = static.joinpath("status.html").read_bytes()
         osc_page = static.joinpath("osc.html").read_bytes()
-        handler = _make_handler(manager, engine, page, osc, osc_page)
+        eeg_page = static.joinpath("eeg.html").read_bytes()
+        handler = _make_handler(manager, engine, page, osc, osc_page, eeg, eeg_page)
         self.server = ThreadingHTTPServer((host, port), handler)
         self.server.daemon_threads = True
         self.address = f"http://{host}:{self.server.server_address[1]}"
@@ -56,7 +62,8 @@ class StatusPage:
 
 
 def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page: bytes,
-                  osc: OscWatch | None = None, osc_page: bytes = b""):
+                  osc: OscWatch | None = None, osc_page: bytes = b"", eeg: EegFeed | None = None,
+                  eeg_page: bytes = b""):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # keep the engine log clean
             log.debug("%s " + fmt, self.address_string(), *args)
@@ -73,7 +80,19 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
             self._send(code, json.dumps(data).encode(), "application/json")
 
         def do_GET(self):
-            if self.path in ("/", "/index.html"):
+            url = urlsplit(self.path)
+            if url.path == "/api/eeg" and eeg is not None:
+                query = parse_qs(url.query)
+                try:
+                    since = int(query.get("since", ["-1"])[0])
+                    session = int(query["session"][0]) if "session" in query else None
+                except ValueError:
+                    self._json(400, {"error": "since and session must be integers"})
+                    return
+                self._json(200, eeg.since(since, session))
+            elif self.path in ("/eeg", "/eeg/") and eeg is not None:
+                self._send(200, eeg_page, "text/html; charset=utf-8")
+            elif self.path in ("/", "/index.html"):
                 self._send(200, page, "text/html; charset=utf-8")
             elif self.path == "/api/status":
                 self._json(200, {**manager.snapshot(), "managed": True} if manager else {"managed": False})
@@ -95,6 +114,17 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
                 body = json.loads(self.rfile.read(length) or b"{}")
             except ValueError:
                 self._json(400, {"error": "bad json"})
+                return
+            if self.path == "/api/eeg/electrode" and eeg is not None:
+                if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
+                    self._json(400, {"error": "expected {\"electrode\": \"TP9\", \"enabled\": true|false}"})
+                    return
+                try:
+                    disabled = eeg.set_enabled(body.get("electrode"), body["enabled"])
+                except ValueError as e:
+                    self._json(400, {"error": str(e)})
+                    return
+                self._json(200, {"ok": True, "disabled": list(disabled)})
                 return
             command = self.path.removeprefix("/api/engine/")
             if engine is not None and command != self.path and command in PAGE_COMMANDS:

@@ -125,3 +125,46 @@ def test_status_page_without_headsets_serves_the_engine_and_its_buttons():
     finally:
         page.close()
     assert link.drain() == ["recalibrate", "idle"]
+
+
+def test_eeg_page_and_incremental_api():
+    import numpy as np
+
+    from neurocinema.config import EegConfig
+    from neurocinema.eeg import EegFeed, Signal
+
+    feed = EegFeed(EegConfig())
+    feed.push(Signal(np.arange(24) / 256, np.ones((4, 24))))
+    feed.publish({"verdict": [3, 3, 2, 0]})
+    page = StatusPage(None, "127.0.0.1", 0, engine=PageLink(), eeg=feed)
+    page.start()
+    try:
+        html = urllib.request.urlopen(page.address + "/eeg", timeout=5).read()
+        assert b"<canvas" in html and b"/api/eeg" in html and b'href="/osc"' in html
+        first = _get(page.address + "/api/eeg")
+        assert first["restart"] and first["seq"] == 24 and len(first["t"]) == 24
+        assert first["state"]["verdict"] == [3, 3, 2, 0]
+        feed.push(Signal(np.arange(24, 36) / 256, np.zeros((4, 12))))
+        nxt = _get(page.address + f"/api/eeg?since={first['seq']}&session={first['session']}")
+        assert not nxt["restart"] and nxt["seq"] == 36 and len(nxt["t"]) == 12
+        with pytest.raises(urllib.error.HTTPError):
+            _get(page.address + "/api/eeg?since=x")
+        got = _post(page.address + "/api/eeg/electrode", b'{"electrode": "AF7", "enabled": false}')
+        assert got == {"ok": True, "disabled": [False, True, False, False]}
+        assert feed.disabled() == (False, True, False, False)
+        for bad in (b'{"electrode": "Fz", "enabled": false}', b'{"electrode": "AF7"}',
+                    b'{"electrode": "AF7", "enabled": "no"}'):
+            with pytest.raises(urllib.error.HTTPError):
+                _post(page.address + "/api/eeg/electrode", bad)
+    finally:
+        page.close()
+
+
+def test_eeg_page_is_absent_without_eeg():
+    page = StatusPage(None, "127.0.0.1", 0, engine=PageLink())
+    page.start()
+    try:
+        with pytest.raises(urllib.error.HTTPError):
+            urllib.request.urlopen(page.address + "/eeg", timeout=5)
+    finally:
+        page.close()

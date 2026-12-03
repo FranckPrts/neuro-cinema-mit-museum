@@ -1,8 +1,9 @@
 """`nc-monitor`: print what the engine sends, without TouchDesigner.
 
 Discrete messages (state, target, events, errors) are printed as lines;
-continuous ones (pose, aim, progress, status, EEG bands) are folded into one
-live status line.
+continuous ones (pose, aim, progress, status, EEG) are folded into one live
+status line. The EEG signal addresses (/nc/eeg/tp9 ...) show as their rate;
+/nc/eeg/blink prints a line per blink.
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ from pythonosc.osc_server import BlockingOSCUDPServer
 from .room import WALL_INDEX
 
 EEG_BANDS = ("delta", "theta", "alpha", "beta", "gamma")
+EEG_SIGNALS = ("eeg/tp9", "eeg/af7", "eeg/af8", "eeg/tp10", "eeg/aux")
+QUALITY = {0: "off", 1: "bad", 2: "ok", 3: "good", -1: "--"}
 CONTINUOUS = ("pose", "aimTile", "aimUv", "progress/calibration", "progress/dwell", "progress/putdown",
               "progress/recentre", "progress/hold", "status", "status/stream", "heartbeat",
               *(f"eeg/{b}" for b in EEG_BANDS))
@@ -36,13 +39,24 @@ class Monitor:
         self.live: dict[str, tuple] = {}
         self.last: dict[str, tuple] = {}
         self._last_draw = 0.0
+        self._signal_counts: dict[str, int] = {}
+        self._signal_since = time.monotonic()
+        self.signal_rates: dict[str, float] = {}  # samples per second per EEG electrode
 
     def handle(self, address: str, *args: object) -> None:
         if self.raw:
             self._line(f"{address} {' '.join(map(str, args))}")
             return
         name = address[len(self.prefix):] if address.startswith(self.prefix) else address
-        if name in CONTINUOUS:
+        if name in EEG_SIGNALS:  # 256 a second each: counted, never printed
+            self._signal_counts[name] = self._signal_counts.get(name, 0) + 1
+            now = time.monotonic()
+            if now - self._signal_since >= 1.0:
+                self.signal_rates = {k: v / (now - self._signal_since) for k, v in self._signal_counts.items()}
+                self._signal_counts, self._signal_since = {}, now
+            self._draw()
+            return
+        if name in CONTINUOUS or (name.startswith("eeg/") and name != "eeg/blink"):
             self.live[name] = args
             self._draw()
             return
@@ -90,6 +104,10 @@ class Monitor:
             vals = [float(self.live.get(f"eeg/{b}", (-1.0,))[0]) for b in EEG_BANDS]
             parts.append("eeg " + " ".join(f"{b[0]} {'--' if v < 0 else f'{v:.2f}'}"
                                            for b, v in zip(EEG_BANDS, vals)))
+        if "eeg/quality" in self.live:
+            parts.append("quality " + " ".join(QUALITY.get(int(v), "?") for v in self.live["eeg/quality"]))
+        if self.signal_rates:
+            parts.append("signal " + " ".join(f"{k[4:]} {v:.0f}/s" for k, v in sorted(self.signal_rates.items())))
         sys.stdout.write("\r\x1b[2K" + "  |  ".join(parts))
         sys.stdout.flush()
 

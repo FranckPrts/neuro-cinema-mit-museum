@@ -39,7 +39,7 @@ PPG_RATE_HZ = 64.0
 # Muse 2 preset that switches the PPG sensor on (muselsl's default p21 leaves it off).
 PPG_PRESET = "p50"
 # EEG: muselsl delivers one 12-sample packet per electrode, 256 samples/s each.
-# Its fifth row (right AUX) is dropped.
+# Its fifth row (right AUX) travels apart, in `EegChunk.aux`.
 EEG_RATE_HZ = 256.0
 EEG_CHUNK = 12
 EEG_CHANNELS = ("TP9", "AF7", "AF8", "TP10")
@@ -54,8 +54,9 @@ OnImu = Callable[[str, float, float, float, float], None]  # kind, t, x, y, z
 OnBattery = Callable[[float, float], None]  # percent, t
 OnPpg = Callable[[float, float, float, float], None]  # t, ambient, infrared, red
 # t (arrival of the last sample), data (4 x 12 microvolts, rows EEG_CHANNELS),
-# whole chunks lost just before this one (from the headset's packet counter).
-OnEeg = Callable[[float, np.ndarray, int], None]
+# whole chunks lost just before this one (from the headset's packet counter),
+# and the right AUX input's 12 samples (None if not carried).
+OnEeg = Callable[[float, np.ndarray, int, "np.ndarray | None"], None]
 
 
 class ConnectError(RuntimeError):
@@ -133,6 +134,7 @@ class EegChunk:
     data: np.ndarray  # (4, EEG_CHUNK) microvolts, rows EEG_CHANNELS
     zero_rows: tuple[bool, ...]
     lost_before: int = 0
+    aux: np.ndarray | None = None  # (EEG_CHUNK,) microvolts, right AUX input, if carried
 
 
 class StreamStats:
@@ -368,7 +370,7 @@ class BleWorker:
         return cb
 
     def _eeg_cb(self, label: str) -> OnEeg:
-        def cb(t: float, data: np.ndarray, lost_before: int) -> None:
+        def cb(t: float, data: np.ndarray, lost_before: int, aux: np.ndarray | None = None) -> None:
             zeros = zero_rows(data)
             s = self.stats
             s.eeg_chunks += 1
@@ -380,7 +382,7 @@ class BleWorker:
                 return
             lost_before += self._eeg_overflow
             self._eeg_overflow = 0
-            self._eeg.append(EegChunk(label, t, data, zeros, lost_before))
+            self._eeg.append(EegChunk(label, t, data, zeros, lost_before, aux))
         return cb
 
 
@@ -445,11 +447,20 @@ class MuselslDriver:
             # calls back on the AF7 packet, the last of each cycle, after storing
             # its 16-bit packet counter in `last_tm`. A jump in that counter means
             # whole cycles were lost (muselsl only shifts its own timestamps).
-            # Stamped by arrival, as for PPG.
+            # Stamped by arrival, as for PPG: the chunk's last sample at arrival,
+            # the others 1/256 s apart before it (EegChunk).
+            # Timing note: arrival stamps carry Bluetooth jitter, and the
+            # headset's crystal drifts from ours (~70 ppm, ~170 ms after 40 min,
+            # as measured by the BrainWaves project, src/renderer/utils/eeg/muse.ts
+            # createMuseClock). Good enough for live display and band powers. If
+            # EEG ever has to be aligned with events, rebuild sample times from
+            # the packet counter with a minimum-arrival floor, as they do.
             counter = int(muse.last_tm)
             lost = 0 if last_counter[0] is None else (counter - last_counter[0] - 1) % 65536
             last_counter[0] = counter
-            on_eeg(self.clock(), np.array(samples[:len(EEG_CHANNELS)], dtype=float), lost)
+            rows = np.asarray(samples, dtype=float)
+            aux = rows[len(EEG_CHANNELS)].copy() if rows.shape[0] > len(EEG_CHANNELS) else None
+            on_eeg(self.clock(), rows[:len(EEG_CHANNELS)].copy(), lost, aux)
 
         def telemetry(t, battery, _fuel_gauge, _adc_volt, _temperature):
             self._got_battery = True
@@ -520,6 +531,17 @@ class MuselslDriver:
 # --- simulated headsets --------------------------------------------------------------------
 
 
+# Fake EEG: pink (1/f) noise from white noise through Kasdin's 3-pole filter,
+# scaled to ~8 uV SD in 1-45 Hz; the offset a worn Muse 2 reads; blink length.
+_PINK_B = (0.049922035, -0.095993537, 0.050612699, -0.004408786)
+_PINK_A = (1.0, -2.494956002, 2.017265875, -0.522189400)
+_PINK_SCALE = 140.0
+_EEG_OFFSET_UV = 780.0
+_BLINK_S = 0.3
+# Mains pickup on a well-fitted head: small next to the EEG, still a clear line at 60 Hz.
+_MAINS_UV = 3.0
+
+
 class FakeDriver:
     """Simulated Muses for tests and `--sim-headsets`.
 
@@ -528,11 +550,13 @@ class FakeDriver:
     percent per minute. `lifted_after_s` simulates staff picking it up. With
     PPG on, it also streams a 64 Hz pulse at a steady heart rate per headset
     (`heart_bpm`), with some noise. With EEG on, it streams 256 Hz EEG on the
-    four electrodes: a mix of 2, 6, 10, 20 and 38 Hz rhythms plus noise, the
-    alpha (10 Hz) share slowly waxing and waning, with a per-headset mix
-    (`eeg_amplitudes`). Off a head the electrodes read large slow drift
-    (no contact). `first_data_after_s` delays the first sample after
-    connecting, as a real Muse does.
+    four electrodes and AUX, as a worn Muse 2 reads: an ~800 uV offset, pink
+    noise (~8 uV SD in 1-45 Hz), a 10 Hz alpha rhythm waxing and waning (its
+    size per headset, `eeg_alpha_uv`, strongest at TP9/TP10), 60 Hz mains
+    pickup, and a blink every few seconds (a ~250 ms, 100-200 uV bump of the
+    same sign on AF7 and AF8 together). Off a head the electrodes sit flat at
+    the top of the converter's range (no contact). `first_data_after_s` delays
+    the first sample after connecting, as a real Muse does.
 
     Each headset keeps its own virtual head across connections, as a real one
     stays where it is (on a visitor's head, on the stand) when its link drops.
@@ -579,11 +603,13 @@ class FakeDriver:
         self._noise = random.Random(7)
         self._on_eeg: OnEeg | None = None
         self._t_next_eeg = 0.0
-        # Microvolt amplitude of the delta, theta, alpha, beta, gamma rhythms, per headset.
-        self.eeg_amplitudes = {
-            n: (20.0, 9.0, 12.0 + (sum(map(ord, n)) % 7), 5.0, 2.0) for n in headsets}
+        # Alpha (10 Hz) amplitude in microvolts at TP9/TP10, per headset.
+        self.eeg_alpha_uv = {n: 5.0 + (sum(map(ord, n)) % 4) for n in headsets}
+        self.eeg_blink_every_s = (2.5, 6.0)  # a blink at a random interval in this range
         self._eeg_rng = np.random.default_rng(11)
-        self._eeg_drift = np.zeros(len(EEG_CHANNELS))
+        self._eeg_pink_zi = np.zeros((len(EEG_CHANNELS) + 1, len(_PINK_A) - 1))
+        self._next_blink = 0.0
+        self._blink: tuple[float, float] | None = None  # (start, amplitude) of the blink under way
         self.link_up = True  # set False to simulate the link dying
 
     @property
@@ -674,7 +700,8 @@ class FakeDriver:
             # Whole chunks, delivered once their last sample is due.
             while self._t_next_eeg + (EEG_CHUNK - 1) / EEG_RATE_HZ <= now:
                 t = self._t_next_eeg + np.arange(EEG_CHUNK) / EEG_RATE_HZ
-                self._on_eeg(float(t[-1]), self._eeg_chunk(t), 0)
+                rows = self._eeg_chunk(t)
+                self._on_eeg(float(t[-1]), rows[:len(EEG_CHANNELS)], 0, rows[len(EEG_CHANNELS)])
                 self._t_next_eeg += EEG_CHUNK / EEG_RATE_HZ
         if now >= self._next_battery:
             drained = self.drain_per_min * (now - self._last_drain) / 60.0
@@ -686,25 +713,43 @@ class FakeDriver:
                 self.link_up = False  # dead headset: data stops
 
     def _eeg_chunk(self, t: np.ndarray) -> np.ndarray:
-        """(4, len(t)) microvolts for the connected headset at times t."""
-        n_ch = len(EEG_CHANNELS)
+        """(5, len(t)) microvolts for the connected headset at times t: rows
+        EEG_CHANNELS, then AUX."""
+        from scipy.signal import lfilter
+
+        n_rows = len(EEG_CHANNELS) + 1
         rng = self._eeg_rng
         if not self._head.worn:
-            # No skin contact: the electrodes float, wandering by up to a hundred
-            # microvolts per sample, with heavy mains pickup; clipped at full scale.
-            steps = rng.normal(0.0, 100.0, (n_ch, len(t)))
-            walk = self._eeg_drift[:, None] + np.cumsum(steps, axis=1)
-            walk = np.clip(walk, -700.0, 700.0)
-            self._eeg_drift = walk[:, -1]
-            return np.clip(walk + 300.0 * np.sin(2 * np.pi * 60.0 * t), -1000.0, 1000.0)
-        self._eeg_drift[:] = 0.0
-        delta, theta, alpha, beta, gamma = self.eeg_amplitudes.get(self._name, (20.0, 9.0, 14.0, 5.0, 2.0))
-        alpha = alpha * (1.0 + 0.5 * np.sin(2 * np.pi * t / 20.0))  # waxes and wanes over 20 s
-        phase = np.arange(n_ch)[:, None] * 0.7  # each electrode a little out of step
-        sig = (delta * np.sin(2 * np.pi * 2.0 * t + phase) + theta * np.sin(2 * np.pi * 6.0 * t + phase)
-               + alpha * np.sin(2 * np.pi * 10.0 * t + phase) + beta * np.sin(2 * np.pi * 20.0 * t + phase)
-               + gamma * np.sin(2 * np.pi * 38.0 * t + phase))
-        return sig + rng.normal(0.0, 3.0, (n_ch, len(t)))
+            # No skin contact: flat at the top of the range, as a lifted Muse 2 reads.
+            self._blink = None
+            return np.full((n_rows, len(t)), 999.5) - rng.uniform(0.0, 0.3, (n_rows, len(t)))
+        pink, self._eeg_pink_zi = lfilter(_PINK_B, _PINK_A, rng.normal(0.0, _PINK_SCALE, (n_rows, len(t))),
+                                          axis=1, zi=self._eeg_pink_zi)
+        alpha_uv = self.eeg_alpha_uv.get(self._name, 10.0) * (1.0 + 0.5 * np.sin(2 * np.pi * t / 20.0))
+        # Alpha is strongest at the back (TP9, TP10), weaker at the forehead.
+        alpha_gain = np.array([1.0, 0.5, 0.5, 1.0, 0.3])[:, None]
+        phase = np.arange(n_rows)[:, None] * 0.7  # each electrode a little out of step
+        sig = (_EEG_OFFSET_UV + pink + alpha_gain * alpha_uv * np.sin(2 * np.pi * 10.0 * t + phase)
+               + _MAINS_UV * np.sin(2 * np.pi * 60.0 * t))
+        sig[1:3] += self._blinks(t)
+        return np.clip(sig, -1000.0, 999.5)
+
+    def _blinks(self, t: np.ndarray) -> np.ndarray:
+        """The blink bump at times t, for AF7 and AF8 (same sign, AF8 a little smaller)."""
+        out = np.zeros(len(t))
+        if self._next_blink == 0.0:
+            self._next_blink = float(t[0]) + float(self._eeg_rng.uniform(*self.eeg_blink_every_s))
+        if self._blink is None and t[-1] >= self._next_blink:
+            self._blink = (self._next_blink, float(self._eeg_rng.uniform(100.0, 200.0)))
+            self._next_blink += float(self._eeg_rng.uniform(*self.eeg_blink_every_s))
+        if self._blink is not None:
+            start, amp = self._blink
+            x = (t - start) / _BLINK_S
+            inside = (x >= 0) & (x <= 1)
+            out[inside] = amp * np.sin(np.pi * x[inside]) ** 2
+            if t[-1] - start > _BLINK_S:
+                self._blink = None
+        return np.stack([out, 0.85 * out])
 
     def disconnect(self) -> None:
         with self.lock:

@@ -128,32 +128,94 @@ class HeartRateConfig:
 
 
 @dataclass
-class EegConfig:
-    """EEG band powers from the Muse 2 (source.kind = "muse_direct" only).
+class EegBandsConfig:
+    """Band edges in Hz, [lo, hi): lower edge included, upper excluded. The five
+    names are fixed (they are OSC addresses); only the edges can move. They must
+    follow each other without overlap."""
 
-    `enabled` subscribes to the four EEG electrodes for the whole connection:
-    about 107 more Bluetooth notifications a second next to the IMU (35) and
-    PPG (32). On since 2026-12-02, before the hardware soak run
-    (docs/layer-c-plan.md, step 2): if the IMU suffers, set it false. The five relative band powers are
-    sent on /nc/eeg/<band> while the phase is "watching" only; contact per
-    electrode goes to the status page.
+    delta: list[float] = field(default_factory=lambda: [1.0, 4.0])
+    theta: list[float] = field(default_factory=lambda: [4.0, 8.0])
+    alpha: list[float] = field(default_factory=lambda: [8.0, 13.0])
+    beta: list[float] = field(default_factory=lambda: [13.0, 30.0])
+    gamma: list[float] = field(default_factory=lambda: [30.0, 44.0])
+
+    def table(self) -> tuple[tuple[str, float, float], ...]:
+        return tuple((f.name, *getattr(self, f.name)) for f in fields(self))
+
+
+@dataclass
+class EegQualityConfig:
+    """Signal-quality verdict per electrode, the BrainWaves method
+    (github.com/makebrainwaves/BrainWaves @ 2085710, src/renderer/utils/eeg/pipes.ts):
+    the median of the band-passed signal's standard deviation over `epoch_s`
+    epochs in the last `window_s`, classed by these thresholds, with hysteresis.
+    One set for every headset: all are Muse 2s with the same amplifier."""
+
+    epoch_s: float = 0.25
+    window_s: float = 3.0
+    off_below_uv: float = 1.5  # pooled SD below this: 0 off (flat, not touching skin)
+    ok_from_uv: float = 15.0  # at or above: 2 ok (else 3 good)
+    bad_from_uv: float = 22.5  # at or above: 1 bad (noisy)
+    worsen_s: float = 0.5  # a worse class must hold this long before it is reported...
+    improve_s: float = 1.0  # ...a better one this long; to or from off at once
+
+
+@dataclass
+class EegBlinkConfig:
+    """Blink detector on AF7 + AF8, ported from BrainWaves
+    (src/renderer/utils/eeg/exploreSignal.ts, ExploreSession.detect): an
+    MNE-style 1-10 Hz EOG heuristic, not a validated classifier. Reported on
+    /nc/eeg/blink only; not wired to any gesture."""
+
+    enabled: bool = True
+    learn_s: float = 2.0  # thresholds and the quiet test look at this much signal
+    warmup_s: float = 3.0  # data needed after a reset before thresholds are learned
+    blink_sd_factor: float = 6.0  # threshold = max(this x SD of the 1-10 Hz trace,
+    raw_sd_factor: float = 3.0  # ...this x SD of the raw signal)
+    quiet_muscle_ratio: float = 0.35  # quiet: muscle (>20 Hz) variance below this x raw variance
+    unstable_after_s: float = 0.75  # not quiet this long: stop detecting
+    end_threshold_ratio: float = 0.4  # a blink ends below max(this x threshold,
+    end_peak_ratio: float = 0.2  # ...this x its peak)
+    min_s: float = 0.1  # accepted durations
+    max_s: float = 0.4
+    min_correlation: float = 0.8  # AF7/AF8 1-10 Hz similarity during the blink
+    max_peak_ratio: float = 3.0  # AF7/AF8 peaks within this ratio (and its inverse)
+    max_muscle_ratio: float = 0.3  # muscle energy below this x blink energy
+    # Not in BrainWaves: raw peak-to-peak at least this x the larger threshold (0 = their rule).
+    min_amplitude_ratio: float = 1.0
+    refractory_s: float = 0.25
+
+
+@dataclass
+class EegConfig:
+    """EEG from the Muse 2 (source.kind = "muse_direct" only).
+
+    `enabled` subscribes to the four electrodes for the whole connection: about
+    107 more Bluetooth notifications a second next to the IMU (35) and PPG (32).
+    The engine sends the electrodes' signal, a quality verdict per electrode,
+    band powers and blinks on /nc/eeg/* while a headset is in use, and shows
+    them on the /eeg staff page. Nothing is written to disk. One set of values
+    for every headset: differences come from the wearer, not the unit.
     """
 
     enabled: bool = True
-    window_s: float = 2.0  # each estimate looks at this much signal (at least 1 s, one Welch segment)...
-    send_rate_hz: float = 10.0  # ...and is redone and sent this often
-    # Mains frequency, for the contact check (60 Hz in the US, 50 Hz in Europe);
-    # both are outside the bands (1-45 Hz).
-    line_hz: float = 60.0
-    # Electrode contact. Placeholders until tuned on a bench recording. An
-    # electrode is "off" when its signal is flat (std below min) or swings like a
-    # floating electrode (std above max), "poor" when mains pickup exceeds
-    # `contact_max_line_ratio` times its 1-45 Hz power, else "good". Only good
-    # electrodes go into the band average. Blinks and jaw clenches stay well
-    # inside these limits: they are not filtered out.
-    contact_min_std_uv: float = 0.5
-    contact_max_std_uv: float = 250.0
-    contact_max_line_ratio: float = 1.0
+    aux: bool = False  # also send the right AUX input (/nc/eeg/aux), if the preset carries it
+    send_raw: bool = True  # send each electrode's signal (/nc/eeg/tp9 ...), at 256 / raw_decimate Hz
+    raw_filter: str = "bandpass"  # "bandpass" (band_lo_hz..band_hi_hz) or "none" (true raw, ~800 uV offset)
+    band_lo_hz: float = 1.0
+    band_hi_hz: float = 45.0
+    # Signal rate on OSC: 4 = 64 Hz (behind a 28 Hz low-pass), 2 = 128 Hz, 1 = 256 Hz.
+    # TouchDesigner only draws it; quality, spectrum and blinks always use 256 Hz.
+    raw_decimate: int = 4
+    psd_window_s: float = 2.0  # Welch segment (0.5 Hz bins at 2 s)...
+    psd_span_s: float = 4.0  # ...over this much signal...
+    update_hz: float = 4.0  # ...redone and sent (quality, bands) this often
+    plot_window_s: float = 3.0  # /eeg page sweep length
+    line_hz: float = 60.0  # mains frequency, marked on the /eeg spectrum
+    motion_dps: float = 15.0  # head turning faster than this: `moving` = 1 on /nc/eeg/status
+    bands: EegBandsConfig = field(default_factory=EegBandsConfig)
+    quality: EegQualityConfig = field(default_factory=EegQualityConfig)
+    blink: EegBlinkConfig = field(default_factory=EegBlinkConfig)
 
 
 @dataclass
@@ -423,15 +485,42 @@ class Config:
             raise ConfigError("heart_rate.window_s must cover at least two beats at min_bpm; "
                               "update_every_s must be positive")
         eeg = self.eeg
-        if eeg.window_s < 1.0:
-            raise ConfigError("eeg.window_s must be at least 1 s (one Welch segment)")
-        if not 0 < eeg.send_rate_hz <= 50:
-            raise ConfigError("eeg.send_rate_hz must be between 0 and 50")
+        nyquist = 256.0 / 2
+        if eeg.raw_filter not in ("bandpass", "none"):
+            raise ConfigError("eeg.raw_filter must be 'bandpass' or 'none'")
+        if not 0 < eeg.band_lo_hz < eeg.band_hi_hz < nyquist:
+            raise ConfigError(f"eeg: expected 0 < band_lo_hz < band_hi_hz < {nyquist:g}")
+        if eeg.raw_decimate not in (1, 2, 4):
+            raise ConfigError("eeg.raw_decimate must be 1, 2 or 4")
+        if not 0.5 <= eeg.psd_window_s <= eeg.psd_span_s:
+            raise ConfigError("eeg: expected 0.5 <= psd_window_s <= psd_span_s")
+        if not 0 < eeg.update_hz <= 20:
+            raise ConfigError("eeg.update_hz must be between 0 and 20")
+        if eeg.plot_window_s <= 0 or eeg.plot_window_s > 30:
+            raise ConfigError("eeg.plot_window_s must be between 0 and 30")
         if eeg.line_hz not in (50.0, 60.0):
             raise ConfigError("eeg.line_hz must be 50 or 60 (mains frequency)")
-        if not 0 <= eeg.contact_min_std_uv < eeg.contact_max_std_uv or eeg.contact_max_line_ratio <= 0:
-            raise ConfigError("eeg: expected 0 <= contact_min_std_uv < contact_max_std_uv "
-                              "and contact_max_line_ratio > 0")
+        edges = eeg.bands.table()
+        prev_hi = 0.0
+        for name, *edge in edges:
+            if len(edge) != 2 or not prev_hi <= edge[0] < edge[1] < nyquist:
+                raise ConfigError(f"eeg.bands.{name}: expected [lo, hi], in order, after the previous band "
+                                  f"and below {nyquist:g} Hz")
+            prev_hi = edge[1]
+        q = eeg.quality
+        if not 0 < q.epoch_s <= q.window_s:
+            raise ConfigError("eeg.quality: expected 0 < epoch_s <= window_s")
+        if not 0 <= q.off_below_uv < q.ok_from_uv < q.bad_from_uv:
+            raise ConfigError("eeg.quality: expected off_below_uv < ok_from_uv < bad_from_uv")
+        if q.worsen_s < 0 or q.improve_s < 0:
+            raise ConfigError("eeg.quality: worsen_s and improve_s must not be negative")
+        b = eeg.blink
+        if not 0 < b.min_s < b.max_s:
+            raise ConfigError("eeg.blink: expected 0 < min_s < max_s")
+        if b.learn_s <= 0 or b.warmup_s < b.learn_s:
+            raise ConfigError("eeg.blink: expected 0 < learn_s <= warmup_s")
+        if b.max_peak_ratio < 1 or not 0 < b.min_correlation <= 1:
+            raise ConfigError("eeg.blink: expected max_peak_ratio >= 1 and 0 < min_correlation <= 1")
         if self.imu.forward_axis not in AXIS_NAMES:
             raise ConfigError(f"imu.forward_axis must be one of {AXIS_NAMES}")
         if self.imu.backend not in ("complementary", "vqf"):
@@ -490,6 +579,11 @@ def _coerce(current: Any, value: Any, name: str) -> Any:
         if not isinstance(value, str):
             raise ConfigError(f"{name}: expected a string, got {value!r}")
         return value
+    if isinstance(current, list) and current and all(isinstance(v, float) for v in current):
+        if not isinstance(value, list) or not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                                                  for v in value):
+            raise ConfigError(f"{name}: expected a list of numbers, got {value!r}")
+        return [float(v) for v in value]
     if isinstance(current, list):
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise ConfigError(f"{name}: expected a list of strings, got {value!r}")

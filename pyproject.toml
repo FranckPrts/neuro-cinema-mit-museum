@@ -12,6 +12,8 @@ dependencies = [
     "numpy>=1.26",
     "python-osc>=1.8",
     "psutil>=5.9",
+    # EEG filters and spectra (src/neurocinema/eeg.py).
+    "scipy>=1.11",
     # Default orientation backend (imu.backend = "vqf"). Wheels exist for
     # macOS arm64 / CPython 3.12; elsewhere it builds C++ (Xcode command line tools).
     "vqf>=2.1",

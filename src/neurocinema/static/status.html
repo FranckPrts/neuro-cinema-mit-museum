@@ -57,7 +57,7 @@
   .hs .eeg span { padding: 2px 7px; border-radius: 999px; font-size: 12px; font-weight: 600;
                   border: 1px solid var(--line); color: var(--quiet); }
   .hs .eeg .good { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
-  .hs .eeg .poor { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+  .hs .eeg .ok, .hs .eeg .bad { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
   .hs .eeg .off { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
   /* Battery over the last 2 hours: full width = 2 h, height = 0-100 %. Right edge is now. */
   .hs .spark { margin: -4px 0 10px; }
@@ -119,7 +119,8 @@
     <button id="release" class="hs-only">Stop using headset</button>
     <button id="sound">Turn on alert sound</button>
   </div>
-  <p class="small"><a href="/osc">OSC monitor</a>: every OSC address in and out, with its last value.</p>
+  <p class="small"><a href="/osc">OSC monitor</a>: every OSC address in and out, with its last value.
+    <a href="/eeg">EEG</a>: live traces, signal quality, spectrum and blinks.</p>
   <div id="unknown"></div>
 </main>
 <script>
@@ -185,10 +186,11 @@ const PULSE = {
   waiting: ["Checking pulse…", "The pulse sensor needs about 10 s of signal, with the head fairly still."],
 };
 const CONTACT = {
-  good: "good contact",
-  poor: "poor contact (mains pickup): press the electrode onto the skin, move hair aside",
-  off: "no contact: the electrode is not touching the skin",
-  waiting: "checking (needs 2 s of signal)",
+  good: "good signal",
+  ok: "usable signal, a little noisy",
+  bad: "noisy signal: press the electrode onto the skin, move hair aside, ask the visitor to relax the jaw",
+  off: "flat: the electrode is not touching the skin",
+  waiting: "checking (needs a moment of signal)",
 };
 // Where each electrode sits: TP9 / TP10 behind the ears, AF7 / AF8 on the forehead.
 const ELECTRODE = { TP9: "left ear", AF7: "left forehead", AF8: "right forehead", TP10: "right ear" };
@@ -382,7 +384,7 @@ function render(s) {
         chip.textContent = name;
         const sig = eegSignal && eegSignal[name];
         chip.title = `${name} (${ELECTRODE[name] || ""}): ${CONTACT[q] || q}` +
-          (sig ? `\nstd ${sig.std_uv} µV · mains ${sig.line_ratio}× · railed ${Math.round(sig.railed * 100)} %` : "");
+          (sig && sig.sd_uv !== null ? `\nsignal SD ${sig.sd_uv} µV (median of 250 ms epochs over 3 s)` : "");
         box.appendChild(chip);
       }
       card.appendChild(box);

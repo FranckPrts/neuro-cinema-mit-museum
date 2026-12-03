@@ -54,17 +54,60 @@ motion_dps = 15.0             # head moving above this: pause estimates for one 
 hold_s = 15.0                 # keep the last good estimate this long, then report unknown
 
 [eeg]
-# Only used with source.kind = "muse_direct". Muse 2 EEG: five relative band powers on
-# /nc/eeg/delta, theta, alpha, beta, gamma while watching. On before the hardware soak run:
-# if the extra Bluetooth load hurts the IMU (gestures), set false (docs/layer-c-plan.md, step 2).
+# Only used with source.kind = "muse_direct". Muse 2 EEG on /nc/eeg/* while a headset is in use,
+# and the /eeg staff page. One set for every headset (all Muse 2): never per headset.
+# If the extra Bluetooth load hurts the IMU (gestures), set enabled = false.
 enabled = true                # subscribe to TP9, AF7, AF8, TP10 (256 Hz) for the whole connection
-window_s = 2.0                # each estimate looks at this much signal (at least 1 s)...
-send_rate_hz = 10.0           # ...and is redone and sent this often
-line_hz = 60.0                # mains frequency for the contact check: 60 (US) or 50 (Europe)
-# Electrode contact (status page; only "good" electrodes go into the bands). Placeholders until tuned:
-contact_min_std_uv = 0.5      # flatter than this = off
-contact_max_std_uv = 250.0    # swinging more than this = off (floating electrode)
-contact_max_line_ratio = 1.0  # mains power above this x the 1-45 Hz power = poor
+aux = false                   # also send the right AUX input on /nc/eeg/aux
+send_raw = true               # each electrode's signal on /nc/eeg/tp9 ... (at 256 / raw_decimate Hz); false = none
+raw_filter = "bandpass"       # "bandpass" (band_lo_hz..band_hi_hz, centred on 0) or "none" (true raw, ~800 uV offset)
+band_lo_hz = 1.0              # band-pass low edge: raise to calm slow drift on the traces
+band_hi_hz = 45.0             # band-pass high edge: keep below the 60 Hz mains
+raw_decimate = 4              # OSC signal rate: 4 = 64 Hz (28 Hz low-pass first), 2 = 128 Hz, 1 = 256 Hz. The engine always uses 256 Hz
+psd_window_s = 2.0            # spectrum segment: longer = finer bins (0.5 Hz at 2 s), slower to react
+psd_span_s = 4.0              # spectrum and bands look at this much signal: longer = steadier, slower
+update_hz = 4.0               # quality and bands recomputed and sent this often
+plot_window_s = 3.0           # /eeg page sweep length
+line_hz = 60.0                # mains frequency marked on the /eeg spectrum: 60 (US) or 50 (Europe)
+motion_dps = 15.0             # head turning faster than this: moving = 1 on /nc/eeg/status
+
+[eeg.bands]
+# Edges in Hz, [lo, hi). Names are fixed (OSC addresses); keep them in order without overlap.
+delta = [1.0, 4.0]
+theta = [4.0, 8.0]
+alpha = [8.0, 13.0]
+beta = [13.0, 30.0]
+gamma = [30.0, 44.0]
+
+[eeg.quality]
+# Verdict per electrode: median of 250 ms SDs (band-passed, uV) over window_s. From BrainWaves;
+# tune by watching the pooled SD on /eeg with several well-fitted visitors (README).
+epoch_s = 0.25                # SD epoch length
+window_s = 3.0                # epochs pooled with the median: longer = steadier, slower
+off_below_uv = 1.5            # below: off (flat). Raise if a lifted electrode is not shown off
+ok_from_uv = 15.0             # from here: ok, below: good. Raise if good contact shows ok
+bad_from_uv = 22.5            # from here: bad. Raise if good contact shows bad
+worsen_s = 0.5                # a worse verdict must hold this long: raise if it flickers
+improve_s = 1.0               # a better verdict must hold this long
+
+[eeg.blink]
+# Blinks on AF7 + AF8 (BrainWaves heuristic), sent on /nc/eeg/blink. Reported only.
+enabled = true                # false: nothing computed or sent
+learn_s = 2.0                 # thresholds and the quiet test look at this much signal
+warmup_s = 3.0                # signal needed after a reset before detecting
+blink_sd_factor = 6.0         # threshold = max(this x SD of the 1-10 Hz trace, ...: lower if blinks are missed
+raw_sd_factor = 3.0           # ... this x SD of the raw signal): raise if eye movements count as blinks
+quiet_muscle_ratio = 0.35     # learn only while muscle (>20 Hz) variance is below this x raw variance
+unstable_after_s = 0.75       # not quiet this long: stop detecting
+end_threshold_ratio = 0.4     # a blink ends below max(this x threshold, ...
+end_peak_ratio = 0.2          # ... this x its peak)
+min_s = 0.1                   # shortest accepted blink
+max_s = 0.4                   # longest accepted blink
+min_correlation = 0.8         # AF7/AF8 similarity needed: raise if jaw or eye movements count
+max_peak_ratio = 3.0          # AF7/AF8 peaks within this ratio
+max_muscle_ratio = 0.3        # muscle energy below this x blink energy: lower if jaw clenches count
+min_amplitude_ratio = 1.0     # raw peak-to-peak at least this x threshold (ours, not BrainWaves): raise if slow eye movements count
+refractory_s = 0.25           # ignore this long after each candidate
 
 [status_page]
 enabled = true                # staff page: engine state, calibrate / put down / re-centre; headsets with muse_direct

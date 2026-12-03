@@ -15,6 +15,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 RATE_WINDOW_S = 3.0
+# Arrival times kept per address, for the rate. At 128 Hz and above (EEG signal) this
+# covers less than RATE_WINDOW_S; the rate is then taken over what is kept.
+TIMES_KEPT = 256
+
+EEG_ELECTRODES = ("tp9", "af7", "af8", "tp10")
+EEG_BANDS = ("delta", "theta", "alpha", "beta", "gamma")
+EEG_VERDICTS = {0: "off", 1: "bad", 2: "ok", 3: "good"}
 
 # (address after the prefix, argument names, what it is). Argument names label
 # the values on the page; extra values are shown unlabelled.
@@ -30,8 +37,16 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
         ("/status/error", ["code", "message"], "after repeated stream failures"),
         ("/headset", ["label", "battery_pct", "minutes_left", "phase", "alert"], "2 Hz, muse_direct"),
         ("/heart", ["bpm", "quality", "age_s", "moving"], "2 Hz, muse_direct + heart_rate"),
-        *((f"/eeg/{band}", ["relative"], "10 Hz while watching, muse_direct + eeg; -1 = unknown")
-          for band in ("delta", "theta", "alpha", "beta", "gamma")),
+        *((f"/eeg/{el}", ["uV"], "64 Hz (eeg.raw_decimate), muse_direct + eeg, while a headset is in use")
+          for el in EEG_ELECTRODES),
+        ("/eeg/aux", ["uV"], "64 Hz, eeg.aux = true only"),
+        ("/eeg/quality", list(EEG_ELECTRODES), "4 Hz; 0 off, 1 bad, 2 ok, 3 good, -1 = no headset (or switched off on /eeg)"),
+        *((f"/eeg/bands/{el}", list(EEG_BANDS), "4 Hz, relative 0..1; -1 = unknown") for el in EEG_ELECTRODES),
+        *((f"/eeg/bands/{el}/db", list(EEG_BANDS), "4 Hz, absolute dB; -1 = unknown") for el in EEG_ELECTRODES),
+        ("/eeg/bands", list(EEG_BANDS), "4 Hz, relative, mean of ok/good electrodes; -1 = unknown"),
+        *((f"/eeg/{band}", ["relative"], "4 Hz, head average; -1 = unknown") for band in EEG_BANDS),
+        ("/eeg/blink", ["amplitude_uv"], "each detected blink, eeg.blink.enabled"),
+        ("/eeg/status", ["streaming", "rate_hz", "packet_age_ms", "good_count", "moving", "label"], "2 Hz"),
         ("/state", ["state"], "on change + every second"),
         ("/phase", ["phase"], "on change + every second"),
         ("/state/target", ["surface", "age_s"], "on change + every second; -1 = none / never selected"),
@@ -140,8 +155,25 @@ def health(suffix: str, args: tuple) -> dict | None:
         unknown(0, "heart rate")
         if _num(at(3)) == 1:
             issues.append((WARN, "head moving, paused", 3))
-    elif suffix.startswith("/eeg/"):
-        unknown(0, "EEG " + suffix.removeprefix("/eeg/"))
+    elif suffix == "/eeg/quality":
+        verdicts = [_num(at(i)) for i in range(len(EEG_ELECTRODES))]
+        if all(v == -1 for v in verdicts):
+            issues.append((BAD, "no headset", 0))
+        for i, v in enumerate(verdicts):
+            if v in (0, 1):
+                issues.append((WARN, f"{EEG_ELECTRODES[i].upper()} {EEG_VERDICTS[int(v)]}", i))
+            elif v == -1 and not all(x == -1 for x in verdicts):
+                issues.append((WARN, f"{EEG_ELECTRODES[i].upper()} not used (switched off on /eeg)", i))
+    elif suffix == "/eeg/status":
+        if _num(at(0)) == 0:
+            issues.append((BAD, "no EEG arriving", 0))
+        elif (_num(at(3)) or 0) < len(EEG_ELECTRODES):
+            issues.append((WARN, f"{int(_num(at(3)) or 0)} of {len(EEG_ELECTRODES)} electrodes ok", 3))
+        if _num(at(4)) == 1:
+            issues.append((WARN, "head moving", 4))
+    elif suffix.startswith("/eeg/bands") or suffix.removeprefix("/eeg/") in EEG_BANDS:
+        if a and all(_num(v) == -1 for v in a):
+            issues.append((WARN, "EEG " + suffix.removeprefix("/eeg/") + " unknown", 0))
     elif suffix == "/state":
         if at(0) == "disconnected":
             issues.append((BAD, "disconnected", 0))
@@ -168,7 +200,7 @@ class _Entry:
     count: int = 0
     last: tuple = ()
     last_t: float | None = None
-    times: deque = field(default_factory=lambda: deque(maxlen=256))
+    times: deque = field(default_factory=lambda: deque(maxlen=TIMES_KEPT))
 
 
 def _plain(v: object) -> object:
@@ -213,6 +245,9 @@ class OscWatch:
                 rows = []
                 for address, e in entries.items():
                     recent = [t for t in e.times if now - t <= RATE_WINDOW_S]
+                    window = RATE_WINDOW_S
+                    if len(recent) == TIMES_KEPT:  # faster than we keep: rate over what is kept
+                        window = max(now - recent[0], 1e-3)
                     suffix = address[len(self.prefix):] if address.startswith(self.prefix + "/") else address
                     rows.append({
                         "address": address,
@@ -222,7 +257,7 @@ class OscWatch:
                         "known": e.known,
                         "count": e.count,
                         "age_s": None if e.last_t is None else round(now - e.last_t, 2),
-                        "rate_hz": round(len(recent) / RATE_WINDOW_S, 1),
+                        "rate_hz": round(len(recent) / window, 1),
                         "health": health(suffix, e.last) if direction == OUT and e.count else None,
                     })
                 out[direction] = {"port": self.ports.get(direction, ""), "rows": rows}

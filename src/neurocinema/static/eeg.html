@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neurocinema EEG</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1d1b; --quiet: #6b6a66; --line: #dddbd5;
+    --ok: #1f7a4d; --ok-bg: #e3f3ea; --warn: #9a5b00; --bad: #a8261b; --accent: #2457c5; --flash: #fff3b0;
+    --v-good: #1f7a4d; --v-ok: #b8860b; --v-bad: #a8261b; --v-off: #9b9a95; --v-wait: #9b9a95;
+    --blink: rgba(36, 87, 197, .13); --erase: var(--card);
+    --c0: #2457c5; --c1: #c2410c; --c2: #7c3aed; --c3: #0f766e; --c4: #6b6a66;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --card: #20201f; --ink: #f1f0ec; --quiet: #a3a29d; --line: #3a3936;
+      --ok: #5cc98f; --ok-bg: #173526; --warn: #f0b54d; --bad: #f2786c; --accent: #7aa2ff; --flash: #4a4220;
+      --v-good: #5cc98f; --v-ok: #f0c94d; --v-bad: #f2786c; --v-off: #77766f; --v-wait: #77766f;
+      --blink: rgba(122, 162, 255, .16);
+      --c0: #7aa2ff; --c1: #fb923c; --c2: #b794f6; --c3: #4fd1c5; --c4: #a3a29d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px 16px 48px; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 8px; }
+  header h1 { font-size: 22px; margin: 0; }
+  header a { color: var(--accent); }
+  .stat { font-size: 14px; color: var(--quiet); white-space: nowrap; }
+  .stat b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--line); margin-right: 5px; }
+  .dot.on { background: var(--ok); }
+  .dot.off { background: var(--bad); }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--quiet); margin: 22px 0 8px;
+       display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  h2 .tools { text-transform: none; letter-spacing: 0; font-weight: 400; display: flex; gap: 6px; align-items: center; }
+  button { font: inherit; font-size: 13px; padding: 3px 10px; border-radius: 7px; border: 1px solid var(--line);
+           background: var(--card); color: var(--ink); cursor: pointer; }
+  button.on { border-color: var(--accent); color: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .el { display: grid; grid-template-columns: 52px 1fr 190px; gap: 10px; align-items: center;
+        border-bottom: 1px solid var(--line); padding: 6px 0; }
+  .el:last-child { border-bottom: none; }
+  .el .name { font-weight: 700; font-size: 14px; }
+  .el button.name { padding: 4px 6px; text-align: left; width: 100%; }
+  .el button.name:hover { border-color: var(--accent); }
+  .el.disabled canvas, .el.disabled .sd { opacity: .35; }
+  .el.disabled button.name { text-decoration: line-through; color: var(--quiet); }
+  .verdict.vx { color: var(--quiet); }
+  .el .name small { display: block; font-weight: 400; color: var(--quiet); font-size: 11px; }
+  .el canvas.trace { width: 100%; height: 90px; display: block; }
+  .side { font-size: 13px; }
+  .verdict { font-weight: 700; text-transform: uppercase; font-size: 12px; letter-spacing: .04em; }
+  .v3 { color: var(--v-good); } .v2 { color: var(--v-ok); } .v1 { color: var(--v-bad); }
+  .v0 { color: var(--v-off); } .v-1 { color: var(--v-wait); }
+  .side .sd { color: var(--quiet); font-variant-numeric: tabular-nums; }
+  .side canvas { display: block; width: 100%; }
+  .side canvas.meter { height: 14px; margin: 2px 0 4px; }
+  .side canvas.mini { height: 34px; }
+  canvas.spectrum { width: 100%; height: 260px; display: block; }
+  canvas.head { width: 100%; height: 150px; display: block; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--quiet); margin-top: 4px; }
+  .legend i { display: inline-block; width: 14px; height: 3px; vertical-align: 3px; margin-right: 5px; }
+  #conn { color: var(--bad); display: none; }
+  .small { color: var(--quiet); font-size: 13px; }
+  @media (max-width: 640px) {
+    .el { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>EEG</h1>
+    <span class="stat"><span id="dot" class="dot"></span><b id="label">no headset</b></span>
+    <span class="stat">rate <b id="rate">–</b> Hz</span>
+    <span class="stat">packet age <b id="age">–</b> ms</span>
+    <span class="stat">head <b id="moving">–</b></span>
+    <span class="stat" id="blinkstat">blinks last minute <b id="blinks">–</b></span>
+    <a href="/">Status page</a> <a href="/osc">OSC</a>
+  </header>
+  <p id="conn">Cannot reach the engine.</p>
+  <p class="small">Each electrode band-passed (1–45 Hz), mean removed, coloured by its verdict:
+    <span class="v3">good</span>, <span class="v2">ok</span>, <span class="v1">bad</span> (noisy),
+    <span class="v0">off</span> (flat). The verdict is the median of 250 ms standard deviations over 3 s,
+    marked on the small scale with the ok and bad thresholds. Blinks are shaded on AF7 and AF8.
+    Click an electrode's name to switch it off: it is left out of the head average, the blinks (AF7 and AF8)
+    and everything sent to TouchDesigner for it (quality reads −1) until clicked again or the headset changes.</p>
+
+  <h2>Signal <span class="tools"><button id="zin">−</button><span id="lane">lane = ±100 µV</span><button id="zout">+</button>
+    <button id="pause">pause</button></span></h2>
+  <div class="card" id="rows"></div>
+
+  <h2>Power spectrum <span class="tools small" id="why"></span></h2>
+  <div class="card">
+    <canvas class="spectrum" id="spectrum"></canvas>
+    <div class="legend" id="speclegend"></div>
+  </div>
+
+  <h2>Head average (ok and good electrodes not switched off) <span class="tools"><button id="relbtn" class="on">relative</button>
+    <button id="dbbtn">dB</button></span></h2>
+  <div class="card"><canvas class="head" id="head"></canvas></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const WHERE = { TP9: "left ear", AF7: "left forehead", AF8: "right forehead", TP10: "right ear", AUX: "aux" };
+const VERDICT = { "-1": "waiting", 0: "off", 1: "bad", 2: "ok", 3: "good" };
+const RANGES = [10, 25, 50, 100, 200, 400, 800];
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+let session = null, seq = -1, rangeIdx = 3, paused = false, showDb = false;
+let state = null, rate = 256, n = 768;          // n = samples per sweep
+let channels = [], rows = [];                   // rows: {name, trace, meter, mini, vals, seqs, ts}
+let recvSeq = 0, playhead = null, lastFrame = null;
+let failures = 0;
+
+function setupRows(chs, plotS, r) {
+  channels = chs; rate = r; n = Math.round(plotS * rate);
+  const box = $("rows");
+  box.innerHTML = "";
+  rows = chs.map((name) => {
+    const el = document.createElement("div");
+    el.className = "el";
+    const toggle = name !== "AUX";
+    const tag = toggle ? `button class="name" title="Click to switch ${name} off or on"` : `div class="name"`;
+    el.innerHTML = `<${tag}>${name}<small>${WHERE[name] || ""}</small></${tag.split(" ")[0]}>
+      <canvas class="trace"></canvas>
+      <div class="side"><span class="verdict v-1">waiting</span> <span class="sd"></span>
+        <canvas class="meter"></canvas><canvas class="mini"></canvas></div>`;
+    box.appendChild(el);
+    if (toggle) el.querySelector(".name").addEventListener("click", () => toggleElectrode(name));
+    return {
+      el, name, trace: el.querySelector(".trace"), meter: el.querySelector(".meter"), mini: el.querySelector(".mini"),
+      verdict: el.querySelector(".verdict"), sd: el.querySelector(".sd"),
+      vals: new Float32Array(n), seqs: new Float64Array(n).fill(-1), ts: new Float64Array(n),
+    };
+  });
+  recvSeq = 0; playhead = null;
+}
+
+function fit(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [ctx, canvas.clientWidth, canvas.clientHeight];
+}
+
+function ingest(data) {
+  const st = data.state || {};
+  if (data.restart || session !== data.session || !rows.length ||
+      (st.channels && st.channels.length !== channels.length)) {
+    session = data.session;
+    setupRows(st.channels || ["TP9", "AF7", "AF8", "TP10"], st.plot_window_s || 3, st.rate_hz || 256);
+  }
+  const k = data.t.length, first = data.seq - k;
+  for (let j = 0; j < k; j++) {
+    const s = first + j, slot = s % n;
+    for (let c = 0; c < rows.length; c++) {
+      rows[c].vals[slot] = data.x[c][j];
+      rows[c].seqs[slot] = s;
+      rows[c].ts[slot] = data.t[j];
+    }
+  }
+  recvSeq = data.seq;
+  seq = data.seq;
+  if (data.state && Object.keys(data.state).length) state = data.state;
+}
+
+async function poll() {
+  try {
+    const q = session === null ? "" : `?since=${seq}&session=${session}`;
+    const res = await fetch("/api/eeg" + q, { cache: "no-store" });
+    const data = await res.json();
+    if (!paused) ingest(data);
+    failures = 0;
+    $("conn").style.display = "none";
+  } catch (e) {
+    if (++failures > 3) $("conn").style.display = "block";
+  }
+  setTimeout(poll, 100);
+}
+
+function isDisabled(i) {
+  return !!(state && state.disabled && state.disabled[i]);
+}
+
+async function toggleElectrode(name) {
+  const i = channels.indexOf(name);
+  const enabled = isDisabled(i);  // switch a disabled one back on
+  try {
+    const res = await fetch("/api/eeg/electrode", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ electrode: name, enabled }),
+    });
+    const data = await res.json();
+    if (res.ok && state) state.disabled = data.disabled;  // until the next state arrives
+  } catch (e) { /* the poll shows the connection problem */ }
+}
+
+function verdictColour(v) {
+  return css({ 3: "--v-good", 2: "--v-ok", 1: "--v-bad", 0: "--v-off" }[v] || "--v-wait");
+}
+
+function drawTrace(row, i) {
+  const [ctx, w, h] = fit(row.trace);
+  ctx.clearRect(0, 0, w, h);
+  const range = RANGES[rangeIdx];
+  ctx.strokeStyle = css("--line"); ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+  if (playhead === null) return;
+  const head = Math.floor(playhead), gap = Math.round(0.08 * rate);
+  const lo = head - n + gap;  // older than this is erased
+  // Blink shading on the frontal electrodes.
+  if (state && state.blinks && (row.name === "AF7" || row.name === "AF8")) {
+    ctx.fillStyle = css("--blink");
+    for (let slot = 0; slot < n; slot++) {
+      const s = row.seqs[slot];
+      if (s <= lo || s > head) continue;
+      const t = row.ts[slot];
+      if (state.blinks.some((b) => t >= b[0] && t <= b[1])) ctx.fillRect(slot / n * w, 0, w / n + 0.5, h);
+    }
+  }
+  let sum = 0, count = 0;
+  for (let slot = 0; slot < n; slot++) {
+    const s = row.seqs[slot];
+    if (s > lo && s <= head) { sum += row.vals[slot]; count++; }
+  }
+  if (!count) return;
+  const mean = sum / count, scale = (h / 2) / range;
+  const v = state && state.verdict ? (i < state.verdict.length ? state.verdict[i] : -1) : -1;
+  ctx.strokeStyle = row.name === "AUX" ? css("--c4") : isDisabled(i) ? css("--quiet") : verdictColour(v);
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  let pen = false;
+  for (let slot = 0; slot < n; slot++) {
+    const s = row.seqs[slot];
+    if (s <= lo || s > head) { pen = false; continue; }
+    const x = slot / (n - 1) * w;
+    const y = Math.max(0, Math.min(h, h / 2 - (row.vals[slot] - mean) * scale));
+    if (pen) ctx.lineTo(x, y); else { ctx.moveTo(x, y); pen = true; }
+  }
+  ctx.stroke();
+  // The erase bar just ahead of the newest sample.
+  const xh = ((head % n) + 1) / n * w;
+  ctx.fillStyle = css("--quiet");
+  ctx.fillRect(xh, 0, 1.5, h);
+}
+
+function drawSide(row, i) {
+  if (!state || !state.verdict) return;
+  const isAux = i >= state.verdict.length;
+  const v = isAux ? -1 : state.verdict[i];
+  const off = isDisabled(i);
+  row.el.classList.toggle("disabled", off);
+  row.verdict.textContent = isAux ? "" : off ? `switched off (${VERDICT[v]})` : VERDICT[v];
+  row.verdict.className = "verdict " + (off ? "vx" : "v" + v);
+  const sd = isAux ? null : state.pooled_sd[i];
+  row.sd.textContent = sd === null || sd === undefined ? "" : `SD ${sd.toFixed(1)} µV`;
+  // SD scale with the off / ok / bad marks.
+  const th = state.thresholds;
+  {
+    const [ctx, w, h] = fit(row.meter);
+    ctx.clearRect(0, 0, w, h);
+    if (!isAux) {
+      const max = th.bad_from_uv * 2, x = (u) => Math.min(w - 2, Math.max(1, u / max * w));
+      ctx.fillStyle = css("--line"); ctx.fillRect(0, h / 2 - 1, w, 2);
+      ctx.fillStyle = css("--v-ok"); ctx.fillRect(x(th.ok_from_uv), 2, 2, h - 4);
+      ctx.fillStyle = css("--v-bad"); ctx.fillRect(x(th.bad_from_uv), 2, 2, h - 4);
+      ctx.fillStyle = css("--v-off"); ctx.fillRect(x(th.off_below_uv), 2, 2, h - 4);
+      if (sd !== null && sd !== undefined) {
+        ctx.fillStyle = verdictColour(v);
+        ctx.beginPath(); ctx.arc(x(sd), h / 2, 5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+  // Five relative band bars.
+  const [ctx, w, h] = fit(row.mini);
+  ctx.clearRect(0, 0, w, h);
+  const rel = !isAux && state.relative ? state.relative[i] : null;
+  const nb = state.bands.length, bw = w / nb;
+  ctx.font = "10px -apple-system, sans-serif"; ctx.textAlign = "center";
+  for (let b = 0; b < nb; b++) {
+    const val = rel && rel[b] !== null ? rel[b] : 0;
+    ctx.fillStyle = css("--line"); ctx.fillRect(b * bw + 3, 0, bw - 6, h - 11);
+    ctx.fillStyle = css("--accent");
+    const bh = Math.min(1, val) * (h - 11);
+    ctx.fillRect(b * bw + 3, h - 11 - bh, bw - 6, bh);
+    ctx.fillStyle = css("--quiet");
+    ctx.fillText(state.bands[b][0][0], b * bw + bw / 2, h - 1);
+  }
+}
+
+function drawSpectrum() {
+  const [ctx, w, h] = fit($("spectrum"));
+  ctx.clearRect(0, 0, w, h);
+  if (!state || !state.freqs || !state.psd_db) return;
+  const f = state.freqs, pad = { l: 40, r: 10, t: 22, b: 24 };
+  const fmin = 1, fmax = f[f.length - 1];
+  let lo = Infinity, hi = -Infinity;
+  state.psd_db.forEach((row) => row.forEach((v, k) => {
+    if (v !== null && f[k] >= fmin) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  }));
+  if (!isFinite(lo)) return;
+  lo = Math.floor(lo / 10) * 10; hi = Math.ceil(hi / 10) * 10;
+  const X = (hz) => pad.l + (hz - fmin) / (fmax - fmin) * (w - pad.l - pad.r);
+  const Y = (db) => pad.t + (hi - db) / Math.max(1, hi - lo) * (h - pad.t - pad.b);
+  // Bands shaded behind.
+  ctx.font = "11px -apple-system, sans-serif"; ctx.textAlign = "center";
+  state.bands.forEach(([name, a, b], i) => {
+    ctx.fillStyle = i % 2 ? "rgba(128,128,128,.06)" : "rgba(128,128,128,.13)";
+    ctx.fillRect(X(a), pad.t, X(b) - X(a), h - pad.t - pad.b);
+    ctx.fillStyle = css("--quiet");
+    ctx.fillText(name, (X(a) + X(b)) / 2, pad.t + 12);
+  });
+  // Axes.
+  ctx.strokeStyle = css("--line"); ctx.fillStyle = css("--quiet"); ctx.lineWidth = 1;
+  for (let db = lo; db <= hi; db += 10) {
+    ctx.beginPath(); ctx.moveTo(pad.l, Y(db)); ctx.lineTo(w - pad.r, Y(db)); ctx.stroke();
+    ctx.textAlign = "right"; ctx.fillText(`${db}`, pad.l - 4, Y(db) + 4);
+  }
+  ctx.textAlign = "center";
+  [1, 4, 8, 13, 20, 30, 44, 50, 60].filter((x) => x <= fmax).forEach((hz) => ctx.fillText(hz, X(hz), h - 6));
+  ctx.textAlign = "left"; ctx.fillText("dB µV²/Hz", 2, 12);
+  // Mains.
+  const line = state.line_hz;
+  if (line <= fmax) {
+    ctx.strokeStyle = css("--bad"); ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(X(line), pad.t); ctx.lineTo(X(line), h - pad.b); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = css("--bad"); ctx.textAlign = "right"; ctx.fillText(`mains ${line} Hz`, X(line) - 4, h - pad.b - 4);
+  }
+  state.psd_db.forEach((row, c) => {
+    if (isDisabled(c)) return;
+    ctx.strokeStyle = css(`--c${c}`); ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    let pen = false;
+    row.forEach((v, k) => {
+      if (v === null || f[k] < fmin) { pen = false; return; }
+      if (pen) ctx.lineTo(X(f[k]), Y(v)); else { ctx.moveTo(X(f[k]), Y(v)); pen = true; }
+    });
+    ctx.stroke();
+  });
+  const legend = $("speclegend");
+  const html = state.channels.slice(0, state.psd_db.length)
+    .map((name, c) => isDisabled(c) ? `<span><s>${name}</s></span>`
+      : `<span><i style="background:var(--c${c})"></i>${name}</span>`).join("");
+  if (legend.innerHTML !== html) legend.innerHTML = html;
+}
+
+function drawHead() {
+  const [ctx, w, h] = fit($("head"));
+  ctx.clearRect(0, 0, w, h);
+  if (!state || !state.bands) return;
+  const vals = showDb ? state.head_db : state.head;
+  const nb = state.bands.length, bw = Math.min(140, w / nb), x0 = (w - bw * nb) / 2;
+  let lo = 0, hi = 1;
+  if (showDb && vals) { lo = Math.floor(Math.min(...vals) / 10) * 10 - 10; hi = Math.ceil(Math.max(...vals) / 10) * 10; }
+  ctx.font = "12px -apple-system, sans-serif"; ctx.textAlign = "center";
+  for (let b = 0; b < nb; b++) {
+    const x = x0 + b * bw;
+    ctx.fillStyle = css("--line"); ctx.fillRect(x + 10, 6, bw - 20, h - 40);
+    ctx.fillStyle = css("--quiet");
+    ctx.fillText(`${state.bands[b][0]} ${state.bands[b][1]}–${state.bands[b][2]} Hz`, x + bw / 2, h - 18);
+    if (!vals) { ctx.fillText("unknown", x + bw / 2, h - 4); continue; }
+    const v = vals[b], frac = Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+    ctx.fillStyle = css("--accent");
+    ctx.fillRect(x + 10, 6 + (1 - frac) * (h - 40), bw - 20, frac * (h - 40));
+    ctx.fillStyle = css("--ink");
+    ctx.fillText(showDb ? `${v.toFixed(1)} dB` : v.toFixed(3), x + bw / 2, h - 4);
+  }
+}
+
+function drawHeader() {
+  if (!state || !state.status) return;
+  const s = state.status;
+  $("dot").className = "dot " + (s.streaming ? "on" : "off");
+  $("label").textContent = s.label ? `headset ${s.label}` : "no headset";
+  $("rate").textContent = s.rate_hz.toFixed(0);
+  $("age").textContent = s.packet_age_ms < 0 ? "–" : s.packet_age_ms;
+  $("moving").textContent = s.moving ? "moving" : "still";
+  $("blinkstat").style.display = state.blink_enabled ? "" : "none";
+  const frontalOff = isDisabled(channels.indexOf("AF7")) || isDisabled(channels.indexOf("AF8"));
+  if (frontalOff) $("blinks").textContent = "off (AF7/AF8 switched off)";
+  else if (state.blinks) {
+    const recent = state.blinks.filter((b) => state.now - b[0] <= 60);
+    $("blinks").textContent = recent.length;
+  }
+  $("why").textContent = state.why ? `(${state.why.replace("_", " ")})` : "";
+}
+
+function frame(ts) {
+  if (lastFrame !== null && !paused && rows.length) {
+    const dt = Math.min(0.1, (ts - lastFrame) / 1000);
+    const lag = Math.round(0.15 * rate);
+    if (playhead === null) { if (recvSeq > 0) playhead = recvSeq - lag; }
+    else {
+      playhead += dt * rate;
+      if (playhead > recvSeq) playhead = recvSeq;
+      if (recvSeq - playhead > 0.6 * rate) playhead = recvSeq - lag;  // fell behind: catch up
+    }
+  }
+  lastFrame = ts;
+  rows.forEach((row, i) => { drawTrace(row, i); drawSide(row, i); });
+  drawSpectrum(); drawHead(); drawHeader();
+  requestAnimationFrame(frame);
+}
+
+function setRange(d) {
+  rangeIdx = Math.max(0, Math.min(RANGES.length - 1, rangeIdx + d));
+  $("lane").textContent = `lane = ±${RANGES[rangeIdx]} µV`;
+}
+$("zin").onclick = () => setRange(-1);
+$("zout").onclick = () => setRange(1);
+$("pause").onclick = () => { paused = !paused; $("pause").classList.toggle("on", paused);
+                             if (!paused) { session = null; } };
+$("relbtn").onclick = () => { showDb = false; $("relbtn").classList.add("on"); $("dbbtn").classList.remove("on"); };
+$("dbbtn").onclick = () => { showDb = true; $("dbbtn").classList.add("on"); $("relbtn").classList.remove("on"); };
+setRange(0);
+poll();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

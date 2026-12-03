@@ -81,12 +81,13 @@ def test_eeg_chunks_decode_in_electrode_order():
         now[0] = 100.0 + (k + 1) * EEG_CHUNK / 256
         send_cycle(muse, counter=10 + k, cycle=k)
     assert len(got) == 3
-    t, data, lost = got[-1]
+    t, data, lost, aux = got[-1]
     assert t == pytest.approx(now[0])  # stamped by arrival
-    assert data.shape == (len(EEG_CHANNELS), EEG_CHUNK)  # AUX dropped
+    assert data.shape == (len(EEG_CHANNELS), EEG_CHUNK)  # AUX travels apart
     for row, electrode in enumerate(EEG_CHANNELS):
         expected = [UV_PER_COUNT * (v - 2048) for v in raw_for(electrode, 2)]
         assert list(data[row]) == pytest.approx(expected)
+    assert list(aux) == pytest.approx([UV_PER_COUNT * (v - 2048) for v in raw_for("AUX", 2)])
     assert [g[2] for g in got] == [0, 0, 0]
 
 
@@ -97,8 +98,8 @@ def test_a_lost_electrode_packet_arrives_as_a_row_of_zeros():
     send_cycle(muse, 1, 0)
     send_cycle(muse, 2, 1, skip=("TP9",))
     send_cycle(muse, 3, 2)
-    for t, data, lost in got:
-        cb(t, data, lost)
+    for t, data, lost, aux in got:
+        cb(t, data, lost, aux)
     chunks = worker.eeg_chunks()
     assert [c.zero_rows for c in chunks] == [(False,) * 4, (True, False, False, False), (False,) * 4]
     assert worker.stats.eeg_zero_rows == [1, 0, 0, 0]

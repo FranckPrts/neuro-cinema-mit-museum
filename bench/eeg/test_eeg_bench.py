@@ -4,6 +4,7 @@
 """
 
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -33,29 +34,32 @@ def test_protocol_covers_every_condition_in_order():
 
 
 def synthetic_session(folder: Path, seed: int = 0) -> None:
-    """Stand: floating electrodes with mains. Worn: EEG-like signal; eyes closed: more alpha;
-    TP9 a bit noisier with mains pickup (as a behind-the-ear electrode under hair)."""
+    """Stand: railed and floating electrodes. Worn: EEG-like signal; eyes closed: more alpha;
+    TP9 noisier (as a behind-the-ear electrode under hair)."""
     rng = np.random.default_rng(seed)
     eeg, events, imu = EegWriter(folder / "eeg.csv"), EventWriter(folder / "events.csv"), ImuWriter(folder / "imu.csv")
     t0 = 1000.0
     lengths = {"stand": 12, "put_on": 6, "open": 12, "closed": 12, "blinks": 8, "clench": 8, "look": 8,
                "watch": 12, "off": 12}
     start = t0
-    drift = np.zeros(4)
+    drift = np.zeros((4, 1))
     n_total = 0
     for name, secs in lengths.items():
         events.event(start, "phase", name)
         n = int(secs * EEG_RATE_HZ) // EEG_CHUNK * EEG_CHUNK
         t = (n_total + np.arange(n)) / EEG_RATE_HZ
         if name in protocol.NOT_WORN:
-            walk = drift[:, None] + np.cumsum(rng.normal(0, 100, (4, n)), axis=1)
-            x = np.clip(np.clip(walk, -700, 700) + 300 * np.sin(2 * np.pi * 60 * t), -1000, 1000)
-            drift = walk[:, -1].clip(-700, 700)
+            # TP9, AF7 railed (flat at full scale); AF8, TP10 floating, wandering widely.
+            from scipy.signal import lfilter
+
+            x, drift = lfilter([1.0], [1.0, -0.99], rng.normal(0, 60, (4, n)), axis=1, zi=drift)
+            x = np.clip(x, -1000, 999.5)
+            x[:2] = 999.5 - rng.uniform(0, 0.3, (2, n))
         else:
             alpha = 25.0 if name == "closed" else 10.0
             x = (15 * np.sin(2 * np.pi * 2 * t) + alpha * np.sin(2 * np.pi * 10 * t)
                  + 5 * np.sin(2 * np.pi * 20 * t)) + rng.normal(0, 4, (4, n))
-            x[0] += rng.normal(0, 10, n) + 30 * np.sin(2 * np.pi * 60 * t)  # TP9: under hair
+            x[0] += 25 * rng.normal(0, 1, n) + 30 * np.sin(2 * np.pi * 60 * t)  # TP9: under hair
         for i in range(0, n, EEG_CHUNK):
             eeg.chunk(t0 + (n_total + i + EEG_CHUNK - 1) / EEG_RATE_HZ, x[:, i:i + EEG_CHUNK], 0)
         n_total += n
@@ -70,8 +74,9 @@ def synthetic_session(folder: Path, seed: int = 0) -> None:
         imu.sample(S(t0 + k))
     for w in (eeg, events, imu):
         w.close()
-    write_meta(folder / "meta.json", {"eeg_config": {**vars(EegConfig()), "contact_max_line_ratio": 1.0},
-                                      "headset": "T", "headset_name": "Muse-TEST"})
+    saved = asdict(EegConfig())
+    saved["window_s"] = 2.0  # a key from an older engine: skipped
+    write_meta(folder / "meta.json", {"eeg_config": saved, "headset": "T", "headset_name": "Muse-TEST"})
 
 
 def test_recording_round_trips(tmp_path):
@@ -84,23 +89,24 @@ def test_recording_round_trips(tmp_path):
     assert s.gyro.shape == (10, 4)
 
 
-def test_analyser_finds_contact_bands_and_a_looser_threshold(tmp_path):
+def test_analyser_finds_verdicts_bands_and_a_looser_threshold(tmp_path):
     synthetic_session(tmp_path)
     s = load_session(tmp_path)
     cfg = analyse.session_config(s, [])
     stats = {p.name: p for p in analyse.phase_stats(s, analyse.replay(s, cfg), cfg)}
-    # On the stand: never good (off, or poor from mains pickup); either way left out.
+    # On the stand: a floating electrode is never good (BrainWaves' method calls it bad).
     assert all(e.good == 0.0 for e in stats["stand"].electrodes.values())
-    # Worn: the forehead and right ear are good; TP9's mains pickup makes it poor as configured.
-    for name in ("open", "closed", "watch"):
+    # Worn: the forehead is good; TP9's extra noise makes it bad as configured.
+    for name in ("open", "watch"):
         assert stats[name].electrodes["AF7"].good == pytest.approx(1.0)
-    for name in ("open", "watch"):  # (eyes closed, the stronger alpha drowns the mains a bit)
-        assert stats[name].electrodes["TP9"].poor > 0.9
+    for name in ("open", "closed", "watch"):
+        assert stats[name].electrodes["TP9"].good == 0.0
     # Eyes closed: alpha up.
     assert stats["closed"].bands_med["alpha"] > 1.5 * stats["open"].bands_med["alpha"]
     # The suggestion lets TP9 in while worn, and still catches the stand.
     new, notes = analyse.suggest(list(stats.values()), cfg)
-    assert new.contact_max_line_ratio > cfg.contact_max_line_ratio
+    assert new.quality.ok_from_uv > cfg.quality.ok_from_uv
+    assert new.quality.bad_from_uv == pytest.approx(1.5 * new.quality.ok_from_uv, abs=0.5)
     assert not any(n.startswith("WARNING") for n in notes)
     again = {p.name: p for p in analyse.phase_stats(s, analyse.replay(s, new), new)}
     assert again["open"].electrodes["TP9"].good == pytest.approx(1.0)
@@ -110,15 +116,16 @@ def test_analyser_finds_contact_bands_and_a_looser_threshold(tmp_path):
 def test_set_overrides_a_threshold(tmp_path):
     synthetic_session(tmp_path)
     s = load_session(tmp_path)
-    cfg = analyse.session_config(s, ["contact_max_line_ratio=5", "contact_max_std_uv=300"])
-    assert (cfg.contact_max_line_ratio, cfg.contact_max_std_uv) == (5.0, 300.0)
-    with pytest.raises(SystemExit):
-        analyse.session_config(s, ["nonsense=1"])
+    cfg = analyse.session_config(s, ["quality.ok_from_uv=20", "quality.bad_from_uv=30.5", "blink.enabled=false"])
+    assert (cfg.quality.ok_from_uv, cfg.quality.bad_from_uv, cfg.blink.enabled) == (20.0, 30.5, False)
+    for bad in ("nonsense=1", "quality=1", "quality.ok_from_uv=high"):
+        with pytest.raises(SystemExit):
+            analyse.session_config(s, [bad])
 
 
 def test_main_prints_a_report(tmp_path, capsys):
     synthetic_session(tmp_path)
     assert analyse.main([str(tmp_path), "--json", str(tmp_path / "out.json")]) == 0
     out = capsys.readouterr().out
-    assert "== suggestion" in out and "alpha eyes closed / open" in out
+    assert "== suggestion" in out and "alpha eyes closed / open" in out and "== blinks" in out
     assert (tmp_path / "out.json").exists()

@@ -1,8 +1,9 @@
-"""EEG band powers (Layer C): band maths, window rules, contact, the EEG stream, engine output."""
+"""EEG (Layer C): filter, spectrum and bands, quality verdict, blinks, the EEG stream, engine output."""
 
 import numpy as np
 import pytest
 from helpers import RecordingOutput
+from scipy import signal
 
 from neurocinema.app import App
 from neurocinema.ble import (
@@ -10,279 +11,368 @@ from neurocinema.ble import (
     EEG_QUEUE_CHUNKS,
     EEG_RATE_HZ,
     BleWorker,
+    EegChunk,
     FakeDriver,
-    zero_rows,
 )
 from neurocinema.config import Config, ConfigError, EegConfig, HeadsetsConfig
 from neurocinema.eeg import (
-    BAND_NAMES,
+    AF7,
+    AF8,
+    BAD,
     CHANNELS,
     GOOD,
     OFF,
-    POOR,
-    WAITING,
-    EegBands,
-    relative_band_powers,
-    welch,
+    OK,
+    OSC_NAMES,
+    UNKNOWN,
+    EegFeed,
+    EegProcessor,
+    Signal,
 )
-from neurocinema.engine import Phase as FilmPhase
 from neurocinema.headsets import HeadsetManager, Phase
 
 RATE = EEG_RATE_HZ
-WINDOW = int(EegConfig().window_s * RATE)  # 512 samples
-CHUNKS_PER_WINDOW = -(-WINDOW // EEG_CHUNK)  # 43 chunks of 12 cover a 512-sample window
-
-
-def sines(freqs_amps, n, start=0, n_ch=4, noise=1.0, seed=0):
-    """(n_ch, n) microvolts: sum of sines (freq Hz, amplitude uV) plus white noise."""
-    rng = np.random.default_rng(seed)
-    t = (start + np.arange(n)) / RATE
-    x = sum(a * np.sin(2 * np.pi * f * t) for f, a in freqs_amps)
-    return np.broadcast_to(x, (n_ch, n)) + rng.normal(0.0, noise, (n_ch, n))
-
-
-def feed(bands, x, t0=100.0, start_sample=0, lost=0):
-    """Feed (4, n) samples as 12-sample chunks, stamped as if sample 0 of the
-    stream arrived at t0 (x starts at `start_sample`); `lost` flags the first
-    chunk as following lost ones. Returns the last chunk's time."""
-    t = t0
-    for i in range(0, x.shape[1] - EEG_CHUNK + 1, EEG_CHUNK):
-        t = t0 + (start_sample + i + EEG_CHUNK - 1) / RATE
-        bands.add(t, x[:, i:i + EEG_CHUNK], lost if i == 0 else 0)
-    return t
+BANDS = ("delta", "theta", "alpha", "beta", "gamma")
+OFFSET_UV = 800.0  # what a worn Muse 2 reads before any filter
 
 
 def band(name):
-    return BAND_NAMES.index(name)
+    return BANDS.index(name)
 
 
-# --- band maths -----------------------------------------------------------------------------
+def noise(sd, n, lo=2.0, hi=40.0, n_ch=4, seed=0):
+    """(n_ch, n) band-limited noise with standard deviation `sd` microvolts."""
+    rng = np.random.default_rng(seed)
+    sos = signal.butter(4, [lo, hi], btype="bandpass", fs=RATE, output="sos")
+    x = signal.sosfiltfilt(sos, rng.normal(0.0, 1.0, (n_ch, n + 512)), axis=1)[:, 256:-256]
+    return x / x.std(axis=1, keepdims=True) * sd
 
 
-@pytest.mark.parametrize("freq,name", [(2.0, "delta"), (6.0, "theta"), (10.0, "alpha"),
-                                       (20.0, "beta"), (38.0, "gamma")])
+def sine(freq, amp, n, start=0):
+    return amp * np.sin(2 * np.pi * freq * (start + np.arange(n)) / RATE)
+
+
+class Feeder:
+    """Feeds (4, n) microvolts to a processor in 12-sample chunks, one stream
+    clock: sample i arrives at t0 + i / RATE."""
+
+    def __init__(self, proc, t0=100.0):
+        self.proc = proc
+        self.t0 = t0
+        self.i = 0
+        self.out_t, self.out = [], []
+        self.trace = []  # (time, pooled SDs, verdicts) after each chunk
+        self.blinks = []
+
+    @property
+    def t(self):
+        return self.t0 + (self.i - 1) / RATE
+
+    def feed(self, x, lost=0, aux=None):
+        for k in range(0, x.shape[1] - EEG_CHUNK + 1, EEG_CHUNK):
+            self.i += EEG_CHUNK
+            a = None if aux is None else aux[k:k + EEG_CHUNK]
+            chunk = EegChunk("A", self.t, x[:, k:k + EEG_CHUNK], (False,) * 4, lost if k == 0 else 0, a)
+            sig = self.proc.add([chunk])
+            self.out_t.append(sig.t)
+            self.out.append(sig.data)
+            q = self.proc.quality
+            self.trace.append((self.t, q.pooled.copy(), tuple(q.verdict)))
+            self.blinks += self.proc.blinks()
+        return self
+
+    def signal(self):
+        return np.concatenate(self.out_t), np.hstack(self.out)
+
+    def state(self):
+        return self.proc.update(self.t)
+
+
+def processor(**changes):
+    """A processor whose signal output is every sample (raw_decimate 1), unless changed."""
+    cfg = EegConfig()
+    cfg.raw_decimate = 1
+    for k, v in changes.items():
+        setattr(cfg, k, v)
+    return EegProcessor(cfg)
+
+
+# --- band-pass, spectrum, bands -------------------------------------------------------------
+
+
+def test_a_10_hz_sine_lands_in_alpha_and_the_spectrum_peaks_at_10_hz():
+    f = Feeder(processor()).feed(OFFSET_UV + sine(10.0, 20.0, 6 * 256) + noise(1.0, 6 * 256))
+    st = f.state()
+    assert np.argmax(st.relative[0]) == band("alpha")
+    assert st.relative[0][band("alpha")] > 0.9
+    assert st.freqs[np.argmax(st.psd[0])] == 10.0
+    assert st.freqs[1] - st.freqs[0] == 0.5  # 2 s Welch segments
+    assert st.freqs[-1] == 64.0
+
+
+@pytest.mark.parametrize("freq,name", [(2.0, "delta"), (6.0, "theta"), (10.0, "alpha"), (20.0, "beta"),
+                                       (38.0, "gamma")])
 def test_a_sine_lands_in_its_band(freq, name):
-    rel = relative_band_powers(sines([(freq, 20.0)], WINDOW, n_ch=1, noise=0.5))[0]
-    assert rel[band(name)] > 0.95
-    assert rel.sum() == pytest.approx(1.0)
+    st = Feeder(processor()).feed(OFFSET_UV + sine(freq, 15.0, 6 * 256) + noise(0.5, 6 * 256)).state()
+    assert all(np.argmax(st.relative[c]) == band(name) for c in range(4))
+    assert np.allclose(st.relative.sum(axis=1), 1.0)
 
 
-@pytest.mark.parametrize("freq,below,above", [(4.0, "delta", "theta"), (8.0, "theta", "alpha"),
-                                              (13.0, "alpha", "beta"), (30.0, "beta", "gamma")])
-def test_lower_band_edge_is_included_upper_excluded(freq, below, above):
-    # A sine on an edge lands mostly in the band that starts there (the Hann window
-    # spreads a little into the bin below).
-    rel = relative_band_powers(sines([(freq, 20.0)], WINDOW, n_ch=1, noise=0.0))[0]
-    assert rel[band(above)] > 0.75
-    assert rel[band(below)] < 0.25
+def test_band_power_is_bins_times_bin_width_in_uv2_and_db():
+    amp = 20.0
+    st = Feeder(processor()).feed(np.tile(sine(10.0, amp, 8 * 256), (4, 1))).state()
+    alpha = st.db[0][band("alpha")]
+    assert 10 ** (alpha / 10) == pytest.approx(amp ** 2 / 2, rel=0.05)  # a sine's power: A^2 / 2
 
 
-def test_shares_are_power_not_amplitude():
-    # Alpha at twice the amplitude of beta carries four times the power: 0.8 / 0.2.
-    rel = relative_band_powers(sines([(10.0, 20.0), (20.0, 10.0)], WINDOW, n_ch=1, noise=0.0))[0]
-    assert rel[band("alpha")] == pytest.approx(0.8, abs=0.01)
-    assert rel[band("beta")] == pytest.approx(0.2, abs=0.01)
+def test_the_band_pass_removes_dc_and_60_hz_while_the_spectrum_still_shows_mains():
+    n = 8 * 256
+    raw = OFFSET_UV + sine(60.0, 30.0, n) + sine(10.0, 10.0, n)
+    f = Feeder(processor()).feed(np.tile(raw, (4, 1)))
+    t, out = f.signal()
+    settled = out[:, 2 * 256:]
+    assert abs(settled.mean()) < 1.0  # no offset
+    spec = np.abs(np.fft.rfft(settled[0] * np.hanning(settled.shape[1])))
+    freqs = np.fft.rfftfreq(settled.shape[1], 1 / RATE)
+    at = lambda hz: spec[np.argmin(abs(freqs - hz))]  # noqa: E731
+    # 60 Hz came in 3x the 10 Hz; out it is at least 20 dB below what it was relative to 10 Hz.
+    assert 20 * np.log10(3 * at(10.0) / at(60.0)) >= 20.0
+    st = f.state()
+    psd = st.psd[0]
+    assert psd[st.freqs == 60.0][0] > 100 * psd[st.freqs == 50.0][0]  # the room's mains, visible
 
 
-@pytest.mark.parametrize("seed", range(3))
-def test_shares_sum_to_one_for_any_signal(seed):
-    x = np.random.default_rng(seed).normal(0, 20, (4, WINDOW)).cumsum(axis=1)  # brown noise
-    rel = relative_band_powers(x)
-    assert rel.sum(axis=1) == pytest.approx(np.ones(4))
-    assert (rel >= 0).all()
+def test_no_start_up_transient_from_the_offset():
+    f = Feeder(processor()).feed(OFFSET_UV + noise(5.0, 256))
+    _, out = f.signal()
+    assert np.abs(out).max() < 40.0  # not hundreds of microvolts ringing from 800 uV
 
 
-def test_mains_is_outside_the_bands():
-    # Strong 60 Hz (and 50 Hz) pickup does not move the shares.
-    for line in (50.0, 60.0):
-        rel = relative_band_powers(sines([(10.0, 10.0), (line, 100.0)], WINDOW, n_ch=1, noise=0.0))[0]
-        assert rel[band("alpha")] > 0.99
+def test_raw_filter_none_sends_true_microvolts():
+    x = OFFSET_UV + noise(5.0, 3 * 256)
+    f = Feeder(processor(raw_filter="none")).feed(x)
+    _, out = f.signal()
+    assert np.allclose(out, x[:, :out.shape[1]])
+    assert f.state().verdict == (GOOD,) * 4  # quality still on the band-passed signal
 
 
-def test_welch_density_integrates_to_the_signal_power():
-    x = sines([(10.0, 20.0)], WINDOW, n_ch=1, noise=0.0)
-    freqs, psd = welch(x, RATE, 256)
-    df = freqs[1] - freqs[0]
-    assert psd[0].sum() * df == pytest.approx(20.0 ** 2 / 2, rel=0.02)  # a sine's mean square
+@pytest.mark.parametrize("decimate", [1, 2, 4])
+def test_decimation_keeps_the_right_rate(decimate):
+    f = Feeder(processor(raw_decimate=decimate)).feed(OFFSET_UV + noise(5.0, 4 * 256))
+    t, out = f.signal()
+    assert out.shape[1] == -(-f.i // decimate)
+    assert np.allclose(np.diff(t), decimate / RATE)
 
 
-# --- window rules ---------------------------------------------------------------------------
+def test_decimating_to_64_hz_filters_what_would_alias():
+    n = 8 * 256
+    x = np.tile(sine(10.0, 10.0, n) + sine(40.0, 10.0, n), (4, 1))  # 40 Hz would fold onto 24 Hz
+    _, out = Feeder(processor(raw_decimate=4)).feed(x).signal()
+    y = out[0, 64:]
+    spec = np.abs(np.fft.rfft(y * np.hanning(len(y))))
+    freqs = np.fft.rfftfreq(len(y), 4 / RATE)
+    assert spec[np.argmin(abs(freqs - 24.0))] < 0.05 * spec[np.argmin(abs(freqs - 10.0))]
 
 
-def test_waits_for_a_full_window_counted_in_samples():
-    eb = EegBands(EegConfig())
-    x = sines([(10.0, 20.0)], WINDOW + EEG_CHUNK)
-    t = feed(eb, x[:, :(CHUNKS_PER_WINDOW - 1) * EEG_CHUNK])  # 504 samples
-    r = eb.update(t)
-    assert r.bands is None and r.why == "filling"
-    assert r.contact == (WAITING,) * 4
-    t = feed(eb, x[:, (CHUNKS_PER_WINDOW - 1) * EEG_CHUNK:CHUNKS_PER_WINDOW * EEG_CHUNK],
-             start_sample=(CHUNKS_PER_WINDOW - 1) * EEG_CHUNK)
-    r = eb.update(t)
-    assert r.why is None
-    assert r.bands[band("alpha")] > 0.95
-    assert sum(r.bands) == pytest.approx(1.0)
-    assert r.contact == (GOOD,) * 4 and r.used == (True,) * 4
+def test_aux_is_an_extra_row_when_on():
+    n = 2 * 256
+    f = Feeder(processor(aux=True)).feed(OFFSET_UV + noise(5.0, n), aux=OFFSET_UV + sine(10.0, 5.0, n))
+    _, out = f.signal()
+    assert out.shape[0] == 5
+    assert f.state().verdict.__len__() == 4  # quality and bands: the four electrodes only
 
 
-def test_window_length_is_a_setting():
-    eb = EegBands(EegConfig(window_s=1.0))
-    assert eb.n == 256
-    t = feed(eb, sines([(6.0, 20.0)], 22 * EEG_CHUNK))  # 264 samples
-    assert eb.update(t).bands[band("theta")] > 0.9
-
-
-def test_bands_average_the_usable_electrodes():
-    eb = EegBands(EegConfig())
-    x = np.vstack([sines([(10.0, 20.0)], WINDOW + 24, n_ch=2, seed=1),   # TP9, AF7: alpha
-                   sines([(20.0, 20.0)], WINDOW + 24, n_ch=2, seed=2)])  # AF8, TP10: beta
-    r = eb.update(feed(eb, x))
-    assert r.bands[band("alpha")] == pytest.approx(0.5, abs=0.03)
-    assert r.bands[band("beta")] == pytest.approx(0.5, abs=0.03)
-
-
-def test_a_lost_packet_leaves_that_electrode_out_until_it_leaves_the_window():
-    eb = EegBands(EegConfig())
-    x = np.vstack([sines([(10.0, 20.0)], 4 * WINDOW, n_ch=1, seed=1),   # TP9: alpha
-                   sines([(20.0, 20.0)], 4 * WINDOW, n_ch=3, seed=2)])  # others: beta
-    n0 = CHUNKS_PER_WINDOW * EEG_CHUNK
-    t = feed(eb, x[:, :n0])
-    assert eb.update(t).bands[band("alpha")] == pytest.approx(0.25, abs=0.03)
-    # TP9's packet lost once: muselsl hands over 12 exact zeros for it.
-    chunk = x[:, n0:n0 + EEG_CHUNK].copy()
-    chunk[0] = 0.0
-    assert zero_rows(chunk) == (True, False, False, False)
-    t += EEG_CHUNK / RATE
-    eb.add(t, chunk)
-    r = eb.update(t)
-    assert r.used == (False, True, True, True)
-    assert r.bands[band("beta")] > 0.95  # TP9's alpha is out of the average
-    assert r.contact[0] == GOOD  # a lost packet is not bad contact
-    # Still out while any of its 12 zeros are in the 512-sample window...
-    start = n0 + EEG_CHUNK
-    t = feed(eb, x[:, start:start + (CHUNKS_PER_WINDOW - 1) * EEG_CHUNK], start_sample=start)
-    assert eb.update(t).used[0] is False
-    # ...and back once they have left it.
-    start += (CHUNKS_PER_WINDOW - 1) * EEG_CHUNK
-    t = feed(eb, x[:, start:start + EEG_CHUNK], start_sample=start)
-    r = eb.update(t)
-    assert r.used == (True,) * 4
-    assert r.bands[band("alpha")] == pytest.approx(0.25, abs=0.03)
-
-
-def test_a_chunk_lost_on_all_electrodes_gives_unknown_until_a_full_window_follows():
-    eb = EegBands(EegConfig())
-    x = sines([(10.0, 20.0)], 4 * WINDOW)
-    n0 = CHUNKS_PER_WINDOW * EEG_CHUNK
-    t = feed(eb, x[:, :n0])
-    assert eb.update(t).bands is not None
-    # The chunk at n0 never arrived; the next one comes flagged.
-    start = n0 + EEG_CHUNK
-    t = feed(eb, x[:, start:start + EEG_CHUNK], start_sample=start, lost=1)
-    r = eb.update(t)
-    assert r.bands is None and r.why == "lost_chunk"
-    start += EEG_CHUNK
-    t = feed(eb, x[:, start:start + (CHUNKS_PER_WINDOW - 2) * EEG_CHUNK], start_sample=start)
-    assert eb.update(t).why == "lost_chunk"  # 42 chunks since the loss: 504 samples
-    start += (CHUNKS_PER_WINDOW - 2) * EEG_CHUNK
-    t = feed(eb, x[:, start:start + EEG_CHUNK], start_sample=start)
-    r = eb.update(t)  # 43 chunks: a full window after the hole
-    assert r.why is None and r.bands[band("alpha")] > 0.95
-
-
-def test_a_long_pause_in_arrival_counts_as_lost():
-    eb = EegBands(EegConfig())
-    x = sines([(10.0, 20.0)], 2 * WINDOW)
-    t = feed(eb, x[:, :CHUNKS_PER_WINDOW * EEG_CHUNK])
-    assert eb.update(t).bands is not None
-    eb.add(t + 1.5, x[:, :EEG_CHUNK])  # 1.5 s with nothing, then data again
-    assert eb.update(t + 1.5).why == "lost_chunk"
+def test_a_lost_chunk_restarts_the_spectrum():
+    f = Feeder(processor()).feed(OFFSET_UV + noise(5.0, 4 * 256))
+    assert f.state().relative is not None
+    f.feed(OFFSET_UV + noise(5.0, 120), lost=3)
+    st = f.state()
+    assert st.relative is None and st.why == "lost_chunk"
+    f.feed(OFFSET_UV + noise(5.0, 2 * 256))
+    assert f.state().relative is not None
 
 
 def test_unknown_when_eeg_stops_arriving():
-    eb = EegBands(EegConfig())
-    assert eb.update(0.0).why == "no_data"
-    t = feed(eb, sines([(10.0, 20.0)], WINDOW + 24))
-    assert eb.update(t + 0.5).bands is not None
-    r = eb.update(t + 1.5)
-    assert r.bands is None and r.why == "no_data"
-    assert r.contact == (WAITING,) * 4
+    f = Feeder(processor()).feed(OFFSET_UV + noise(5.0, 4 * 256))
+    st = f.proc.update(f.t + 2.0)
+    assert st.verdict == (UNKNOWN,) * 4 and st.relative is None and st.why == "no_data"
 
 
-def test_reset_forgets_the_window():
-    eb = EegBands(EegConfig())
-    t = feed(eb, sines([(10.0, 20.0)], WINDOW + 24))
-    eb.reset()
-    assert eb.update(t).why == "no_data"
+def test_reset_clears_everything():
+    f = Feeder(processor()).feed(OFFSET_UV + noise(5.0, 4 * 256))
+    f.proc.reset()
+    st = f.proc.update(f.t)
+    assert st.verdict == (UNKNOWN,) * 4 and st.relative is None
+    assert np.isnan(f.proc.quality.pooled).all()
 
 
-# --- contact ------------------------------------------------------------------------------
+def test_head_average_uses_ok_and_good_electrodes_only():
+    n = 6 * 256
+    x = OFFSET_UV + noise(5.0, n)
+    x[0] = OFFSET_UV  # TP9 flat: off
+    x[3] += sine(10.0, 30.0, n)  # TP10 strong alpha, still good? no: 21 uV SD -> ok
+    st = Feeder(processor()).feed(x).state()
+    assert st.verdict[0] == OFF and st.verdict[3] in (OK, GOOD)
+    assert st.head == pytest.approx(tuple(st.relative[1:].mean(axis=0)))
+    assert st.good_count == 3
 
 
-def test_flat_and_floating_electrodes_are_off():
-    eb = EegBands(EegConfig())
-    n = WINDOW + 24
-    rng = np.random.default_rng(5)
-    x = np.vstack([
-        np.full((1, n), 12.0),                                                   # TP9: flat (railed)
-        sines([(10.0, 20.0)], n, n_ch=1),                                        # AF7: good
-        np.clip(rng.normal(0, 150, (1, n)).cumsum(axis=1), -1000, 1000),         # AF8: floating
-        sines([(10.0, 20.0)], n, n_ch=1, seed=3),                                # TP10: good
-    ])
-    r = eb.update(feed(eb, x))
-    assert r.contact == (OFF, GOOD, OFF, GOOD)
-    assert r.used == (False, True, False, True)
-    assert r.bands[band("alpha")] > 0.95
+def test_a_switched_off_electrode_leaves_the_head_average_and_the_good_count():
+    n = 6 * 256
+    proc = processor()
+    proc.set_disabled((False, False, False, True))  # TP10 switched off on the page
+    x = OFFSET_UV + noise(5.0, n)
+    x[3] += sine(10.0, 30.0, n)
+    st = Feeder(proc).feed(x).state()
+    assert st.disabled == (False, False, False, True)
+    assert st.verdict[3] in (OK, GOOD)  # still worked out, for the page
+    assert st.head == pytest.approx(tuple(st.relative[:3].mean(axis=0)))
+    assert st.good_count == 3
 
 
-def test_a_railed_electrode_is_off_even_when_it_wiggles():
-    eb = EegBands(EegConfig())
-    n = WINDOW + 24
-    x = sines([(10.0, 20.0)], n)
-    x[0] = np.minimum(999.5, 990.0 + np.random.default_rng(2).normal(0, 6, n))  # pinned at full scale
-    assert eb.update(feed(eb, x)).contact == (OFF, GOOD, GOOD, GOOD)
+def test_no_blinks_while_a_frontal_electrode_is_switched_off():
+    proc = processor()
+    proc.set_disabled((False, True, False, False))  # AF7
+    assert Feeder(proc).feed(with_blink()).blinks == []
+    proc = processor()
+    proc.set_disabled((True, False, False, True))  # the ear electrodes do not matter to blinks
+    assert len(Feeder(proc).feed(with_blink()).blinks) == 1
 
 
-def test_strong_mains_pickup_is_poor_contact_and_left_out():
-    eb = EegBands(EegConfig())
-    n = WINDOW + 24
-    x = np.vstack([sines([(10.0, 10.0), (60.0, 40.0)], n, n_ch=1),  # line power 16x the EEG
-                   sines([(20.0, 10.0), (60.0, 2.0)], n, n_ch=3)])
-    r = eb.update(feed(eb, x))
-    assert r.contact == (POOR, GOOD, GOOD, GOOD)
-    assert r.bands[band("beta")] > 0.95
-    # In Europe the same 60 Hz is not mains.
-    eb50 = EegBands(EegConfig(line_hz=50.0))
-    assert eb50.update(feed(eb50, x)).contact[0] == GOOD
+# --- quality verdict ------------------------------------------------------------------------
 
 
-def test_no_good_electrode_gives_unknown():
-    eb = EegBands(EegConfig())
-    r = eb.update(feed(eb, np.zeros((4, WINDOW + 24)) + 5.0))
-    assert r.bands is None and r.why == "no_good_electrode"
-    assert r.contact == (OFF,) * 4
+def verdict_times(f, since):
+    return [(t, p, v) for t, p, v in f.trace if t > since]
 
 
-def test_blinks_and_jaw_clenches_are_not_filtered_out():
-    # They are part of the signal (layer-c-design-notes: a blink or clench may be
-    # used as an input), so they move delta / gamma instead of blanking the bands.
-    eb = EegBands(EegConfig())
-    n = CHUNKS_PER_WINDOW * EEG_CHUNK
-    base = sines([(10.0, 15.0), (20.0, 5.0)], n, noise=3.0)
-    calm = eb.update(feed(eb, base)).bands
-    t = np.arange(n) / RATE
-    blink = 150.0 * np.exp(-((t - 1.0) ** 2) / (2 * 0.08 ** 2))  # ~150 uV, a quarter second
-    x = base.copy()
-    x[1:3] += blink  # AF7, AF8 (forehead)
-    eb.reset()
-    r = eb.update(feed(eb, x))
-    assert r.contact == (GOOD,) * 4
-    assert r.bands[band("delta")] > calm[band("delta")] + 0.1
-    clench = np.random.default_rng(9).normal(0, 30, (4, n))  # muscle: broadband, mostly high
-    eb.reset()
-    r = eb.update(feed(eb, base + clench))
-    assert r.contact == (GOOD,) * 4
-    assert r.bands[band("gamma")] > calm[band("gamma")] + 0.2
+def test_flat_is_off_at_once():
+    f = Feeder(processor()).feed(OFFSET_UV + np.zeros((4, 256)))
+    assert f.state().verdict == (OFF,) * 4
+    # From good: off as soon as the pooled SD says so, no hold.
+    f = Feeder(processor()).feed(OFFSET_UV + noise(8.0, 4 * 256))
+    t_flat = f.t
+    f.feed(OFFSET_UV + np.zeros((4, 3 * 256)))
+    for t, pooled, verdict in verdict_times(f, t_flat):
+        assert (verdict[0] == OFF) == (pooled[0] < 1.5)
+
+
+@pytest.mark.parametrize("sd,expected", [(8.0, GOOD), (18.0, OK), (40.0, BAD)])
+def test_noise_level_sets_the_verdict(sd, expected):
+    st = Feeder(processor()).feed(OFFSET_UV + noise(sd, 5 * 256)).state()
+    assert st.verdict == (expected,) * 4
+    assert st.pooled_sd[0] == pytest.approx(sd, rel=0.15)
+
+
+def first_epoch(f, since, test):
+    """Time and index in f.trace of the first chunk after `since` where test(pooled, verdict)."""
+    for i, (t, pooled, verdict) in enumerate(f.trace):
+        if t > since and test(pooled[0], verdict[0]):
+            return t, i
+    raise AssertionError("never")
+
+
+def test_a_worse_verdict_must_hold_half_a_second():
+    f = Feeder(processor()).feed(OFFSET_UV + noise(8.0, 4 * 256))
+    t_switch = f.t
+    f.feed(OFFSET_UV + noise(40.0, 4 * 256, seed=1))
+    t_crossed, _ = first_epoch(f, t_switch, lambda p, v: p >= 22.5)
+    t_bad, _ = first_epoch(f, t_switch, lambda p, v: v == BAD)
+    assert t_bad - t_crossed == pytest.approx(0.25, abs=0.06)  # 2nd bad epoch: 0.5 s of bad epochs
+    for t, pooled, verdict in verdict_times(f, t_switch):
+        if t < t_bad:
+            assert verdict[0] == GOOD
+
+
+def test_recovery_takes_a_second():
+    f = Feeder(processor()).feed(OFFSET_UV + noise(40.0, 4 * 256))
+    assert f.state().verdict[0] == BAD
+    t_switch = f.t
+    f.feed(OFFSET_UV + noise(8.0, 4 * 256, seed=1))
+    t_crossed, _ = first_epoch(f, t_switch, lambda p, v: p < 15.0)
+    t_good, _ = first_epoch(f, t_switch, lambda p, v: v == GOOD)
+    assert t_good - t_crossed == pytest.approx(0.75, abs=0.06)  # 4th good epoch: 1 s of good epochs
+
+
+def test_one_blink_in_good_signal_does_not_change_the_verdict():
+    n = 5 * 256
+    x = OFFSET_UV + noise(8.0, n)
+    start = 3 * 256
+    x[:, start:start + 64] += 200.0 * np.sin(np.pi * np.arange(64) / 64) ** 2
+    f = Feeder(processor()).feed(x)
+    assert all(v == (GOOD,) * 4 for _, _, v in f.trace[5:])
+
+
+# --- blinks ---------------------------------------------------------------------------------
+
+
+def calm(n, seed=0):
+    """Good, quiet frontal signal: slow (1-12 Hz) EEG, little muscle."""
+    return OFFSET_UV + noise(6.0, n, lo=1.0, hi=12.0, seed=seed)
+
+
+def bump(amp, seconds):
+    k = int(seconds * RATE)
+    return amp * np.sin(np.pi * np.arange(k) / k) ** 2
+
+
+def with_blink(af7=150.0, af8=140.0, seconds=0.3, at_s=6.0, total_s=9.0, extra=None):
+    n = int(total_s * RATE)
+    x = calm(n)
+    i = int(at_s * RATE)
+    for row, amp in ((AF7, af7), (AF8, af8)):
+        b = bump(amp, seconds)
+        x[row, i:i + len(b)] += b
+    if extra is not None:
+        extra(x, i)
+    return x
+
+
+def test_a_blink_on_both_frontal_electrodes_is_detected_once_with_its_amplitude():
+    x = with_blink()
+    f = Feeder(processor()).feed(x)
+    assert len(f.blinks) == 1
+    b = f.blinks[0]
+    assert 6.0 <= b.t_start - f.t0 <= 6.3 and 0.1 <= b.t_end - b.t_start <= 0.4
+    # Amplitude: the larger raw peak-to-peak of AF7 / AF8 over the blink.
+    i0, i1 = (round((b.t_start - f.t0) * RATE), round((b.t_end - f.t0) * RATE))
+    expected = max(np.ptp(x[AF7, i0:i1 + 1]), np.ptp(x[AF8, i0:i1 + 1]))
+    assert b.amplitude_uv == pytest.approx(expected, rel=1e-6)
+    assert 60.0 < b.amplitude_uv < 170.0
+
+
+@pytest.mark.parametrize("case", ["one_electrode", "opposite_signs", "too_long", "muscle"])
+def test_what_is_not_a_blink(case):
+    if case == "one_electrode":
+        x = with_blink(af8=0.0)
+    elif case == "opposite_signs":
+        x = with_blink(af8=-140.0)
+    elif case == "too_long":
+        x = with_blink(seconds=0.6)
+    else:
+        def burst(x, i):
+            k = int(0.3 * RATE)
+            x[[AF7, AF8], i:i + k] += 150.0 * np.sin(2 * np.pi * 30.0 * np.arange(k) / RATE)
+        x = with_blink(af7=0.0, af8=0.0, extra=burst)
+    f = Feeder(processor()).feed(x)
+    assert f.blinks == []
+
+
+def test_no_blinks_while_an_electrode_is_off():
+    x = with_blink()
+    x[AF8] = OFFSET_UV  # AF8 not touching
+    x[AF8, int(6.0 * RATE):int(6.3 * RATE)] += bump(140.0, 0.3)[:int(0.3 * RATE)]
+    f = Feeder(processor()).feed(x)
+    assert f.blinks == []
+
+
+def test_blink_detection_can_be_switched_off():
+    cfg = EegConfig()
+    cfg.blink.enabled = False
+    proc = EegProcessor(cfg)
+    assert proc.blink is None
+    f = Feeder(proc).feed(with_blink())
+    assert f.blinks == []
 
 
 # --- config -------------------------------------------------------------------------------
@@ -292,11 +382,20 @@ def test_eeg_is_on_by_default():
     assert Config().eeg.enabled is True
 
 
-@pytest.mark.parametrize("field,value", [("window_s", 0.5), ("send_rate_hz", 0.0), ("line_hz", 55.0),
-                                         ("contact_min_std_uv", 300.0), ("contact_max_line_ratio", 0.0)])
-def test_eeg_config_is_checked(field, value):
+@pytest.mark.parametrize("path,value", [
+    ("raw_filter", "notch"), ("raw_decimate", 3), ("band_hi_hz", 130.0), ("band_lo_hz", 50.0),
+    ("psd_window_s", 5.0), ("update_hz", 0.0), ("line_hz", 55.0),
+    ("quality.ok_from_uv", 30.0), ("quality.off_below_uv", 20.0), ("quality.epoch_s", 4.0),
+    ("bands.alpha", [7.0, 13.0]), ("bands.gamma", [30.0, 200.0]), ("bands.beta", [13.0]),
+    ("blink.min_s", 0.5), ("blink.min_correlation", 1.5),
+])
+def test_eeg_config_is_checked(path, value):
     cfg = Config()
-    setattr(cfg.eeg, field, value)
+    obj = cfg.eeg
+    *parents, name = path.split(".")
+    for p in parents:
+        obj = getattr(obj, p)
+    setattr(obj, name, value)
     with pytest.raises(ConfigError):
         cfg.validate()
 
@@ -311,6 +410,41 @@ def test_installation_toml_mirrors_the_eeg_defaults():
     section = tomllib.loads(path.read_text())["eeg"]
     assert set(section) == {f.name for f in fields(EegConfig)}
     assert load_config([path]).eeg == EegConfig()
+
+
+def test_band_edges_can_be_set_from_toml(tmp_path):
+    from neurocinema.config import load_config
+
+    p = tmp_path / "x.toml"
+    p.write_text("[eeg.bands]\nalpha = [8, 12]\nbeta = [12.0, 30.0]\n")
+    cfg = load_config([p], apply_room=False)
+    assert cfg.eeg.bands.alpha == [8.0, 12.0]
+    p.write_text('[eeg.bands]\nalpha = ["8", "12"]\n')
+    with pytest.raises(ConfigError):
+        load_config([p], apply_room=False)
+
+
+# --- the page feed --------------------------------------------------------------------------
+
+
+def test_feed_is_incremental_and_restarts_on_reset():
+    feed = EegFeed(EegConfig())
+    feed.push(Signal(np.arange(10) / RATE, np.ones((4, 10))))
+    first = feed.since(-1)
+    assert first["restart"] and first["seq"] == 10 and len(first["t"]) == 10
+    feed.push(Signal(np.arange(10, 15) / RATE, 2 * np.ones((4, 5))))
+    nxt = feed.since(10, first["session"])
+    assert not nxt["restart"] and len(nxt["t"]) == 5 and nxt["x"][0] == [2.0] * 5
+    feed.reset()
+    again = feed.since(15, first["session"])
+    assert again["restart"] and again["t"] == []
+
+
+def test_feed_keeps_only_the_plot_window_and_a_margin():
+    feed = EegFeed(EegConfig())
+    k = 20 * 256
+    feed.push(Signal(np.arange(k) / RATE, np.zeros((4, k))))
+    assert len(feed.since(0)["t"]) == feed.n == (3 + 2) * 256
 
 
 # --- EEG stream through the headset manager -----------------------------------------------
@@ -418,13 +552,27 @@ def test_stream_counts_are_logged_without_values(caplog):
     assert "eeg 21." in lines[0] and "0 lost" in lines[0]
 
 
+def test_fake_headset_gives_256_hz_on_four_electrodes_and_aux():
+    clock, driver, worker, manager = harness()
+    manager.submit("select", "A")
+    run(clock, worker, manager, 3.0)
+    got = []
+    run(clock, worker, manager, 4.0, eeg=got)
+    samples = sum(c.data.shape[1] for c in got)
+    assert samples / 4.0 == pytest.approx(RATE, rel=0.02)
+    assert all(c.aux is not None and c.aux.shape == (EEG_CHUNK,) for c in got)
+    x = np.hstack([c.data for c in got])
+    assert 700.0 < x.mean() < 900.0  # a worn Muse 2's offset
+
+
 # --- engine output ------------------------------------------------------------------------
 
 
-def app_harness():
+def app_harness(**eeg):
     clock, driver, worker, manager = harness()
     cfg = Config()
-    cfg.eeg.enabled = True
+    for k, v in eeg.items():
+        setattr(cfg.eeg, k, v)
     out = RecordingOutput()
     app = App(cfg, manager, out)
     manager.submit("select", "A")
@@ -440,58 +588,146 @@ def run_app(clock, worker, app, seconds, dt=0.02):
         app.step()
 
 
-def eeg_messages(out):
-    return [(a, args) for _, a, args in out.messages if "/eeg/" in a]
+def eeg_messages(out, suffix=None):
+    return [args for _, a, args in out.messages if "/eeg/" in a and (suffix is None or a == "/nc/eeg" + suffix)]
 
 
-def test_nothing_is_sent_while_choosing():
+def test_signal_quality_bands_and_status_are_sent():
     clock, driver, worker, app, out = app_harness()
+    assert app.cfg.eeg.raw_decimate == 4  # 64 Hz on OSC by default
     run_app(clock, worker, app, 6.0)
-    assert app.engine.phase == FilmPhase.CHOOSING
-    assert eeg_messages(out) == []
-    # ...but contact is known, for the staff page.
-    status = app._page_status(clock.t)
-    assert status["eeg_contact"] == dict.fromkeys(CHANNELS, GOOD)
-    # The numbers behind each verdict, for tuning (tooltip on the staff page).
-    assert set(status["eeg_signal"]) == set(CHANNELS)
-    assert 1.0 < status["eeg_signal"]["AF7"]["std_uv"] < 100.0
-    assert status["eeg_signal"]["AF7"]["railed"] == 0.0
-
-
-def test_bands_are_sent_on_their_own_addresses_while_watching():
-    clock, driver, worker, app, out = app_harness()
-    run_app(clock, worker, app, 6.0)
-    app.handle_command("phase", ("watching",), clock.t)
+    assert len(out.last("/eeg/status")) == 6  # sent by the 2 Hz status block (paced by the wall clock)
     out.messages.clear()
     run_app(clock, worker, app, 2.0)
-    msgs = eeg_messages(out)
-    addresses = {a for a, _ in msgs}
-    assert addresses == {f"/nc/eeg/{b}" for b in BAND_NAMES}
-    per_band = {b: [args[0] for a, args in msgs if a == f"/nc/eeg/{b}"] for b in BAND_NAMES}
-    assert all(len(v) == pytest.approx(20, abs=2) for v in per_band.values())  # 10 Hz
-    for i in range(len(per_band["alpha"])):
-        shares = [per_band[b][i] for b in BAND_NAMES]
-        assert all(0.0 <= s <= 1.0 for s in shares)
-        assert sum(shares) == pytest.approx(1.0, abs=1e-3)
-    # The simulated headset's mix: delta largest, gamma smallest.
-    last = {b: per_band[b][-1] for b in BAND_NAMES}
-    assert max(last, key=last.get) == "delta" and min(last, key=last.get) == "gamma"
-    # Back to choosing: sending stops.
-    app.handle_command("phase", ("choosing",), clock.t)
+    for name in OSC_NAMES:
+        values = eeg_messages(out, f"/{name}")
+        assert len(values) == pytest.approx(2 * 64, rel=0.05)  # 64 Hz
+        assert all(len(v) == 1 and isinstance(v[0], float) for v in values)
+        assert abs(np.mean([v[0] for v in values])) < 20.0  # band-passed: no 800 uV offset
+        assert len(eeg_messages(out, f"/bands/{name}")) == pytest.approx(8, abs=1)  # 4 Hz
+        assert all(len(v) == 5 and 0 <= min(v) and max(v) <= 1 for v in eeg_messages(out, f"/bands/{name}"))
+        assert all(len(v) == 5 for v in eeg_messages(out, f"/bands/{name}/db"))
+    assert eeg_messages(out, "/aux") == []  # aux off by default
+    quality = eeg_messages(out, "/quality")
+    assert len(quality) == pytest.approx(8, abs=1)
+    assert quality[-1] == (GOOD,) * 4 and all(isinstance(v, int) for v in quality[-1])
+    head = eeg_messages(out, "/bands")[-1]
+    assert len(head) == 5 and sum(head) == pytest.approx(1.0, abs=1e-3)
+    assert [eeg_messages(out, f"/{b}")[-1][0] for b in BANDS] == list(head)
+    streaming, rate, age_ms, good, moving, label = app._eeg_status(clock.t)
+    assert streaming == 1 and rate == pytest.approx(256, rel=0.1) and 0 <= age_ms < 200
+    assert good == 4 and moving in (0, 1) and label == "A"
+
+
+def test_simulated_blinks_are_sent():
+    clock, driver, worker, app, out = app_harness()
+    run_app(clock, worker, app, 40.0, dt=0.05)
+    blinks = eeg_messages(out, "/blink")
+    assert len(blinks) >= 3
+    assert all(len(b) == 1 and 50.0 < b[0] < 260.0 for b in blinks)
+
+
+def test_blink_off_sends_no_blinks():
+    clock, driver, worker, manager = harness()
+    cfg = Config()
+    cfg.eeg.blink.enabled = False
+    out = RecordingOutput()
+    app = App(cfg, manager, out)
+    manager.submit("select", "A")
+    run_app(clock, worker, app, 30.0, dt=0.05)
+    assert eeg_messages(out, "/blink") == []
+
+
+@pytest.mark.parametrize("decimate,rate", [(1, 256), (2, 128)])
+def test_aux_and_decimation_shape_the_signal_addresses(decimate, rate):
+    clock, driver, worker, app, out = app_harness(aux=True, raw_decimate=decimate)
+    run_app(clock, worker, app, 4.0)
     out.messages.clear()
-    run_app(clock, worker, app, 1.0)
-    assert eeg_messages(out) == []
+    run_app(clock, worker, app, 2.0)
+    assert len(eeg_messages(out, "/aux")) == pytest.approx(2 * rate, rel=0.05)
+    assert len(eeg_messages(out, "/tp9")) == pytest.approx(2 * rate, rel=0.05)
 
 
-def test_headset_off_the_head_sends_unknown_and_shows_no_contact():
+def test_no_signal_without_a_headset_and_unknowns_instead():
+    clock, driver, worker, manager = harness()
+    out = RecordingOutput()
+    app = App(Config(), manager, out)
+    run_app(clock, worker, app, 2.0)  # nothing selected
+    assert all(eeg_messages(out, f"/{n}") == [] for n in OSC_NAMES)
+    assert eeg_messages(out, "/quality")[-1] == (UNKNOWN,) * 4
+    assert eeg_messages(out, "/bands")[-1] == (-1.0,) * 5
+    assert eeg_messages(out, "/status")[-1][0] == 0
+
+
+def test_headset_off_the_head_reads_off():
     clock, driver, worker, app, out = app_harness()
     run_app(clock, worker, app, 6.0)
-    app.handle_command("phase", ("watching",), clock.t)
     with driver.lock:
         driver.head.set_worn(False, clock.t)
     run_app(clock, worker, app, 3.0)
+    assert eeg_messages(out, "/quality")[-1] == (OFF,) * 4
     assert out.last("/eeg/alpha") == (-1.0,)
-    assert app._page_status(clock.t)["eeg_contact"] == dict.fromkeys(CHANNELS, OFF)
+    assert app._page_status(clock.t)["eeg_contact"] == dict.fromkeys(CHANNELS, "off")
+
+
+def test_staff_page_status_has_verdicts_and_pooled_sd():
+    clock, driver, worker, app, out = app_harness()
+    assert app._page_status(clock.t)["eeg_contact"] == dict.fromkeys(CHANNELS, "waiting")
+    run_app(clock, worker, app, 6.0)
+    status = app._page_status(clock.t)
+    assert status["eeg_contact"] == dict.fromkeys(CHANNELS, "good")
+    assert 1.5 < status["eeg_signal"]["AF7"]["sd_uv"] < 15.0
+
+
+def test_page_feed_gets_the_band_passed_signal_and_state():
+    clock, driver, worker, app, out = app_harness()
+    run_app(clock, worker, app, 6.0)
+    data = app.eeg_feed.since(-1)
+    assert len(data["x"]) == 4 and 1000 < len(data["t"]) <= app.eeg_feed.n
+    st = data["state"]
+    assert st["verdict"] == [GOOD] * 4 and st["status"]["label"] == "A"
+    assert len(st["psd_db"]) == 4 and len(st["freqs"]) == len(st["psd_db"][0])
+    assert st["bands"][2] == ["alpha", 8.0, 13.0]
+
+
+def test_feed_switches_electrodes_by_name():
+    feed = EegFeed(EegConfig())
+    assert feed.disabled() == (False,) * 4
+    assert feed.set_enabled("AF8", False) == (False, False, True, False)
+    assert feed.set_enabled("AF8", True) == (False,) * 4
+    with pytest.raises(ValueError):
+        feed.set_enabled("Fz", False)
+    feed.set_enabled("TP9", False)
+    feed.clear_disabled()
+    assert feed.disabled() == (False,) * 4
+
+
+def test_switched_off_electrode_is_left_out_of_what_is_sent():
+    clock, driver, worker, app, out = app_harness()
+    run_app(clock, worker, app, 6.0)
+    app.eeg_feed.set_enabled("AF8", False)
+    run_app(clock, worker, app, 0.1)
+    out.messages.clear()
+    run_app(clock, worker, app, 2.0)
+    assert eeg_messages(out, "/af8") == [] and eeg_messages(out, "/bands/af8") == []
+    assert eeg_messages(out, "/bands/af8/db") == []
+    assert len(eeg_messages(out, "/af7")) == pytest.approx(2 * 64, rel=0.05)
+    assert eeg_messages(out, "/quality")[-1] == (GOOD, GOOD, UNKNOWN, GOOD)  # -1: not used
+    r = app._eeg_state
+    assert r.head == pytest.approx(tuple(r.relative[[0, 1, 3]].mean(axis=0)))
+    assert app._eeg_status(clock.t)[3] == 3  # good_count
+    assert app._page_status(clock.t)["eeg_contact"]["AF8"] == "disabled"
+    assert app.eeg_feed.since(-1)["state"]["disabled"] == [False, False, True, False]
+    # Switched back on: sent again.
+    app.eeg_feed.set_enabled("AF8", True)
+    run_app(clock, worker, app, 1.0)
+    assert eeg_messages(out, "/quality")[-1] == (GOOD,) * 4
+    # A headset change clears what was switched off.
+    app.eeg_feed.set_enabled("TP9", False)
+    run_app(clock, worker, app, 0.1)
+    app._eeg_headset = None  # as if another headset came in
+    run_app(clock, worker, app, 0.1)
+    assert app.eeg_feed.disabled() == (False,) * 4 and app.eeg.disabled == (False,) * 4
 
 
 def test_eeg_needs_the_flag_and_a_headset_manager():
@@ -499,15 +735,9 @@ def test_eeg_needs_the_flag_and_a_headset_manager():
     off = Config()
     off.eeg.enabled = False
     app = App(off, manager, RecordingOutput())
-    assert app.eeg is None
+    assert app.eeg is None and app.eeg_feed is None
     assert app._page_status(clock.t)["eeg_contact"] is None
     cfg = Config()
-    cfg.eeg.enabled = True
     from neurocinema.sources.sim import SimSource
 
     assert App(cfg, SimSource(), RecordingOutput()).eeg is None  # no poll_eeg: nothing to read
-
-
-def test_contact_waits_before_the_first_window():
-    clock, driver, worker, app, out = app_harness()
-    assert app._page_status(clock.t)["eeg_contact"] == dict.fromkeys(CHANNELS, WAITING)

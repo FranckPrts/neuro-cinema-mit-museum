@@ -101,3 +101,31 @@ def test_eeg_bands_are_listed_before_they_arrive():
     for band in ("delta", "theta", "alpha", "beta", "gamma"):
         assert out[f"/nc/eeg/{band}"]["names"] == ["relative"]
         assert out[f"/nc/eeg/{band}"]["count"] == 0
+
+
+def test_eeg_addresses_are_listed_and_their_health_read():
+    from neurocinema.oscwatch import BAD, WARN, health
+
+    out = rows(OscWatch("/nc", clock=Clock()).snapshot(), OUT)
+    for address in ("/nc/eeg/tp9", "/nc/eeg/quality", "/nc/eeg/bands/af8", "/nc/eeg/bands/af8/db",
+                    "/nc/eeg/bands", "/nc/eeg/alpha", "/nc/eeg/blink", "/nc/eeg/status"):
+        assert address in out
+    assert out["/nc/eeg/quality"]["names"] == ["tp9", "af7", "af8", "tp10"]
+    assert health("/eeg/quality", (3, 3, 2, 3)) is None
+    assert health("/eeg/quality", (0, 3, 1, 3)) == {"level": WARN, "why": "TP9 off, AF8 bad", "args": [0, 2]}
+    assert health("/eeg/quality", (-1, -1, -1, -1))["level"] == BAD
+    assert health("/eeg/quality", (3, 3, -1, 3)) == {"level": WARN, "why": "AF8 not used (switched off on /eeg)",
+                                                    "args": [2]}
+    assert health("/eeg/status", (0, 0.0, -1, 0, 0, ""))["level"] == BAD
+    assert health("/eeg/status", (1, 256.0, 20, 3, 0, "A"))["why"] == "3 of 4 electrodes ok"
+    assert health("/eeg/bands/tp9", (-1.0,) * 5)["level"] == WARN
+    assert health("/eeg/tp9", (12.5,)) is None
+
+
+def test_rate_of_a_256_hz_address_is_right():
+    clock = Clock()
+    w = OscWatch("/nc", clock=clock)
+    for _ in range(3 * 256):
+        w.record(OUT, "/nc/eeg/tp9", (1.0,))
+        clock.t += 1 / 256
+    assert abs(rows(w.snapshot(), OUT)["/nc/eeg/tp9"]["rate_hz"] - 256.0) < 3.0

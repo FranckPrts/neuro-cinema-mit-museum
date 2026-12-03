@@ -3,15 +3,29 @@
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 
+import numpy as np
+
+from .ble import EEG_RATE_HZ
 from .camera import CameraRelay
 from .config import Config
-from .eeg import BAND_NAMES, CHANNELS, EegBands, EegReading
-from .engine import Engine, Output, Phase
+from .eeg import (
+    AUX,
+    CHANNELS,
+    OSC_NAMES,
+    STALE_S,
+    VERDICT_WORDS,
+    EegFeed,
+    EegProcessor,
+    EegState,
+)
+from .engine import Engine, Output
 from .heartrate import HeartRate, HeartReading
 from .osc import OscCommandServer
 from .setups import SelectionSetup
@@ -21,9 +35,18 @@ from .supervisor import MuseStreamSupervisor
 log = logging.getLogger(__name__)
 
 LOOP_HZ = 200.0
+# The EEG rate on /nc/eeg/status is measured over this much arrival time.
+EEG_RATE_WINDOW_S = 2.0
 
 # Engine commands the status page may send (see Engine.command).
 PAGE_COMMANDS = ("recalibrate", "idle", "reset")
+
+
+def _values(row, n: int, digits: int) -> list[float]:
+    """n floats for OSC, -1 for unknown (None or not finite)."""
+    if row is None:
+        return [-1.0] * n
+    return [round(float(v), digits) if math.isfinite(v) else -1.0 for v in row]
 
 
 class PageLink:
@@ -89,14 +112,22 @@ class App:
             self.heart = HeartRate(cfg.heart_rate)
         self._heart_headset: str | None = None
         self._heart_reading: HeartReading | None = None
-        # EEG band powers (muse_direct only: the source has poll_eeg). Sent on
-        # /nc/eeg/<band> while watching; never logged or written anywhere.
-        self.eeg: EegBands | None = None
+        # EEG (muse_direct only: the source has poll_eeg): signal, quality,
+        # bands and blinks on /nc/eeg/*, and the /eeg page. Never logged or
+        # written anywhere.
+        self.eeg: EegProcessor | None = None
+        self.eeg_feed: EegFeed | None = None
         if cfg.eeg.enabled and hasattr(source, "poll_eeg"):
-            self.eeg = EegBands(cfg.eeg)
+            self.eeg = EegProcessor(cfg.eeg)
+            self.eeg_feed = EegFeed(cfg.eeg)
         self._eeg_headset: str | None = None
-        self._eeg_reading: EegReading | None = None
+        self._eeg_state: EegState | None = None
         self._next_eeg: float | None = None
+        self._eeg_last_arrival: float | None = None
+        self._eeg_arrivals: deque[tuple[float, int]] = deque()  # (arrival, samples), last EEG_RATE_WINDOW_S
+        self._eeg_blinks: deque[tuple[float, float, float]] = deque()  # (start, end, amplitude), last minute
+        names = OSC_NAMES + ((AUX.lower(),) if cfg.eeg.aux else ())
+        self._eeg_addresses = [f"{self.p}/eeg/{n}" for n in names]
 
     def run(self) -> None:
         log.info("engine running (source=%s)", self.cfg.source.kind)
@@ -149,9 +180,9 @@ class App:
 
         `pulse`: "worn", "not_worn", "waiting" (not enough signal yet), or None
         when there is no PPG. Only this word goes to the page, never the heart rate.
-        `eeg_contact`: {"TP9": "good" | "poor" | "off" | "waiting", ...} per
-        electrode, or None when EEG is off; `eeg_signal` the numbers behind it
-        (std, mains ratio, railed share), for tuning. Never the band powers.
+        `eeg_contact`: {"TP9": "good" | "ok" | "bad" | "off" | "waiting", ...}
+        per electrode, or None when EEG is off; `eeg_signal` the pooled SD
+        behind each verdict, in microvolts, for tuning. The rest is on /eeg.
         """
         status = self.engine.status(now)
         pulse = None
@@ -161,11 +192,13 @@ class App:
         status["pulse"] = pulse
         eeg_contact = eeg_signal = None
         if self.eeg is not None:
-            r = self._eeg_reading
-            eeg_contact = dict(zip(CHANNELS, r.contact if r is not None else ("waiting",) * len(CHANNELS)))
-            if r is not None and r.std_uv:  # what each verdict was made from, for tuning
-                eeg_signal = {c: {"std_uv": round(r.std_uv[i], 1), "line_ratio": round(r.line_ratio[i], 2),
-                                  "railed": round(r.railed[i], 2)} for i, c in enumerate(CHANNELS)}
+            r = self._eeg_state
+            verdict = r.verdict if r is not None else (-1,) * len(CHANNELS)
+            disabled = r.disabled if r is not None else (False,) * len(CHANNELS)
+            eeg_contact = {c: "disabled" if off else VERDICT_WORDS[v] for c, v, off in zip(CHANNELS, verdict, disabled)}
+            if r is not None:
+                eeg_signal = {c: {"sd_uv": None if math.isnan(sd) else round(sd, 1)}
+                              for c, sd in zip(CHANNELS, r.pooled_sd)}
         status["eeg_contact"] = eeg_contact
         status["eeg_signal"] = eeg_signal
         return status
@@ -181,24 +214,129 @@ class App:
         self._heart_reading = self.heart.update(now)
 
     def _step_eeg(self, now: float, connected: bool) -> None:
+        cfg = self.cfg.eeg
         headset = self.source.headset_id() if connected else None
         if headset != self._eeg_headset:
             self._eeg_headset = headset
             self.eeg.reset()  # never mix two heads (or a gap) in one window
-        for c in self.source.poll_eeg():
-            self.eeg.add(c.t, c.data, c.lost_before)
+            self.eeg_feed.reset()
+            self.eeg_feed.clear_disabled()  # electrodes switched off were for the last headset / wearer
+            self._eeg_arrivals.clear()
+            self._eeg_last_arrival = None
+        disabled = self.eeg_feed.disabled()
+        if disabled != self.eeg.disabled:
+            for c, now_off, was_off in zip(CHANNELS, disabled, self.eeg.disabled):
+                if now_off != was_off:
+                    log.info("EEG %s switched %s on the /eeg page", c, "off" if now_off else "on")
+            self.eeg.set_disabled(disabled)
+        chunks = self.source.poll_eeg()
+        if chunks:
+            self._eeg_last_arrival = now
+            self._eeg_arrivals.append((now, sum(c.data.shape[1] for c in chunks)))
+        while self._eeg_arrivals and now - self._eeg_arrivals[0][0] > EEG_RATE_WINDOW_S:
+            self._eeg_arrivals.popleft()
+        sig = self.eeg.add(chunks)
+        if sig is not None:
+            if self.eeg.last_filtered is not None:
+                self.eeg_feed.push(self.eeg.last_filtered)
+            if cfg.send_raw:  # every sample, in time order: TD sees bursts at the loop rate
+                send = self.out.send
+                rows = [r for r in range(sig.data.shape[0]) if r >= len(CHANNELS) or not disabled[r]]
+                addresses = [self._eeg_addresses[r] for r in rows]
+                for column in sig.data[rows].T:
+                    for address, value in zip(addresses, column):
+                        send(address, float(value))
+        for b in self.eeg.blinks():
+            self._eeg_blinks.append((b.t_start, b.t_end, b.amplitude_uv))
+            self.out.send(f"{self.p}/eeg/blink", round(b.amplitude_uv, 1))
+        while self._eeg_blinks and now - self._eeg_blinks[0][0] > 60.0:
+            self._eeg_blinks.popleft()
         if self._next_eeg is not None and now < self._next_eeg:
             return
-        period = 1.0 / self.cfg.eeg.send_rate_hz
+        period = 1.0 / cfg.update_hz
         # Keep the rate steady (the loop ticks at its own pace); after a stall, start over.
         late = self._next_eeg is None or now - self._next_eeg > period
         self._next_eeg = now + period if late else self._next_eeg + period
-        # Computed in every phase, for the contact on the status page; sent while watching only.
-        self._eeg_reading = r = self.eeg.update(now)
-        if self.engine.phase != Phase.WATCHING:
-            return
-        for i, band in enumerate(BAND_NAMES):
-            self.out.send(f"{self.p}/eeg/{band}", -1.0 if r.bands is None else round(r.bands[i], 4))
+        self._eeg_state = r = self.eeg.update(now)
+        self._send_eeg(r)
+        self.eeg_feed.publish(self._eeg_page_state(now, r))
+
+    def _send_eeg(self, r: EegState) -> None:
+        """Quality and bands; -1 for whatever is unknown (no headset, filling)."""
+        p = self.p
+        n_bands = len(self.eeg.band_names)
+        # A switched-off electrode: -1 in quality, its own addresses not sent.
+        self.out.send(f"{p}/eeg/quality", *(-1 if off else int(v) for v, off in zip(r.verdict, r.disabled)))
+        for i, name in enumerate(OSC_NAMES):
+            if r.disabled[i]:
+                continue
+            rel = r.relative[i] if r.relative is not None else None
+            db = r.db[i] if r.db is not None else None
+            self.out.send(f"{p}/eeg/bands/{name}", *_values(rel, n_bands, 4))
+            self.out.send(f"{p}/eeg/bands/{name}/db", *_values(db, n_bands, 2))
+        head = _values(r.head, n_bands, 4)
+        self.out.send(f"{p}/eeg/bands", *head)
+        for band, value in zip(self.eeg.band_names, head):
+            self.out.send(f"{p}/eeg/{band}", value)
+
+    def _eeg_status(self, now: float) -> tuple:
+        """streaming, rate_hz, packet_age_ms, good_count, moving, label."""
+        last = self._eeg_last_arrival
+        streaming = last is not None and now - last <= STALE_S
+        # Samples that arrived after the first kept arrival, over the time from it to the last.
+        samples = sum(k for _, k in list(self._eeg_arrivals)[1:])
+        span = self._eeg_arrivals[-1][0] - self._eeg_arrivals[0][0] if len(self._eeg_arrivals) > 1 else 0.0
+        rate = samples / span if streaming and span >= EEG_RATE_WINDOW_S / 2 else 0.0
+        age_ms = -1 if last is None else int((now - last) * 1000)
+        good = self._eeg_state.good_count if self._eeg_state is not None else 0
+        motion = self.engine.fusion.stillness.gyro_range()
+        moving = int(motion is not None and motion > self.cfg.eeg.motion_dps)
+        return int(streaming), round(rate, 1), age_ms, good, moving, self._eeg_headset or ""
+
+    def _eeg_page_state(self, now: float, r: EegState) -> dict:
+        cfg = self.cfg.eeg
+        streaming, rate, age_ms, good, moving, label = self._eeg_status(now)
+
+        def rows(a, digits):
+            return None if a is None else [[None if not math.isfinite(v) else round(float(v), digits) for v in row]
+                                           for row in a]
+
+        head_db = None
+        if r.db is not None:
+            usable = [i for i, v in enumerate(r.verdict)
+                      if v >= 2 and not r.disabled[i] and all(math.isfinite(x) for x in r.db[i])]
+            if usable:
+                head_db = [round(float(sum(r.db[i][b] for i in usable) / len(usable)), 2)
+                           for b in range(len(self.eeg.band_names))]
+        psd_db = None
+        if r.psd is not None:
+            with np.errstate(divide="ignore"):
+                psd_db = rows(10.0 * np.log10(r.psd), 1)
+        return {
+            "channels": list(CHANNELS) + ([AUX] if cfg.aux else []),
+            "rate_hz": EEG_RATE_HZ,
+            "now": round(now, 4),
+            "status": {"streaming": streaming, "rate_hz": rate, "packet_age_ms": age_ms, "good_count": good,
+                       "moving": moving, "label": label},
+            "verdict": list(r.verdict),
+            "verdict_words": [VERDICT_WORDS[v] for v in r.verdict],
+            "disabled": list(r.disabled),
+            "pooled_sd": [None if math.isnan(v) else round(v, 1) for v in r.pooled_sd],
+            "thresholds": {"off_below_uv": cfg.quality.off_below_uv, "ok_from_uv": cfg.quality.ok_from_uv,
+                           "bad_from_uv": cfg.quality.bad_from_uv},
+            "bands": [[name, lo, hi] for name, lo, hi in self.eeg.bands],
+            "relative": rows(r.relative, 4),
+            "db": rows(r.db, 2),
+            "head": None if r.head is None else [round(v, 4) for v in r.head],
+            "head_db": head_db,
+            "why": r.why,
+            "freqs": None if r.freqs is None else [round(float(f), 2) for f in r.freqs],
+            "psd_db": psd_db,
+            "line_hz": cfg.line_hz,
+            "plot_window_s": cfg.plot_window_s,
+            "blink_enabled": cfg.blink.enabled,
+            "blinks": [[round(t0, 3), round(t1, 3), round(a, 1)] for t0, t1, a in self._eeg_blinks],
+        }
 
     def handle_command(self, name: str, args: tuple, now: float) -> None:
         log.info("command %s %s", name, " ".join(map(str, args)))
@@ -245,6 +383,8 @@ class App:
                     -1.0 if h.age_s is None else round(h.age_s, 1),
                     int(h.moving),
                 )
+            if self.eeg is not None:
+                self.out.send(f"{self.p}/eeg/status", *self._eeg_status(now))
             snapshot = getattr(self.source, "snapshot", None)
             if snapshot is not None:  # headset manager (muse_direct)
                 self._emit_headset(snapshot())
