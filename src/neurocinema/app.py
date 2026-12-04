@@ -25,7 +25,7 @@ from .eeg import (
     EegProcessor,
     EegState,
 )
-from .engine import Engine, Output
+from .engine import Engine, Output, State
 from .heartrate import HeartRate, HeartReading
 from .osc import OscCommandServer
 from .oscwatch import CMD, OscWatch
@@ -45,6 +45,34 @@ EEG_RATE_WINDOW_S = 2.0
 PAGE_COMMANDS = ("recalibrate", "handover", "idle", "reset", "auto_calibrate")
 # Arguments a page command may carry: a few plain OSC values.
 PAGE_MAX_ARGS = 4
+
+# /worn values.
+WORN_NO_DATA, WORN_OFF, WORN_ON, WORN_IN_HANDS = -1, 0, 1, 2
+# In IN_HANDS, this many electrodes reading ok or good count as "on a head"
+# (one alone can be a floating electrode that happens to read well).
+WORN_EEG_MIN_GOOD = 2
+
+
+def worn_verdict(state: State, connected: bool, pulse: bool | None, eeg_good: int | None,
+                 awaiting_stand: bool = False) -> tuple[int, str]:
+    """/worn worn reason: is the headset on a head?
+
+    The engine state decides; in IN_HANDS (picked up, not calibrated) the
+    pulse sensor or EEG contact tell a head from hands. `pulse` is the PPG's
+    on-a-head check (None = no PPG or cannot tell yet), `eeg_good` the
+    electrodes reading ok or good (None = no EEG).
+    """
+    if not connected or state == State.DISCONNECTED:
+        return WORN_NO_DATA, "no data"
+    if state == State.IDLE:
+        return WORN_OFF, "waiting for its stand after a swap" if awaiting_stand else "on its stand"
+    if state == State.IN_HANDS:
+        if pulse:
+            return WORN_ON, "pulse"
+        if eeg_good is not None and eeg_good >= WORN_EEG_MIN_GOOD:
+            return WORN_ON, "eeg contact"
+        return WORN_IN_HANDS, "in hands"
+    return WORN_ON, "calibrating" if state == State.CALIBRATING else "tracking"
 
 
 def _values(row, n: int, digits: int) -> list[float]:
@@ -138,6 +166,11 @@ class App:
         self._eeg_blinks: deque[tuple[float, float, float]] = deque()  # (start, end, amplitude), last minute
         names = OSC_NAMES + ((AUX.lower(),) if cfg.eeg.aux else ())
         self._eeg_addresses = [f"{self.p}/eeg/{n}" for n in names]
+        # /worn: (value, reason); None until the first loop. While muted (not
+        # worn, osc.mute_when_not_worn) EEG and /heart stay quiet.
+        self._worn: tuple[int, str] | None = None
+        self._muted = False
+        self._sessions_ended = self.engine.sessions_ended
 
     def run(self) -> None:
         log.info("engine running (source=%s)", self.cfg.source.kind)
@@ -163,6 +196,7 @@ class App:
         connected = source.connected()
         if connected != self.engine.connected:
             self.engine.on_connection(connected, now, headset=source.headset_id() if connected else None)
+        self._step_worn(connected)
         if self.heart:
             self._step_heart(now, connected)
         if self.eeg:
@@ -213,7 +247,76 @@ class App:
                               for c, sd in zip(CHANNELS, r.pooled_sd)}
         status["eeg_contact"] = eeg_contact
         status["eeg_signal"] = eeg_signal
+        status["worn"] = self._worn_status()
         return status
+
+    def _worn_status(self) -> dict | None:
+        """/worn for the pages: value, reason, and whether EEG and /heart are muted."""
+        if self._worn is None:
+            return None
+        return {"value": self._worn[0], "reason": self._worn[1], "muted": self._muted}
+
+    def _step_worn(self, connected: bool) -> None:
+        """Work out /worn; on a change send it, and mute or unmute EEG and
+        /heart. A visitor's session that ended (idle, or handed over) clears
+        the EEG and heart history: the next head starts afresh."""
+        if self.engine.sessions_ended != self._sessions_ended:
+            self._sessions_ended = self.engine.sessions_ended
+            self._clear_body_history()
+        pulse = self._heart_reading.worn if self.heart is not None and self._heart_reading is not None else None
+        eeg_good = None
+        if self.eeg is not None:
+            eeg_good = self._eeg_state.good_count if self._eeg_state is not None else 0
+        worn = worn_verdict(self.engine.state, connected, pulse, eeg_good,
+                            awaiting_stand=self.engine.awaiting_stand)
+        if worn == self._worn:
+            return
+        first = self._worn is None
+        if first or worn[0] != self._worn[0]:
+            log.info("worn %d (%s)", *worn)
+        self._worn = worn
+        self.out.send(f"{self.p}/worn", *worn)
+        muted = self.cfg.osc.mute_when_not_worn and worn[0] in (WORN_NO_DATA, WORN_OFF)
+        if muted and (first or not self._muted):
+            self._send_unworn()
+        self._muted = muted
+
+    def _send_unworn(self) -> None:
+        """Once, as EEG and /heart go quiet: TouchDesigner's CHOPs keep the last
+        value they got, so leave them on 0.0 (signal) and -1 (unknown) rather
+        than on whatever came last. /worn says what the flat line means."""
+        p = self.p
+        if self.eeg is not None:
+            n_bands = len(self.eeg.band_names)
+            disabled = self.eeg.disabled
+            if self.cfg.eeg.send_raw:
+                for r, address in enumerate(self._eeg_addresses):
+                    if r >= len(CHANNELS) or not disabled[r]:
+                        self.out.send(address, 0.0)
+            for i, name in enumerate(OSC_NAMES):
+                if not disabled[i]:
+                    self.out.send(f"{p}/eeg/bands/{name}", *_values(None, n_bands, 4))
+                    self.out.send(f"{p}/eeg/bands/{name}/db", *_values(None, n_bands, 2))
+            self.out.send(f"{p}/eeg/bands", *_values(None, n_bands, 4))
+            for band in self.eeg.band_names:
+                self.out.send(f"{p}/eeg/{band}", -1.0)
+        if self.heart is not None:
+            self.out.send(f"{p}/heart", -1.0, 0.0, -1.0, 0)
+
+    def _clear_body_history(self) -> None:
+        """Forget the EEG and pulse windows (a visitor's session ended)."""
+        if self.heart is not None:
+            self.heart.reset()
+            self._heart_reading = None
+        if self.eeg is not None:
+            self.eeg.reset()
+            self.eeg_feed.reset()
+            self._eeg_blinks.clear()
+            self._eeg_state = None
+
+    def _send_worn(self) -> None:
+        if self._worn is not None:
+            self.out.send(f"{self.p}/worn", *self._worn)
 
     def _step_heart(self, now: float, connected: bool) -> None:
         headset = self.source.headset_id() if connected else None
@@ -251,7 +354,7 @@ class App:
         if sig is not None:
             if self.eeg.last_filtered is not None:
                 self.eeg_feed.push(self.eeg.last_filtered)
-            if cfg.send_raw:  # every sample, in time order: TD sees bursts at the loop rate
+            if cfg.send_raw and not self._muted:  # every sample, in time order: TD sees bursts at the loop rate
                 send = self.out.send
                 rows = [r for r in range(sig.data.shape[0]) if r >= len(CHANNELS) or not disabled[r]]
                 addresses = [self._eeg_addresses[r] for r in rows]
@@ -260,7 +363,8 @@ class App:
                         send(address, float(value))
         for b in self.eeg.blinks():
             self._eeg_blinks.append((b.t_start, b.t_end, b.amplitude_uv))
-            self.out.send(f"{self.p}/eeg/blink", round(b.amplitude_uv, 1))
+            if not self._muted:
+                self.out.send(f"{self.p}/eeg/blink", round(b.amplitude_uv, 1))
         while self._eeg_blinks and now - self._eeg_blinks[0][0] > 60.0:
             self._eeg_blinks.popleft()
         if self._next_eeg is not None and now < self._next_eeg:
@@ -274,11 +378,14 @@ class App:
         self.eeg_feed.publish(self._eeg_page_state(now, r))
 
     def _send_eeg(self, r: EegState) -> None:
-        """Quality and bands; -1 for whatever is unknown (no headset, filling)."""
+        """Quality and bands; -1 for whatever is unknown (no headset, filling).
+        Quality goes out even while muted: staff need contact while putting it on."""
         p = self.p
         n_bands = len(self.eeg.band_names)
         # A switched-off electrode: -1 in quality, its own addresses not sent.
         self.out.send(f"{p}/eeg/quality", *(-1 if off else int(v) for v, off in zip(r.verdict, r.disabled)))
+        if self._muted:
+            return
         for i, name in enumerate(OSC_NAMES):
             if r.disabled[i]:
                 continue
@@ -347,6 +454,7 @@ class App:
             "line_hz": cfg.line_hz,
             "plot_window_s": cfg.plot_window_s,
             "blink_enabled": cfg.blink.enabled,
+            "worn": self._worn_status(),
             "blinks": [[round(t0, 3), round(t1, 3), round(a, 1)] for t0, t1, a in self._eeg_blinks],
         }
 
@@ -359,14 +467,17 @@ class App:
                 self.source.reset()
         else:
             self.engine.command(name, args, now)
-            if name == "snapshot" and self.camera:
-                self.camera.snapshot()
+            if name == "snapshot":
+                self._send_worn()
+                if self.camera:
+                    self.camera.snapshot()
 
     def _emit_status(self, now: float) -> None:
         mono = time.monotonic()
         if mono >= self._next_heartbeat:
             self._next_heartbeat = mono + 1.0
             self.out.send(f"{self.p}/heartbeat", round(mono - self._started, 1))
+            self._send_worn()  # on change (_step_worn) and every second
         if mono >= self._next_status:
             self._next_status = mono + 1.0 / self.cfg.osc.status_rate_hz
             self.page.publish(self._page_status(now))
@@ -386,7 +497,7 @@ class App:
                     self.supervisor.state.value,
                     self.supervisor.failures,
                 )
-            if self._heart_reading is not None:
+            if self._heart_reading is not None and not self._muted:
                 h = self._heart_reading
                 self.out.send(
                     f"{self.p}/heart",

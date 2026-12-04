@@ -568,9 +568,12 @@ def test_fake_headset_gives_256_hz_on_four_electrodes_and_aux():
 # --- engine output ------------------------------------------------------------------------
 
 
-def app_harness(**eeg):
+def app_harness(mute=False, **eeg):
+    """The engine stays idle here (a swapped-in headset waits for its stand),
+    so muting is off unless asked: these tests are about the EEG itself."""
     clock, driver, worker, manager = harness()
     cfg = Config()
+    cfg.osc.mute_when_not_worn = mute
     for k, v in eeg.items():
         setattr(cfg.eeg, k, v)
     out = RecordingOutput()
@@ -631,6 +634,7 @@ def test_blink_off_sends_no_blinks():
     clock, driver, worker, manager = harness()
     cfg = Config()
     cfg.eeg.blink.enabled = False
+    cfg.osc.mute_when_not_worn = False  # else silent anyway (idle)
     out = RecordingOutput()
     app = App(cfg, manager, out)
     manager.submit("select", "A")
@@ -653,7 +657,8 @@ def test_no_signal_without_a_headset_and_unknowns_instead():
     out = RecordingOutput()
     app = App(Config(), manager, out)
     run_app(clock, worker, app, 2.0)  # nothing selected
-    assert all(eeg_messages(out, f"/{n}") == [] for n in OSC_NAMES)
+    # Not worn (no data): each signal address gets one 0.0, then nothing.
+    assert all(eeg_messages(out, f"/{n}") == [(0.0,)] for n in OSC_NAMES)
     assert eeg_messages(out, "/quality")[-1] == (UNKNOWN,) * 4
     assert eeg_messages(out, "/bands")[-1] == (-1.0,) * 5
     assert eeg_messages(out, "/status")[-1][0] == 0

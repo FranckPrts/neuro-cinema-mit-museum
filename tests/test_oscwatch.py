@@ -129,3 +129,20 @@ def test_rate_of_a_256_hz_address_is_right():
         w.record(OUT, "/nc/eeg/tp9", (1.0,))
         clock.t += 1 / 256
     assert abs(rows(w.snapshot(), OUT)["/nc/eeg/tp9"]["rate_hz"] - 256.0) < 3.0
+
+
+def test_streams_quiet_while_not_worn_show_as_paused_without_warnings():
+    t = [0.0]
+    w = OscWatch(clock=lambda: t[0])
+    w.record(OUT, "/nc/eeg/alpha", (-1.0,))
+    w.record(OUT, "/nc/heart", (-1.0, 0.0, -1.0, 0))
+    w.record(OUT, "/nc/status", (0, -1, 0.0, -1.0))
+    w.record(OUT, "/nc/worn", (0, "on its stand"))
+    t[0] = 5.0
+    rows = {r["address"]: r for r in w.snapshot()[OUT]["rows"]}
+    assert rows["/nc/eeg/alpha"]["paused"] and rows["/nc/eeg/alpha"]["health"] is None
+    assert rows["/nc/heart"]["paused"] and rows["/nc/heart"]["health"] is None
+    assert not rows["/nc/status"]["paused"] and rows["/nc/status"]["health"]  # not muted: still flagged
+    w.record(OUT, "/nc/worn", (1, "tracking"))
+    rows = {r["address"]: r for r in w.snapshot()[OUT]["rows"]}
+    assert not rows["/nc/eeg/alpha"]["paused"] and rows["/nc/eeg/alpha"]["health"]  # worn: stale is stale

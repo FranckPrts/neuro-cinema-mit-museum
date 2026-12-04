@@ -22,6 +22,17 @@ TIMES_KEPT = 256
 EEG_ELECTRODES = ("tp9", "af7", "af8", "tp10")
 EEG_BANDS = ("delta", "theta", "alpha", "beta", "gamma")
 EEG_VERDICTS = {0: "off", 1: "bad", 2: "ok", 3: "good"}
+# What the engine stops sending while /worn is 0 (on its stand) or -1 (no
+# data), with osc.mute_when_not_worn: shown as "not worn" instead of stale.
+MUTED_WHEN_NOT_WORN = frozenset((
+    "/heart", "/eeg/aux", "/eeg/blink", "/eeg/bands",
+    *(f"/eeg/{el}" for el in EEG_ELECTRODES),
+    *(f"/eeg/bands/{el}" for el in EEG_ELECTRODES),
+    *(f"/eeg/bands/{el}/db" for el in EEG_ELECTRODES),
+    *(f"/eeg/{band}" for band in EEG_BANDS),
+))
+STALE_S = 2.0  # the page shows a row as live up to this age
+NOT_WORN_ONCE = "{} once, then nothing, while /worn is 0 or -1"
 
 # (address after the prefix, argument names, what it is). Argument names label
 # the values on the page; extra values are shown unlabelled.
@@ -36,16 +47,23 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
         ("/status/stream", ["state", "failures"], "2 Hz, LSL headset mode"),
         ("/status/error", ["code", "message"], "after repeated stream failures"),
         ("/headset", ["label", "battery_pct", "minutes_left", "phase", "alert"], "2 Hz, muse_direct"),
-        ("/heart", ["bpm", "quality", "age_s", "moving"], "2 Hz, muse_direct + heart_rate"),
-        *((f"/eeg/{el}", ["uV"], "64 Hz (eeg.raw_decimate), muse_direct + eeg, while a headset is in use")
+        ("/worn", ["worn", "reason"],
+         "on change + every second: -1 no data, 0 on its stand, 1 on a head, 2 in hands"),
+        ("/heart", ["bpm", "quality", "age_s", "moving"],
+         "2 Hz, muse_direct + heart_rate; " + NOT_WORN_ONCE.format("bpm -1")),
+        *((f"/eeg/{el}", ["uV"], "64 Hz (eeg.raw_decimate), muse_direct + eeg; " + NOT_WORN_ONCE.format("0.0"))
           for el in EEG_ELECTRODES),
-        ("/eeg/aux", ["uV"], "64 Hz, eeg.aux = true only"),
+        ("/eeg/aux", ["uV"], "64 Hz, eeg.aux = true only; " + NOT_WORN_ONCE.format("0.0")),
         ("/eeg/quality", list(EEG_ELECTRODES), "4 Hz; 0 off, 1 bad, 2 ok, 3 good, -1 = no headset (or switched off on /eeg)"),
-        *((f"/eeg/bands/{el}", list(EEG_BANDS), "4 Hz, relative 0..1; -1 = unknown") for el in EEG_ELECTRODES),
-        *((f"/eeg/bands/{el}/db", list(EEG_BANDS), "4 Hz, absolute dB; -1 = unknown") for el in EEG_ELECTRODES),
-        ("/eeg/bands", list(EEG_BANDS), "4 Hz, relative, mean of ok/good electrodes; -1 = unknown"),
-        *((f"/eeg/{band}", ["relative"], "4 Hz, head average; -1 = unknown") for band in EEG_BANDS),
-        ("/eeg/blink", ["amplitude_uv"], "each detected blink, eeg.blink.enabled"),
+        *((f"/eeg/bands/{el}", list(EEG_BANDS), "4 Hz, relative 0..1; -1 = unknown; " + NOT_WORN_ONCE.format("-1"))
+          for el in EEG_ELECTRODES),
+        *((f"/eeg/bands/{el}/db", list(EEG_BANDS), "4 Hz, absolute dB; -1 = unknown; " + NOT_WORN_ONCE.format("-1"))
+          for el in EEG_ELECTRODES),
+        ("/eeg/bands", list(EEG_BANDS),
+         "4 Hz, relative, mean of ok/good electrodes; -1 = unknown; " + NOT_WORN_ONCE.format("-1")),
+        *((f"/eeg/{band}", ["relative"], "4 Hz, head average; -1 = unknown; " + NOT_WORN_ONCE.format("-1"))
+          for band in EEG_BANDS),
+        ("/eeg/blink", ["amplitude_uv"], "each detected blink, eeg.blink.enabled; none while /worn is 0 or -1"),
         ("/eeg/status", ["streaming", "rate_hz", "packet_age_ms", "good_count", "moving", "label"], "2 Hz"),
         ("/state", ["state"], "on change + every second: disconnected idle in_hands calibrating active resetting"),
         ("/phase", ["phase"], "on change + every second"),
@@ -243,6 +261,8 @@ class OscWatch:
         now = self.clock()
         out = {}
         with self._lock:
+            worn = self._entries.get(OUT, {}).get(self.prefix + "/worn")
+            not_worn = worn is not None and worn.count > 0 and bool(worn.last) and _num(worn.last[0]) in (0, -1)
             for direction, entries in self._entries.items():
                 rows = []
                 for address, e in entries.items():
@@ -251,6 +271,10 @@ class OscWatch:
                     if len(recent) == TIMES_KEPT:  # faster than we keep: rate over what is kept
                         window = max(now - recent[0], 1e-3)
                     suffix = address[len(self.prefix):] if address.startswith(self.prefix + "/") else address
+                    # Gone quiet because the headset is not worn, not because something
+                    # broke; its last value (-1 = unknown) is the "not worn" one: no warning.
+                    paused = (direction == OUT and not_worn and suffix in MUTED_WHEN_NOT_WORN
+                              and e.last_t is not None and now - e.last_t > STALE_S)
                     rows.append({
                         "address": address,
                         "args": [_plain(a) for a in e.last],
@@ -260,7 +284,8 @@ class OscWatch:
                         "count": e.count,
                         "age_s": None if e.last_t is None else round(now - e.last_t, 2),
                         "rate_hz": round(len(recent) / window, 1),
-                        "health": health(suffix, e.last) if direction == OUT and e.count else None,
+                        "health": health(suffix, e.last) if direction == OUT and e.count and not paused else None,
+                        "paused": paused,
                     })
                 out[direction] = {"port": self.ports.get(direction, ""), "rows": rows}
         return out

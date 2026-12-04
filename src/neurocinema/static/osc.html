@@ -37,6 +37,8 @@
                  background: var(--line); vertical-align: 1px; }
   tr.live .dot { background: var(--ok); }
   tr.stale .dot { background: var(--warn); }
+  tr.paused .dot { background: var(--line); }
+  tr.paused td.addr::after { content: " (not worn)"; color: var(--quiet); font-family: inherit; font-size: 12px; }
   tr.never td { color: var(--quiet); }
   tr.unknown td.addr::after { content: " (not in reference)"; color: var(--bad); font-family: inherit; font-size: 12px; }
   td.val { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
@@ -70,7 +72,10 @@
   <p id="conn">Cannot reach the engine.</p>
   <p class="small legend">Last value of every OSC address the engine sends and receives.
     <b>Dot = when it was last sent:</b> <span class="k">green within 2 s,</span> <span class="k">amber longer ago,</span>
-    <span class="k">grey never since the engine started.</span>
+    <span class="k">grey never since the engine started,</span>
+    <span class="k">grey "(not worn)" paused on purpose:</span> while <code>/nc/worn</code> is 0 (on its stand) or −1
+    (no data) the engine sends the EEG signal 0.0 once, the bands and <code>/nc/heart</code> −1 once, then nothing
+    (no blinks either) until the headset is picked up; <code>/nc/worn</code> is what says the flat line means "not worn".
     <b>Bar on the left = what the value says:</b> <span class="k"><span class="bar" style="background:var(--bad)"></span>red a problem</span>
     (not connected, headset lost, camera lost…), <span class="k"><span class="bar" style="background:var(--warn)"></span>amber worth a look</span>
     (-1 = unknown, swap soon…). Values flash when they change.</p>
@@ -146,7 +151,9 @@ function render(data) {
         tr.querySelector(".a").textContent = r.address;
         tr.querySelector(".note").textContent = r.note;
       }
-      tr.className = (r.age_s === null ? "never" : r.age_s <= 2 ? "live" : "stale") + (r.known ? "" : " unknown") +
+      // paused: quiet on purpose while /worn is 0 or -1 (osc.mute_when_not_worn), not stale.
+      tr.className = (r.age_s === null ? "never" : r.age_s <= 2 ? "live" : r.paused ? "paused" : "stale") +
+        (r.known ? "" : " unknown") +
         (r.health ? " " + r.health.level : "");
       valueCell(tr.querySelector(".val"), key, r);
       tr.querySelector(".age").textContent = age(r.age_s);

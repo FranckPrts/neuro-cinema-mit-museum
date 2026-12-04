@@ -223,6 +223,7 @@ listen_port = 7001
 pose_rate_hz = 30.0
 status_rate_hz = 2.0
 snapshot_rate_hz = 1.0
+mute_when_not_worn = true     # /worn 0 or -1: raw EEG 0.0 once, bands and /heart -1 once, then silent (blinks too)
 
 [camera]
 # The camera bench sends /nc/cam/* here (camera_bench.py --osc 127.0.0.1:7004);

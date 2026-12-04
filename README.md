@@ -277,12 +277,20 @@ and shows on the OSC monitor under that address (the page names it on hover):
 | Re-centre | `/nc/cmd/reset` |
 | Calibration starts: when TouchDesigner says so / when picked up | `/nc/cmd/auto_calibrate 0` / `1` |
 
+The card's **Worn** line is `/nc/worn` with the evidence behind it: on a head,
+in hands, not worn or no data, the reason, what the pulse sensor says, how many
+electrodes are ok, and "EEG and heart rate paused on OSC" while they are
+([Not worn](#not-worn-nc-worn)).
+
 **OSC monitor**: http://127.0.0.1:8081/osc lists every OSC address the engine
 sends (to `osc.destinations`) and receives (commands on 7001, camera bench on
 7004), with its last value, age, rate and count. The dot is freshness (green = sent
 within 2 s, grey = never); a red or amber bar flags what the value says
 (headset not connected or lost, camera lost, -1 = unknown, swap soon...), so a
-fresh `/nc/status` reporting `connected=0` is green-dot, red-bar. JSON at `/api/osc`.
+fresh `/nc/status` reporting `connected=0` is green-dot, red-bar. While
+`/nc/worn` is 0 or -1, the EEG and `/nc/heart` rows that went quiet show
+"(not worn)" with a grey dot and no warning, instead of amber: paused on
+purpose, not broken ([Not worn](#not-worn-nc-worn)). JSON at `/api/osc`.
 The EEG signal addresses arrive 64 times a second each; the page shows their
 rate and last value only.
 
@@ -347,7 +355,8 @@ the default.
 With `[eeg] enabled = true` (the default) and `source.kind = "muse_direct"`,
 the engine reads the headset's four EEG electrodes (TP9 and TP10 behind the
 ears, AF7 and AF8 on the forehead) at 256 Hz and, whenever a headset is in
-use, sends to TouchDesigner:
+use and off its stand, sends to TouchDesigner (on the stand only the quality
+and status go on: see [Not worn](#not-worn-nc-worn)):
 
 - each electrode's **signal** (band-passed 1–45 Hz, microvolts, 64 Hz);
 - a **quality verdict** per electrode (0 off, 1 bad, 2 ok, 3 good);
@@ -394,7 +403,8 @@ headsets stream an EEG-like signal: pink noise, a 10 Hz alpha rhythm, a little
 4. **Quality verdict**: see [Tuning EEG signal quality and blinks](#tuning-eeg-signal-quality-and-blinks).
 5. **Blinks**: on AF7 and AF8 together, see the same section.
 
-Everything is `-1` (or not sent, for the signal) with no headset in use. The
+Everything is `-1` (or not sent, for the signal) with no headset in use, and
+on the stand the signal, bands and blinks go quiet ([Not worn](#not-worn-nc-worn)). The
 bands are `-1` until 2 s of signal have arrived, after 1 s without data, and
 after a packet lost on every electrode, until 2 s have arrived after the hole.
 `moving` on `/nc/eeg/status` is 1 while the head turns faster than
@@ -422,6 +432,48 @@ say little about brain state. Those artifacts are deliberately not filtered out
   message per blink, the value is its size in µV).
 - **Status** (`/nc/eeg/status`): its last value is the headset label, a string,
   so read it with an **OSC In DAT**.
+- **Worn** (`/nc/worn`): read it next to the EEG. While it is 0 or -1 the
+  signal CHOP holds a flat 0.0 and the bands -1: that is "not worn", not a
+  flat brain. See below.
+
+### Not worn: /nc/worn
+
+`/nc/worn` says whether the headset is on a head, on change and every second:
+
+| worn | reason | when |
+|---|---|---|
+| `-1` | `no data` | no headset data (`disconnected`) |
+| `0` | `on its stand` (or `waiting for its stand after a swap`) | `idle` |
+| `1` | `calibrating`, `tracking`, `pulse` or `eeg contact` | `calibrating`, `active`, `resetting`; or `in_hands` with a pulse found by the PPG or at least two electrodes ok or good |
+| `2` | `in hands` | `in_hands` without a pulse or EEG contact: picked up, maybe not on a head yet |
+
+The engine state decides; the pulse sensor and EEG contact only tell a head
+from hands in `in_hands`, and never end a session.
+
+**While `/nc/worn` is 0 or -1** (with `osc.mute_when_not_worn = true`, the
+default), what is measured on the stand is noise, so the engine stops sending it:
+
+- the EEG signal (`/nc/eeg/tp9` ... `/nc/eeg/tp10`, `/nc/eeg/aux`) sends **0.0
+  once** per address, then nothing;
+- the bands (`/nc/eeg/bands`, `/nc/eeg/bands/<electrode>`, `/db`,
+  `/nc/eeg/delta` ...) and `/nc/heart` send **-1 once** (unknown; `/nc/heart`
+  as `-1 0 -1 0`), then nothing;
+- no `/nc/eeg/blink`.
+
+An OSC In CHOP keeps the last value it got, so TouchDesigner then holds a flat
+line (signal) and -1 (bands, heart rate) instead of a random frozen value;
+**`/nc/worn` is what says the flat line means "not worn"**. `/nc/eeg/quality`,
+`/nc/eeg/status`, `/nc/status`, `/nc/headset` and `/nc/heartbeat` go on, so
+staff see the contact while putting the headset on. `in_hands` (2) streams
+everything. When a visitor's session ends (back to `idle`, or
+`/nc/cmd/handover`) the EEG and pulse history is cleared, so the next head
+starts afresh. With `mute_when_not_worn = false`, `/nc/worn` is still sent but
+nothing stops.
+
+Every page says so too: the viewer's headset card ("on its stand", dots and
+heart dimmed), the status page's **Worn** line, a "Not worn" banner on `/eeg`,
+"(not worn)" rows on `/osc` instead of stale ones, and `NOT WORN` in
+`nc-monitor`'s live line.
 
 ### The /eeg page
 
@@ -430,6 +482,10 @@ http://127.0.0.1:8081/eeg, for staff (also linked from the status page and
 
 - **Header**: headset, a streaming dot, sample rate, packet age, head still or
   moving, blinks in the last minute.
+- **Not worn banner**: while `/nc/worn` is 0 or -1, "Not worn (reason): EEG
+  is not sent to TouchDesigner until the headset is picked up" and the sweeps
+  dimmed. The page still draws what the headset measures on its stand; only
+  OSC is paused ([Not worn](#not-worn-nc-worn)).
 - **One row per electrode**: a 3 s oscilloscope sweep of the band-passed
   signal, mean removed, on a shared fixed scale (± and − buttons; "lane = ±N µV").
   The trace is coloured by its verdict: green good, yellow ok, red bad, grey
@@ -653,22 +709,24 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 | `/nc/status/stream` | state (`stopped` `starting` `streaming` `backoff`), consecutive_failures (int) | 2 Hz, headset mode |
 | `/nc/status/error` | code (`stream_unrecoverable` / `ok`), message | after repeated stream failures; `ok` once recovered |
 | `/nc/headset` | label (string, `""` = none), battery_percent (float, -1 = unknown), minutes_left (float, -1 = unknown), phase (`no_headset` `connecting` `confirming` `active` `reconnecting`), alert (`ok` `swap_soon` `offline`) | 2 Hz, `muse_direct` only |
-| `/nc/heart` | bpm (float, -1 = unknown), quality (0..1, of the last estimate), age_s (float, seconds since bpm was measured, -1 = unknown), moving (int, 1 = head moving, estimates paused) | 2 Hz, `muse_direct` with `heart_rate.enabled` |
-| `/nc/eeg/tp9` `/nc/eeg/af7` `/nc/eeg/af8` `/nc/eeg/tp10` (`/nc/eeg/aux` with `eeg.aux`) | µV (float), band-passed 1–45 Hz unless `eeg.raw_filter = "none"` | 64 Hz each (`eeg.raw_decimate` = 4; 2 or 1: 128 or 256 Hz), in bursts at the loop rate, while a headset is in use; nothing otherwise. `muse_direct` with `eeg.enabled` and `eeg.send_raw`. See [EEG](#eeg-layer-c). |
-| `/nc/eeg/quality` | tp9, af7, af8, tp10 (int each): 0 off, 1 bad, 2 ok, 3 good; all -1 = no headset; one -1 = switched off on /eeg | 4 Hz (`eeg.update_hz`) |
-| `/nc/eeg/bands/<electrode>` (tp9, af7, af8, tp10) | delta, theta, alpha, beta, gamma (float 0..1, relative; -1 = unknown) | 4 Hz |
-| `/nc/eeg/bands/<electrode>/db` | the same five, absolute power in dB (10·log10 µV²; -1 = unknown) | 4 Hz |
-| `/nc/eeg/bands` | the five relative powers, head average over the ok and good electrodes (-1 = unknown) | 4 Hz |
-| `/nc/eeg/delta` `/nc/eeg/theta` `/nc/eeg/alpha` `/nc/eeg/beta` `/nc/eeg/gamma` | the head average again, one value per address (one CHOP channel per band) | 4 Hz. Delta and gamma mostly carry eye and muscle activity on a Muse. |
-| `/nc/eeg/blink` | amplitude_uv (float, raw peak-to-peak) | once per detected blink, `eeg.blink.enabled` |
-| `/nc/eeg/status` | streaming (0/1), rate_hz (float, samples per second per electrode), packet_age_ms (int, -1 = never), good_count (int, electrodes ok or good), moving (0/1, head turning faster than `eeg.motion_dps`), label (string, `""` = none) | 2 Hz |
+| `/nc/heart` | bpm (float, -1 = unknown), quality (0..1, of the last estimate), age_s (float, seconds since bpm was measured, -1 = unknown), moving (int, 1 = head moving, estimates paused) | 2 Hz, `muse_direct` with `heart_rate.enabled`; while `/nc/worn` is 0 or -1: `-1 0 -1 0` once, then nothing ([not worn](#not-worn-nc-worn)) |
+| `/nc/eeg/tp9` `/nc/eeg/af7` `/nc/eeg/af8` `/nc/eeg/tp10` (`/nc/eeg/aux` with `eeg.aux`) | µV (float), band-passed 1–45 Hz unless `eeg.raw_filter = "none"` | 64 Hz each (`eeg.raw_decimate` = 4; 2 or 1: 128 or 256 Hz), in bursts at the loop rate, while a headset is in use; while `/nc/worn` is 0 or -1: 0.0 once, then nothing (a flat line in TouchDesigner, [not worn](#not-worn-nc-worn)). `muse_direct` with `eeg.enabled` and `eeg.send_raw`. See [EEG](#eeg-layer-c). |
+| `/nc/eeg/quality` | tp9, af7, af8, tp10 (int each): 0 off, 1 bad, 2 ok, 3 good; all -1 = no headset; one -1 = switched off on /eeg | 4 Hz (`eeg.update_hz`), also while not worn |
+| `/nc/eeg/bands/<electrode>` (tp9, af7, af8, tp10) | delta, theta, alpha, beta, gamma (float 0..1, relative; -1 = unknown) | 4 Hz; while `/nc/worn` is 0 or -1: -1 once, then nothing ([not worn](#not-worn-nc-worn)) |
+| `/nc/eeg/bands/<electrode>/db` | the same five, absolute power in dB (10·log10 µV²; -1 = unknown) | 4 Hz; while `/nc/worn` is 0 or -1: -1 once, then nothing ([not worn](#not-worn-nc-worn)) |
+| `/nc/eeg/bands` | the five relative powers, head average over the ok and good electrodes (-1 = unknown) | 4 Hz; while `/nc/worn` is 0 or -1: -1 once, then nothing ([not worn](#not-worn-nc-worn)) |
+| `/nc/eeg/delta` `/nc/eeg/theta` `/nc/eeg/alpha` `/nc/eeg/beta` `/nc/eeg/gamma` | the head average again, one value per address (one CHOP channel per band) | 4 Hz; while `/nc/worn` is 0 or -1: -1 once, then nothing ([not worn](#not-worn-nc-worn)). Delta and gamma mostly carry eye and muscle activity on a Muse. |
+| `/nc/eeg/blink` | amplitude_uv (float, raw peak-to-peak) | once per detected blink, `eeg.blink.enabled`; none while `/nc/worn` is 0 or -1 |
+| `/nc/eeg/status` | streaming (0/1), rate_hz (float, samples per second per electrode), packet_age_ms (int, -1 = never), good_count (int, electrodes ok or good), moving (0/1, head turning faster than `eeg.motion_dps`), label (string, `""` = none) | 2 Hz, also while not worn |
 The engine's output comes in three groups, plus progress and health:
 
 - **aim**: `/nc/aimTile`, the screen the gaze is on, and `/nc/aimUv`,
   where it falls across the three screens taken as one strip;
 - **absolute**: `/nc/pose`, the head's yaw, pitch and roll;
 - **state**: `/nc/state`, `/nc/state/target`, `/nc/state/selected`: the
-  interaction state, the target aimed at and the last selection;
+  interaction state, the target aimed at and the last selection; `/nc/worn`,
+  whether the headset is on a head (while it is not, EEG and heart rate go
+  quiet: [Not worn](#not-worn-nc-worn));
 - **progress**: `/nc/progress/*`, how far each pending state change has got.
   A change that completes sends 1.0 for one frame, then 0.
 
@@ -690,6 +748,7 @@ split (`.0` top, `.1` bottom): `"1"`, `"2.1"`. `"-1"` = none.
 | `/nc/progress/recentre` | 0.0 to 1.0 | 30 Hz, always (0 unless `resetting`): head settling after a shake |
 | `/nc/phase` | `choosing` / `watching` | on change, and every second |
 | `/nc/auto_calibrate` | 0 = calibration waits for `/nc/cmd/recalibrate` (TouchDesigner), 1 = calibrates by itself on pickup | on change, and every second |
+| `/nc/worn` | worn (int: `-1` no data, `0` on its stand, `1` on a head, `2` in hands), reason (string) | on change, every second, and on `/cmd/snapshot`. While 0 or -1 the EEG signal sends 0.0 once and the bands and `/nc/heart` -1 once, then they stop: the flat line means "not worn". See [Not worn](#not-worn-nc-worn) |
 | `/nc/event` | name [args] | `engine_started`, `engine_stopped`, `calibrated`, `calibration_slow`, `nod`, `shake`, `reset`, `selected <surface>`, `nod_ignored <watching\|no_target\|dwell\|cooldown>`, `setup <name>` |
 | `/nc/calib/imu` | backend, bias_source (`idle` `worn` `vqf` `none`), bias_dps (float), since_s (float, -1 = not calibrated), yaw_corrected_deg (float: re-anchoring + shake resets since calibration; large = drift), clipped (int: gyro samples at full scale since calibration) | on calibration, `/cmd/snapshot`, and every 5 s |
 | `/nc/calib/room` | from_room (0/1), room_hash (string), left, middle, right screen centre yaws, then column bounds lo, left\|middle, middle\|right, hi (degrees) | same |

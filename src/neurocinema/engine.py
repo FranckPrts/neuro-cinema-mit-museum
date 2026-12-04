@@ -207,6 +207,9 @@ class Engine:
         # The calibration under way was started by the engine itself (auto
         # mode), not asked for: only those are checked against the stand.
         self._calib_auto = False
+        # Counts visitors' sessions ended (back to IDLE, or handed over): the
+        # app clears its EEG and heart history when this changes.
+        self.sessions_ended = 0
 
     # --- inputs -------------------------------------------------------------
 
@@ -438,6 +441,8 @@ class Engine:
             self._flush_target()  # the target as it stands goes out before the new state
         # Back to IDLE, or handed over (tracking -> IN_HANDS): this visitor is done.
         session_over = new == State.IDLE or (new == State.IN_HANDS and self.state in _TRACKING)
+        if session_over:
+            self.sessions_ended += 1
         self.state = new
         self.state_since = now
         self.fusion.learn_idle_bias = new == State.IDLE
@@ -544,6 +549,11 @@ class Engine:
         self._emit_target()  # its age is now 0
         self._event("selected", target.surface_id)
         self._selected_at = t  # stays ACTIVE; the cooldown starts
+
+    @property
+    def awaiting_stand(self) -> bool:
+        """A swapped-in headset, idle until it has lain on its stand."""
+        return self._swap_since is not None
 
     @property
     def floor(self) -> NoiseFloor:

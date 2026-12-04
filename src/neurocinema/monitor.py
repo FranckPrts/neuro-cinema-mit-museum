@@ -26,8 +26,12 @@ CONTINUOUS = ("pose", "aimTile", "aimUv", "progress/calibration", "progress/dwel
               "progress/recentre", "status", "status/stream", "heartbeat", "heart",
               *(f"eeg/{b}" for b in EEG_BANDS))
 # Re-sent by the engine (every second or so); only print them when they change.
-SNAPSHOT = ("state", "phase", "auto_calibrate", "state/target", "state/selected", "setup", "headset",
+SNAPSHOT = ("state", "phase", "auto_calibrate", "worn", "state/target", "state/selected", "setup", "headset",
             "calib/imu", "calib/room")
+# /worn values.
+WORN_WORDS = {-1: "no data", 0: "not worn", 1: "on a head", 2: "in hands"}
+# /worn 0 or -1: EEG and heart rate go quiet (osc.mute_when_not_worn).
+PAUSED_NOTE = "EEG and heart rate paused: signal 0.0 once, bands and bpm -1 once, then nothing"
 # /aimTile tile -> name.
 WALLS = tuple(sorted(WALL_INDEX, key=WALL_INDEX.get))
 
@@ -64,19 +68,24 @@ class Monitor:
             self._draw()
             return
         if name in SNAPSHOT:
-            if name == "headset":
-                self.live[name] = args  # battery and time left show in the live line
+            if name in ("headset", "worn"):
+                self.live[name] = args  # battery and time left, or "not worn", show in the live line
             key = self._change_key(name, args)
             if self.last.get(name) == key:
                 self._draw()
                 return
             self.last[name] = key
+        if name == "worn" and args:
+            w = int(float(args[0]))
+            text = f"{w} {WORN_WORDS.get(w, '?')} ({' '.join(map(str, args[1:]))})"
+            self._line(f"{name:<14} {text}" + (f": {PAUSED_NOTE}" if w in (-1, 0) else ""))
+            return
         self._line(f"{name:<14} {' '.join(map(str, args))}")
 
     def _change_key(self, name: str, args: tuple) -> tuple:
         """The part of a repeated message that makes it worth printing again."""
-        if name in ("state/target", "state/selected"):
-            return args[:1]  # not the age
+        if name in ("state/target", "state/selected", "worn"):
+            return args[:1]  # not the age, or the worn reason
         if name == "headset" and len(args) >= 5:
             return args[0], args[3], args[4]  # label, phase, alert; not battery or time left
         if name == "calib/imu" and len(args) >= 6:
@@ -105,6 +114,10 @@ class Monitor:
             return
         self._last_draw = now
         parts = []
+        worn = self.live.get("worn")
+        unworn = bool(worn) and float(worn[0]) in (-1, 0)
+        if unworn:  # what is left of EEG and heart rate below is stale: say why instead
+            parts.append(f"NOT WORN ({' '.join(map(str, worn[1:]))}): EEG and heart rate paused")
         if "pose" in self.live:
             y, p, r = self.live["pose"]
             parts.append(f"yaw {y:+6.1f}  pitch {p:+6.1f}  roll {r:+5.1f}")
@@ -123,19 +136,19 @@ class Monitor:
         if "headset" in self.live and len(self.live["headset"]) >= 5 and self.live["headset"][0]:
             label, battery = self.live["headset"][:2]
             parts.append(f"headset {label} " + ("--" if float(battery) < 0 else f"{float(battery):.0f} %"))
-        if "heart" in self.live:
+        if "heart" in self.live and not unworn:
             bpm = float(self.live["heart"][0])
             parts.append("heart " + ("--" if bpm < 0 else f"{bpm:.0f} bpm"))
         if "status/stream" in self.live:
             st, fails = self.live["status/stream"]
             parts.append(f"muselsl {st} ({fails} fail)")
-        if any(f"eeg/{b}" in self.live for b in EEG_BANDS):
+        if any(f"eeg/{b}" in self.live for b in EEG_BANDS) and not unworn:
             vals = [float(self.live.get(f"eeg/{b}", (-1.0,))[0]) for b in EEG_BANDS]
             parts.append("eeg " + " ".join(f"{b[0]} {'--' if v < 0 else f'{v:.2f}'}"
                                            for b, v in zip(EEG_BANDS, vals)))
         if "eeg/quality" in self.live:
             parts.append("quality " + " ".join(QUALITY.get(int(v), "?") for v in self.live["eeg/quality"]))
-        if self.signal_rates:
+        if self.signal_rates and not unworn:
             parts.append("signal " + " ".join(f"{k[4:]} {v:.0f}/s" for k, v in sorted(self.signal_rates.items())))
         rows = _rows(parts, _terminal_width())
         sys.stdout.write(self._erase() + "\n".join(rows))

@@ -278,6 +278,20 @@ function renderEngine(e) {
 
   const dl = $("e-facts");
   dl.replaceChildren();
+  if (e.worn) {
+    // /nc/worn, with the evidence behind it: the state decides; in in_hands
+    // the pulse sensor or two good electrodes tell a head from hands.
+    const words = { "-1": "No data", 0: "Not worn", 1: "On a head", 2: "In hands, not on a head yet" };
+    const word = words[e.worn.value] ?? String(e.worn.value);
+    const parts = [word.toLowerCase() === e.worn.reason ? word : `${word} (${e.worn.reason})`];
+    if (e.pulse) parts.push(`pulse: ${(PULSE[e.pulse] || [e.pulse])[0].toLowerCase()}`);
+    if (e.eeg_contact) {
+      const used = Object.values(e.eeg_contact).filter((q) => q !== "disabled");
+      parts.push(`EEG: ${used.filter((q) => q === "ok" || q === "good").length} of ${used.length} electrodes ok`);
+    }
+    if (e.worn.muted) parts.push("EEG and heart rate paused on OSC");
+    fact(dl, "Worn", parts.join(" · "), e.worn.value === 1 ? "ok-text" : e.worn.value === 2 ? "warn-text" : "");
+  }
   if (e.calibrated) {
     const near = e.bias_limit_dps !== null && e.bias_dps.some((b) => Math.abs(b) > 0.9 * e.bias_limit_dps);
     fact(dl, "Calibrated", `${ago(e.calibrated_s_ago)}, gyro bias ${BIAS_FROM[e.bias_source] || e.bias_source}`);

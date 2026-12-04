@@ -31,7 +31,10 @@ python viewer/nc_viewer.py --osc-port 7003
 **Cards.** Left, what is happening: **state** (the engine state: disconnected,
 idle, in_hands, calibrating, active or resetting; a progress bar per pending change, with room kept for two so the cards below move less,
 the engine link and the phase), **headset** (label, battery and time left with
-`muse_direct`, yaw/pitch/roll; in its heading one dot per electrode from
+`muse_direct`, yaw/pitch/roll while tracking; in its heading the `/nc/worn` word
+("on its stand", or "in hands" in orange; nothing while it is on a head; on
+the stand or with no data the dots and heart dim, as the engine stops sending
+EEG and heart rate then), one dot per electrode from
 `/nc/eeg/quality`, TP9 AF7 AF8 TP10 left to right (green good, yellow ok, red
 bad, dark off or no headset; hover for the verdict) and a heart for the PPG
 from `/nc/heart` (green and beating at the heart rate with the bpm next to it,

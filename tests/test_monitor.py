@@ -84,3 +84,26 @@ def test_a_narrow_terminal_gets_rows_instead_of_a_wrapped_line(capsys, monkeypat
     assert len(rows) > 1 and all(len(r) < 60 for r in rows)
     assert "heart 64 bpm" in frame and "link ok" in frame  # nothing cut off
     assert frame.startswith(f"\r\x1b[{len(rows) - 1}A")  # redrawn in place
+
+
+def test_worn_prints_on_change_and_says_eeg_and_heart_are_paused(capsys):
+    mon = Monitor("/nc", raw=False)
+    mon.handle("/nc/worn", 1, "tracking")
+    mon.handle("/nc/worn", 1, "tracking")  # repeated every second: printed once
+    mon.handle("/nc/worn", 0, "on its stand")
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if "worn" in ln]
+    assert len(lines) == 2
+    assert "1 on a head (tracking)" in lines[0] and "paused" not in lines[0]
+    assert "0 not worn (on its stand): EEG and heart rate paused" in lines[1]
+
+
+def test_not_worn_replaces_stale_eeg_and_heart_in_the_live_line(capsys):
+    mon = Monitor("/nc", raw=False)
+    mon.tty = True
+    mon.handle("/nc/heart", 64.4, 0.9, 0.5, 0)
+    mon.handle("/nc/eeg/alpha", 0.3)
+    mon.handle("/nc/worn", 0, "on its stand")
+    mon._draw(force=True)
+    live = capsys.readouterr().out.split("\r")[-1]
+    assert "NOT WORN (on its stand): EEG and heart rate paused" in live
+    assert "heart 64" not in live and "eeg d" not in live
