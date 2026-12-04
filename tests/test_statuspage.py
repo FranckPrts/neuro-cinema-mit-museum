@@ -197,3 +197,78 @@ def test_eeg_page_is_absent_without_eeg():
             urllib.request.urlopen(page.address + "/eeg", timeout=5)
     finally:
         page.close()
+
+
+def _post_code(url, body):
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, json.load(resp)
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+def test_notify_status_and_test_message():
+    from neurocinema.config import NotifyConfig
+    from neurocinema.notify import Notifier
+
+    sent = []
+    notifier = Notifier(NotifyConfig(enabled=True, server="http://127.0.0.1:2586", topic="nc-test-x",
+                                     token="tk_hidden"),
+                        post=lambda url, body, headers, timeout: sent.append(json.loads(body)))
+    page = StatusPage(None, "127.0.0.1", 0, engine=PageLink(), notify=notifier)
+    page.start()
+    try:
+        got = _get(page.address + "/api/notify")
+        assert all(got.pop("messages").values())
+        assert got == {"enabled": True, "server": "http://127.0.0.1:2586", "topic": "nc-test-x",
+                       "pending": 0, "last": None}
+        html = urllib.request.urlopen(page.address + "/", timeout=5).read()
+        assert b"Staff alerts (ntfy)" in html and b"/api/notify/test" in html
+
+        url = page.address + "/api/notify/test"
+        assert _post_code(url, b'{"message": ""}')[0] == 400
+        assert _post_code(url, b'{"message": "   "}')[0] == 400
+        assert _post_code(url, json.dumps({"message": "x" * 501}).encode())[0] == 400
+        assert _post_code(url, b'{"text": "hi"}')[0] == 400
+        assert _post_code(url, json.dumps({"message": "Café … " + "x" * 490}).encode()) \
+            == (200, {"ok": True})
+        assert _post_code(url, b'{"message": "again"}')[0] == 429  # under 5 s after the last
+        assert _get(page.address + "/api/notify")["pending"] == 1
+        notifier.deliver_one()
+        last = _get(page.address + "/api/notify")["last"]
+        assert last["ok"] and last["message"].startswith("Café …")
+        assert sent[0]["title"] == "NeuroCinema test"
+        assert b"tk_hidden" not in urllib.request.urlopen(page.address + "/api/notify", timeout=5).read()
+    finally:
+        page.close()
+
+
+def test_notify_test_is_409_when_off():
+    from neurocinema.config import NotifyConfig
+    from neurocinema.notify import Notifier
+
+    page = StatusPage(None, "127.0.0.1", 0, engine=PageLink(), notify=Notifier(NotifyConfig()))
+    page.start()
+    try:
+        assert _get(page.address + "/api/notify")["enabled"] is False
+        assert _post_code(page.address + "/api/notify/test", b'{"message": "hi"}') == \
+            (409, {"error": "notify is off"})
+    finally:
+        page.close()
+
+
+def test_notify_test_is_409_when_test_messages_are_off():
+    from neurocinema.config import NotifyConfig
+    from neurocinema.notify import Notifier
+
+    c = NotifyConfig(enabled=True, topic="nc-test-x")
+    c.messages.test = False
+    page = StatusPage(None, "127.0.0.1", 0, engine=PageLink(), notify=Notifier(c, post=lambda *a: None))
+    page.start()
+    try:
+        assert _get(page.address + "/api/notify")["messages"]["test"] is False
+        code, body = _post_code(page.address + "/api/notify/test", b'{"message": "hi"}')
+        assert code == 409 and "test = false" in body["error"]
+    finally:
+        page.close()

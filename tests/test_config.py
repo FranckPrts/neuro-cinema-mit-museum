@@ -169,3 +169,32 @@ def test_in_hands_settings_load(tmp_path):
     f.write_text("[interaction]\nnod_cooldown_s = -1\n")
     with pytest.raises(ConfigError, match="nod_cooldown_s"):
         load_config([f])
+
+
+def test_notify_is_off_by_default_and_validated(tmp_path):
+    assert Config().notify.enabled is False
+    f = tmp_path / "local.toml"
+    f.write_text("[notify]\nenabled = true\ntopic = 'nc-test-Ab_9'\nserver = 'http://localhost:2586'\n")
+    n = load_config([f]).notify
+    assert n.enabled and n.topic == "nc-test-Ab_9" and n.retry_for_s == 600.0
+    f.write_text("[notify]\ntopic = 'has space'\n")  # off: not checked
+    load_config([f])
+    for bad in ("enabled = true\ntopic = ''\n",
+                "enabled = true\ntopic = 'has space'\n",
+                f"enabled = true\ntopic = '{'x' * 65}'\n",
+                "enabled = true\ntopic = 'ok'\nserver = 'ntfy.sh'\n",
+                "timeout_s = 0\n",
+                "retry_for_s = -1\n",
+                "tokn = 'x'\n",
+                "[notify.messages]\nengine_startd = false\n",
+                "[notify.messages]\noffline = 'no'\n"):
+        f.write_text(bad if bad.startswith("[") else "[notify]\n" + bad)
+        with pytest.raises(ConfigError):
+            load_config([f])
+
+
+def test_notify_messages_switch(tmp_path):
+    f = tmp_path / "local.toml"
+    f.write_text("[notify.messages]\nengine_started = false\n")
+    m = load_config([f]).notify.messages
+    assert m.engine_started is False and m.offline is True

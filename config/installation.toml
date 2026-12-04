@@ -114,6 +114,30 @@ enabled = true                # staff page: engine state, calibrate / put down /
 host = "127.0.0.1"            # "0.0.0.0" to reach it from a tablet on the same network
 port = 8081                   # 8080 is the 3D viewer (viewer/nc_viewer.py)
 
+[notify]
+# Phone / desktop alerts for staff through ntfy (https://ntfy.sh).
+# For now: a TEST server/topic. Put the real values in config/local.toml.
+enabled = false
+server = "https://ntfy.sh"    # or a self-hosted ntfy, e.g. "http://192.168.1.20:2586"
+topic = ""                    # long and hard to guess on ntfy.sh: anyone who knows it can read it
+token = ""                    # access token for a protected server (local.toml only, never committed)
+title = "NeuroCinema"         # notification title prefix
+status_url = ""               # e.g. "http://neurocinema.local:8081": tapping a notification opens it
+timeout_s = 5.0               # one HTTP request
+retry_for_s = 600.0           # keep retrying a failed message this long, then drop it
+
+[notify.messages]
+# Which alerts this machine sends: false = never. Text, priority and tags of
+# each: the README's "Staff alerts (ntfy)" table (from MESSAGES in src/neurocinema/notify.py).
+swap_soon = true              # "Swap headset A soon (...)": battery or time left low (priority 4)
+offline = true                # "Offline: no headset in use" (priority 5)
+all_good = true               # "All good again: ...", 30 s after a sent swap_soon / offline (priority 3)
+engine_started = true         # "Engine started" (priority 2, silent)
+engine_restarted = true       # "Engine restarted after an unexpected stop (...)" (priority 5)
+engine_stopped = true         # "Engine stopped": clean stop (priority 3)
+engine_error = true           # "Engine stopped after an error (...)" (priority 5)
+test = true                   # the status page's Send button (off = the page cannot send tests)
+
 [imu]
 backend = "vqf"               # orientation filter: "vqf" or "complementary"
 forward_axis = "x"           # sensor axis pointing out of the forehead: x -x y -y z -z (verify on hardware)

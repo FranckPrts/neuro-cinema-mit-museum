@@ -46,6 +46,7 @@ The same thing from a terminal (`--fresh` rebuilds):
 | --- | --- |
 | `bash scripts/nc-setup-env.sh` | `.\scripts\nc-setup-env.ps1` |
 | `bash scripts/nc-cleanup.sh` | `.\scripts\nc-cleanup.ps1` |
+| `bash scripts/nc-notify-setup.sh` | `.\scripts\nc-notify-setup.ps1` ([Staff alerts](#staff-alerts-ntfy)) |
 | `scripts/nc-venv-shell.sh -c "<command>"` | `.\scripts\nc-venv-shell.ps1 -c "<command>"` |
 
 Each `scripts/*.sh` has a PowerShell twin `scripts/*.ps1` with the same steps and
@@ -299,6 +300,126 @@ a sweep per electrode coloured by its quality verdict, the spectrum, band
 powers and blinks ([The /eeg page](#the-eeg-page)). The in-use headset's card
 on the status page also shows the four verdicts as chips (hover for the pooled
 SD).
+
+## Staff alerts (ntfy)
+
+The engine can push alerts to staff phones and desktops through
+[ntfy](https://ntfy.sh) (`[notify]`, off by default). Messages are sent from
+their own thread and retried for `notify.retry_for_s` (10 min) when the
+network is down.
+
+### Every alert, and switching them off
+
+This is the full list. Each alert has a switch of the same name in
+`[notify.messages]`: all are on by default, and `false` turns one off on that
+machine, e.g. in its `config/local.toml`:
+
+```toml
+[notify.messages]
+engine_started = false        # no "Engine started" on this machine
+```
+
+The status page's Staff alerts panel lists the ones switched off. With
+`test = false` its Send button is greyed out.
+
+<!-- From MESSAGES in src/neurocinema/notify.py: `python -m neurocinema.notify` prints this table.
+     tests/test_notify.py fails if it differs. -->
+| `[notify.messages]` switch | Text | Sent when | Priority | Tags |
+| --- | --- | --- | --- | --- |
+| `swap_soon` | `{headline}` | headset alert turns `swap_soon` (battery or time left low); muse_direct only | 4 (high) | `battery` |
+| `offline` | `{headline}` | headset alert turns `offline` (no headset in use for a while); muse_direct only | 5 (max) | `warning` |
+| `all_good` | `All good again: {headline}` | back to `ok` for 30 s, after a swap_soon or offline that was sent | 3 (default) | `white_check_mark` |
+| `engine_started` | `Engine started` | the engine starts, after a clean stop last time | 2 (low) | none |
+| `engine_restarted` | `Engine restarted after an unexpected stop (last running {last_running})` | the engine starts and `run/engine.running` is still there (crash, power cut, killed) | 5 (max) | `rotating_light` |
+| `engine_stopped` | `Engine stopped` | clean stop: Ctrl+C, Ctrl+Break, SIGTERM, `run/engine.stop` | 3 (default) | none |
+| `engine_error` | `Engine stopped after an error ({error})` | the main loop raised an error | 5 (max) | `rotating_light` |
+| `test` | `{text}` (title: `{title} test`) | Send on the status page (off = the page cannot send tests) | 3 (default) | `speech_balloon` |
+
+- The title is `[notify] title` (e.g. "NeuroCinema Mac"). `{headline}` is the
+  status page's headline, e.g. "Swap headset A soon (18 %, about 12 min left)"
+  or "Offline: no headset in use".
+- Priority is ntfy's: 5 (max) may override Do Not Disturb, 2 (low) arrives
+  without a sound, 3 is the default. Tags with an emoji name show as icons.
+- Headset alerts go out only when the alert changes; the same one is not sent
+  again within 10 min, and `all_good` only takes back an alert that was sent.
+- To add or change an alert: edit `MESSAGES` in `src/neurocinema/notify.py`, keep
+  the switches in `NotifyMessagesConfig` (`config.py`) and
+  `config/installation.toml` in step, and paste the output of
+  `python -m neurocinema.notify` over the table above.
+
+### Turning it on
+
+To try it with a test topic, on macOS or Windows:
+
+1. Add a `[notify]` section with a new random topic to `config/local.toml`
+   (never `installation.toml`; anyone who knows the topic can read it on ntfy.sh):
+
+   | macOS / Linux (bash) | Windows (PowerShell) |
+   | --- | --- |
+   | `bash scripts/nc-notify-setup.sh` | `.\scripts\nc-notify-setup.ps1` |
+
+   It prints the topic. It leaves an existing `[notify]` section alone.
+
+   **Mac and Windows PC on the same phone subscription:** both machines use
+   the same topic, each with its own title, so one subscription gets both
+   and each alert says which machine sent it. Set up the Mac first (its topic
+   is in the Mac's `config/local.toml`, `[notify] topic`, with
+   `title = "NeuroCinema Mac"`), then run this on the Windows machine, from the
+   repo folder, with the Mac's topic in place of `nc-test-...`:
+
+   ```powershell
+   .\scripts\nc-notify-setup.ps1 --topic nc-test-... --title "NeuroCinema PC"
+   ```
+
+   and restart the engine there. The topic is not written here because this
+   file is committed and anyone who knows a topic can read it.
+
+   By hand instead: generate a topic with
+   `python -c "import secrets; print('nc-test-' + secrets.token_urlsafe(12))"`
+   (the same command in bash and PowerShell), then add:
+
+   ```toml
+   [notify]
+   enabled = true
+   server = "https://ntfy.sh"     # or a local server, see below
+   topic = "nc-test-..."
+   title = "NeuroCinema"          # e.g. "NeuroCinema PC" to tell machines apart
+   status_url = ""                # e.g. "http://neurocinema.local:8081": tapping a notification opens it
+   ```
+
+2. Subscribe to the topic in the ntfy app (iOS / Android: + , then the topic
+   name; for a self-hosted server, set its URL) or open `<server>/<topic>` in a
+   browser and allow notifications (on a Windows desktop, Chrome or Edge can
+   install it as an app; it notifies while the browser or that app runs).
+3. Restart the engine; the phone gets "Engine started". Open the status page
+   and press **Send** under **Staff alerts (ntfy)** at the bottom. The line
+   under it says when it went out, or why not.
+
+Without internet (or to test offline), run ntfy on the machine and point
+`server` at it (`--server http://localhost:2586` in the setup scripts):
+
+| | macOS | Windows (PowerShell) |
+| --- | --- | --- |
+| install | `brew install ntfy` | `scoop install ntfy`, or the `ntfy_<version>_windows_amd64.zip` from [the releases](https://github.com/binwiederhier/ntfy/releases), with `ntfy.exe` on the Path |
+| run | `ntfy serve --listen-http :2586 --base-url http://localhost:2586` | `ntfy serve --listen-http :2586 --base-url http://localhost:2586` |
+
+http://localhost:2586/<topic> in a browser shows the messages.
+
+Stopping: Ctrl+C (or Ctrl+Break on Windows), SIGTERM and the cleanup scripts
+stop the engine cleanly and send "Engine stopped". Windows has no SIGTERM
+for console programs, so `nc-cleanup.ps1` first creates `run\engine.stop`,
+which the engine checks once a second (any script can do the same). Closing
+the engine's console window, or Task Manager's End task, kills it at once:
+the next start reports it as "restarted after an unexpected stop".
+
+Limits: phones only get alerts while the museum network reaches the internet
+(on iOS, instant push only comes through ntfy.sh, also for a self-hosted
+server's upstream). Without internet, the status page with its alert sound on
+is the alert channel: it beeps (three tones, then every 5 min) on swap soon,
+offline and when it loses contact with the engine, and remembers the sound
+setting across reloads (one tap on "Tap to turn alerts back on" after a
+reload, as browsers require). A crash is only reported when the engine starts
+again; restarting it automatically (launchd) is a separate task.
 
 ## Headset manager (proof of concept)
 
@@ -882,6 +1003,7 @@ sensor data is ever written to disk.
 | `src/neurocinema/heartrate.py` | heart rate from the PPG (`/nc/heart`) |
 | `src/neurocinema/eeg.py` | EEG: band-pass, spectrum and band powers, quality verdict, blinks (`/nc/eeg/*`), the /eeg page's feed |
 | `src/neurocinema/statuspage.py`, `static/status.html`, `osc.html`, `eeg.html` | local status page for staff, the OSC monitor and the EEG page |
+| `src/neurocinema/notify.py` | staff alerts through ntfy: headset alerts, engine started / stopped / restarted, status page test, `scripts/nc-notify-setup.*` turns them on |
 | `src/neurocinema/sim/` | virtual head and keyboard control |
 | `oscrec.py` | `nc-osc-record` / `nc-osc-play`: record the OSC output, replay it to TouchDesigner |
 | `bench/imu/` | IMU-only recording and replay, to compare orientation backends on real data |

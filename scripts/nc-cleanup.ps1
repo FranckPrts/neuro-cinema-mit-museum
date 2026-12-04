@@ -5,6 +5,8 @@
 #
 # Windows has no SIGTERM for console programs: the polite stop (taskkill without /F) usually
 # only works for windowed ones (muselsl view), so console ones are force-stopped after the wait.
+# The engine is asked first through run\engine.stop (it checks once a second and exits cleanly),
+# so staff alerts (ntfy) say "Engine stopped" instead of "restarted after an unexpected stop".
 # The OSC recorder writes each message as it arrives, so its file is kept.
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
@@ -30,6 +32,12 @@ function Get-Matching {  # processes whose command line contains $Pattern (eithe
 }
 
 $found = $false
+$engine = @(Get-Matching 'nc-engine') + @(Get-Matching 'python -m neurocinema')
+if ($engine.Count -gt 0) {
+    New-Item -ItemType Directory -Force 'run' | Out-Null
+    Set-Content -Path 'run\engine.stop' -Value 'stop' -Encoding ascii
+    Write-Host 'asking the engine to stop (run\engine.stop)'
+}
 foreach ($p in $patterns) {
     $procs = @(Get-Matching $p)
     if ($procs.Count -gt 0) {
@@ -40,7 +48,7 @@ foreach ($p in $patterns) {
 }
 
 if ($found) {
-    foreach ($i in 1..6) {  # up to 3 s for a clean exit (muselsl releases the headset)
+    foreach ($i in 1..10) {  # up to 5 s for a clean exit (the engine sees the stop file, muselsl releases the headset)
         $alive = $false
         foreach ($p in $patterns) { if (@(Get-Matching $p).Count -gt 0) { $alive = $true } }
         if (-not $alive) { break }
@@ -53,7 +61,7 @@ if ($found) {
             foreach ($proc in $procs) { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue }
         }
     }
-    Remove-Item -Force 'run\muselsl.pid' -ErrorAction SilentlyContinue
+    Remove-Item -Force 'run\muselsl.pid', 'run\engine.stop' -ErrorAction SilentlyContinue
 } else {
     Write-Host 'nothing of ours was running'
 }

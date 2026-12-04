@@ -19,6 +19,9 @@
     POST /api/select   {"label": "B"}   use headset B (staff then lift it)
     POST /api/release  stop using the current headset
     POST /api/reconnect
+    GET  /api/notify   staff alerts (ntfy): on or off, server, topic, queued, last result
+    POST /api/notify/test  {"message": "..."}   send a test message (1-500 characters;
+                       409 when [notify] is off, 429 if the last test was under 5 s ago)
 
 The headset routes need source.kind = "muse_direct". Runs on its own thread;
 commands are queued to the main loop.
@@ -29,6 +32,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import parse_qs, urlsplit
@@ -36,22 +40,25 @@ from urllib.parse import parse_qs, urlsplit
 from .app import PAGE_COMMANDS, PageLink
 from .eeg import EegFeed
 from .headsets import HeadsetManager
+from .notify import Notifier
 from .oscwatch import OscWatch
 
 log = logging.getLogger(__name__)
 
-MAX_BODY = 1024
+MAX_BODY = 4096  # a 500-character test message, in UTF-8 and JSON escapes
+TEST_MAX_CHARS = 500
+TEST_EVERY_S = 5.0
 
 
 class StatusPage:
     def __init__(self, manager: HeadsetManager | None, host: str, port: int, engine: PageLink | None = None,
-                 osc: OscWatch | None = None, eeg: EegFeed | None = None):
+                 osc: OscWatch | None = None, eeg: EegFeed | None = None, notify: Notifier | None = None):
         self.manager = manager
         static = files("neurocinema").joinpath("static")
         page = static.joinpath("status.html").read_bytes()
         osc_page = static.joinpath("osc.html").read_bytes()
         eeg_page = static.joinpath("eeg.html").read_bytes()
-        handler = _make_handler(manager, engine, page, osc, osc_page, eeg, eeg_page)
+        handler = _make_handler(manager, engine, page, osc, osc_page, eeg, eeg_page, notify)
         self.server = ThreadingHTTPServer((host, port), handler)
         self.server.daemon_threads = True
         self.address = f"http://{host}:{self.server.server_address[1]}"
@@ -68,7 +75,28 @@ class StatusPage:
 
 def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page: bytes,
                   osc: OscWatch | None = None, osc_page: bytes = b"", eeg: EegFeed | None = None,
-                  eeg_page: bytes = b""):
+                  eeg_page: bytes = b"", notify: Notifier | None = None):
+    last_test = [float("-inf")]  # monotonic time of the last test message
+    test_lock = threading.Lock()
+
+    def notify_test(body) -> tuple[int, dict]:
+        if notify is None or not notify.enabled:
+            return 409, {"error": "notify is off"}
+        if not notify.wants("test"):
+            return 409, {"error": "test messages are off ([notify.messages] test = false)"}
+        message = body.get("message") if isinstance(body, dict) else None
+        if not isinstance(message, str) or not message.strip():
+            return 400, {"error": "empty message"}
+        if len(message) > TEST_MAX_CHARS:
+            return 400, {"error": f"longer than {TEST_MAX_CHARS} characters"}
+        with test_lock:
+            now = time.monotonic()
+            if now - last_test[0] < TEST_EVERY_S:
+                return 429, {"error": f"wait {TEST_EVERY_S - (now - last_test[0]):.0f} s between tests"}
+            last_test[0] = now
+        notify.test(message.strip())
+        return 200, {"ok": True}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # keep the engine log clean
             log.debug("%s " + fmt, self.address_string(), *args)
@@ -108,6 +136,8 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
                 self._json(200, osc.snapshot())
             elif self.path == "/api/engine" and engine is not None:
                 self._json(200, engine.status())
+            elif self.path == "/api/notify" and notify is not None:
+                self._json(200, notify.status())
             else:
                 self._json(404, {"error": "not found"})
 
@@ -131,6 +161,9 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
                     self._json(400, {"error": str(e)})
                     return
                 self._json(200, {"ok": True, "disabled": list(disabled)})
+                return
+            if self.path == "/api/notify/test" and notify is not None:
+                self._json(*notify_test(body))
                 return
             command = self.path.removeprefix("/api/engine/")
             if engine is not None and command != self.path and command in PAGE_COMMANDS:

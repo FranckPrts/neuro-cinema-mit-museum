@@ -86,10 +86,18 @@
   dl.facts dd { margin: 0; }
   .warn-text { color: var(--warn); }
   .ok-text { color: var(--ok); }
+  .notify-form { display: flex; gap: 10px; margin: 10px 0 6px; }
+  .notify-form input { flex: 1; min-width: 0; font: inherit; padding: 10px 12px; border-radius: 10px;
+                       border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  .notify-form button { width: auto; }
+  .notify-off { opacity: .45; }
+  .notify-off input, .notify-off button { pointer-events: none; }
+  #sound-again { display: none; font-size: 20px; padding: 18px; margin-bottom: 18px; }
 </style>
 </head>
 <body>
 <main>
+  <button id="sound-again" class="primary">Tap to turn alerts back on</button>
   <div id="banner" class="banner"><h1 id="headline">Loading…</h1><p id="detail"></p></div>
   <p id="conn" class="small">Cannot reach the engine. Is the computer on and nc-engine running?</p>
 
@@ -145,6 +153,18 @@
   <p class="small"><a href="/osc">OSC monitor</a>: every OSC address in and out, with its last value.
     <a href="/eeg">EEG</a>: live traces, signal quality, spectrum and blinks.</p>
   <div id="unknown"></div>
+
+  <h2>Staff alerts (ntfy)</h2>
+  <div id="notify" class="card notify-off">
+    <p id="n-where" class="small" style="margin-top:0">Loading…</p>
+    <form id="n-form" class="notify-form">
+      <input id="n-text" type="text" maxlength="500" value="Test from the NeuroCinema status page"
+             aria-label="Test message" disabled>
+      <button id="n-send" class="primary" type="submit" disabled>Send</button>
+    </form>
+    <p id="n-result" class="small" style="margin-bottom:0"></p>
+    <p id="n-muted" class="small" style="margin-bottom:0"></p>
+  </div>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -152,20 +172,48 @@ let soundOn = false, audio = null, lastAlert = "ok", lastBeep = 0, current = nul
     eegSignal = null;
 let hsPhase = null;  // the headset manager's phase (managed only)
 
+// Three short rising tones: easier to notice than one beep.
 function beep() {
   if (!soundOn || !audio) return;
-  const o = audio.createOscillator(), g = audio.createGain();
-  o.frequency.value = 880; g.gain.value = 0.15;
-  o.connect(g); g.connect(audio.destination);
-  o.start(); o.stop(audio.currentTime + 0.35);
+  if (audio.state === "suspended") audio.resume();
+  const t0 = audio.currentTime;
+  [660, 880, 1100].forEach((f, i) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    const t = t0 + i * 0.18;
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+    o.connect(g); g.connect(audio.destination);
+    o.start(t); o.stop(t + 0.16);
+  });
 }
 
-$("sound").onclick = () => {
-  soundOn = !soundOn;
+// Remembered across reloads; browsers still need one tap before playing sound.
+function remember(on) {
+  try { localStorage.setItem("nc-sound", on ? "1" : "0"); } catch (e) { /* private window etc. */ }
+}
+function setSound(on) {
+  soundOn = on;
   if (soundOn && !audio) audio = new (window.AudioContext || window.webkitAudioContext)();
   $("sound").textContent = soundOn ? "Turn off alert sound" : "Turn on alert sound";
+  $("sound-again").style.display = "none";
+  remember(soundOn);
   if (soundOn) beep();
-};
+}
+$("sound").onclick = () => setSound(!soundOn);
+$("sound-again").onclick = () => setSound(true);
+try {
+  if (localStorage.getItem("nc-sound") === "1") $("sound-again").style.display = "block";
+} catch (e) { /* no storage: start with sound off */ }
+
+// Beep on a new alert, then again every 5 min while it lasts.
+function alertSound(alert) {
+  if (alert !== "ok" && (alert !== lastAlert || Date.now() - lastBeep > 300000)) {
+    beep(); lastBeep = Date.now();
+  }
+  lastAlert = alert;
+}
 
 async function post(path, body) {
   await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -471,10 +519,7 @@ function render(s) {
     unk.appendChild(p);
   }
 
-  if (s.alert !== "ok" && (s.alert !== lastAlert || Date.now() - lastBeep > 300000)) {
-    beep(); lastBeep = Date.now();
-  }
-  lastAlert = s.alert;
+  alertSound(s.alert);
 }
 
 async function refresh() {
@@ -485,17 +530,88 @@ async function refresh() {
     pulse = e ? e.pulse : null;  // drawn on the in-use headset card
     eegContact = e ? e.eeg_contact : null;  // likewise, per EEG electrode
     eegSignal = e ? e.eeg_signal : null;  // the numbers behind each chip (tooltip)
-    render(await hs.json());
+    const status = await hs.json();
+    render(status);
     if (e && e.state) renderEngine(e);
+    if (status.managed === false && lastAlert === "lost") lastAlert = "ok";  // contact is back
     $("conn").style.display = "none";
   } catch (e) {
     $("conn").style.display = "block";
     $("banner").className = "banner offline";
     $("headline").textContent = "Status page lost contact with the engine";
+    alertSound("lost");
   }
 }
+
+// --- Staff alerts (ntfy) ---
+let notifyOn = false, notifySending = false;
+
+function renderNotify(n) {
+  const messages = n.messages || {};
+  notifyOn = !!n.enabled && messages.test !== false;  // the Send button needs both
+  $("notify").classList.toggle("notify-off", !notifyOn);
+  $("n-text").disabled = $("n-send").disabled = !notifyOn || notifySending;
+  const where = $("n-where");
+  const muted = Object.keys(messages).filter((k) => !messages[k]);
+  $("n-muted").textContent = n.enabled && muted.length
+    ? `Switched off on this machine ([notify.messages]): ${muted.join(", ")}.` : "";
+  if (!n.enabled) {
+    where.textContent = "Phone alerts are off. Set [notify] in config/local.toml.";
+    $("n-result").textContent = "";
+    return;
+  }
+  const url = `${n.server}/${n.topic}`;
+  where.innerHTML = "Sending to <b></b>. Subscribe to this topic in the ntfy app or at <a></a> in a browser.";
+  where.querySelector("b").textContent = url;
+  const a = where.querySelector("a");
+  a.href = url; a.target = "_blank"; a.rel = "noopener"; a.textContent = url;
+  const last = n.last, res = $("n-result");
+  res.className = "small";
+  if (!last) {
+    res.textContent = n.pending ? "Sending…" : "Nothing sent yet.";
+  } else {
+    const at = new Date(last.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    if (last.ok) {
+      res.textContent = `Sent at ${at}` + (n.pending ? ` (${n.pending} more queued)` : "");
+      res.classList.add("ok-text");
+    } else {
+      res.textContent = (last.retrying ? "Not sent yet, retrying: " : `Failed at ${at}: `) + last.error;
+      res.classList.add("warn-text");
+    }
+  }
+}
+
+async function refreshNotify() {
+  try {
+    const r = await fetch("/api/notify", { cache: "no-store" });
+    if (r.ok) renderNotify(await r.json());
+  } catch (e) { /* refresh() already says the engine is unreachable */ }
+}
+
+$("n-form").onsubmit = async (ev) => {  // the Send button and Enter
+  ev.preventDefault();
+  if (!notifyOn || notifySending) return;
+  notifySending = true;
+  $("n-send").disabled = true;
+  const res = $("n-result");
+  try {
+    const r = await fetch("/api/notify/test", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                body: JSON.stringify({ message: $("n-text").value }) });
+    const body = await r.json().catch(() => ({}));
+    res.className = "small" + (r.ok ? "" : " warn-text");
+    res.textContent = r.ok ? "Sending…" : `Not sent: ${body.error || r.status}`;
+  } catch (e) {
+    res.className = "small warn-text";
+    res.textContent = "Not sent: cannot reach the engine";
+  }
+  notifySending = false;
+  setTimeout(refreshNotify, 1500);
+};
+
 refresh();
 setInterval(refresh, 1000);
+refreshNotify();
+setInterval(refreshNotify, 5000);
 </script>
 </body>
 </html>

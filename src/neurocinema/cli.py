@@ -7,11 +7,14 @@ import logging
 import logging.handlers
 import signal
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 from .app import App
-from .config import Config, ConfigError, load_config
+from .config import Config, ConfigError, load_config, repo_path
 from .logthrottle import LogThrottle
+from .notify import Notifier
 from .osc import OscCommandServer, OscOutput
 from .setups import load_setups, startup_name
 
@@ -19,6 +22,30 @@ log = logging.getLogger("neurocinema")
 
 DEFAULT_CONFIG = Path("config/installation.toml")
 LOCAL_CONFIG = Path("config/local.toml")
+# Creating this file stops the engine cleanly (checked once a second). Windows
+# has no SIGTERM for console programs: scripts/nc-cleanup.ps1 uses it, so the
+# stop is not reported as a crash at the next start.
+STOP_FILE = "run/engine.stop"
+
+
+def stop_file_hook(path: Path, stop: Callable[[], None]) -> Callable[[float], None]:
+    """An App hook: calls `stop` once `path` exists (and deletes it)."""
+    next_check = [0.0]
+
+    def tick(_now: float) -> None:
+        mono = time.monotonic()  # the source's clock may not be wall time
+        if mono < next_check[0]:
+            return
+        next_check[0] = mono + 1.0
+        try:
+            if path.exists():
+                path.unlink()
+                log.info("stop requested (%s)", path.name)
+                stop()
+        except OSError as e:
+            log.warning("cannot read or delete %s: %s", path, e)
+
+    return tick
 
 
 def setup_logging(cfg: Config, level_override: str | None) -> None:
@@ -188,14 +215,20 @@ def main(argv: list[str] | None = None) -> int:
         source = LslImuSource(cfg.muse)
 
     app = App(cfg, source, out, commands=commands, setups=setups, camera=camera, watch=watch)
+    managed = cfg.source.kind == "muse_direct"
+    # Staff alerts (ntfy). Built even when off, so the status page can say so.
+    notifier = Notifier(cfg.notify)
+    app.hooks.append(notifier.hook(source.snapshot if managed else None))
+    stop_path = repo_path(STOP_FILE)
+    stop_path.unlink(missing_ok=True)  # left from a run that never read it
+    app.hooks.append(stop_file_hook(stop_path, app.stop_event.set))
 
     if cfg.status_page.enabled:
         from .statuspage import StatusPage
 
-        managed = cfg.source.kind == "muse_direct"
         try:
             page = StatusPage(source if managed else None, cfg.status_page.host, cfg.status_page.port,
-                              engine=app.page, osc=watch, eeg=app.eeg_feed)
+                              engine=app.page, osc=watch, eeg=app.eeg_feed, notify=notifier)
         except OSError as e:
             log.error("cannot serve the status page on %s:%d (%s)", cfg.status_page.host, cfg.status_page.port, e)
             if managed:
@@ -226,10 +259,19 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
+    if hasattr(signal, "SIGBREAK"):  # Windows: Ctrl+Break in the console
+        signal.signal(signal.SIGBREAK, stop)
 
+    notifier.start()
+    notifier.engine_started()
+    error: BaseException | None = None
     try:
         app.run()
+    except BaseException as e:
+        error = e
+        raise
     finally:
+        closers.append(lambda: notifier.engine_stopped(error))  # "Engine stopped", flush, delete the marker
         for close in closers:
             close()
     return 0

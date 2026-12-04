@@ -8,6 +8,7 @@ rejected so a typo never silently falls back to a default.
 from __future__ import annotations
 
 import importlib.util
+import re
 import tomllib
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
@@ -241,6 +242,38 @@ class StatusPageConfig:
 
 
 @dataclass
+class NotifyMessagesConfig:
+    # Which staff alerts this machine sends (false = never). One switch per
+    # message in notify.MESSAGES, where their text, priority and tags live;
+    # the README's "Staff alerts (ntfy)" table lists them all.
+    swap_soon: bool = True
+    offline: bool = True
+    all_good: bool = True
+    engine_started: bool = True
+    engine_restarted: bool = True
+    engine_stopped: bool = True
+    engine_error: bool = True
+    test: bool = True
+
+
+@dataclass
+class NotifyConfig:
+    # Phone / desktop alerts for staff through ntfy (https://ntfy.sh): swap
+    # soon, offline, engine started / restarted after a crash / stopped, and a
+    # test message from the status page. Off by default; put the server and
+    # topic (and any token) in config/local.toml.
+    enabled: bool = False
+    server: str = "https://ntfy.sh"  # or a self-hosted ntfy, e.g. "http://192.168.1.20:2586"
+    topic: str = ""  # long and hard to guess on ntfy.sh: anyone who knows it can read it
+    token: str = ""  # access token for a protected server (local.toml only, never committed)
+    title: str = "NeuroCinema"  # notification title prefix
+    status_url: str = ""  # e.g. "http://neurocinema.local:8081": tapping a notification opens it
+    timeout_s: float = 5.0  # one HTTP request
+    retry_for_s: float = 600.0  # keep retrying a failed message this long, then drop it
+    messages: NotifyMessagesConfig = field(default_factory=NotifyMessagesConfig)
+
+
+@dataclass
 class ImuConfig:
     # Orientation backend: "vqf" (https://vqf.readthedocs.io) or
     # "complementary" (the filter below, the default until 2026-11-10). VQF
@@ -471,6 +504,7 @@ class Config:
     muse: MuseConfig = field(default_factory=MuseConfig)
     headsets: HeadsetsConfig = field(default_factory=HeadsetsConfig)
     status_page: StatusPageConfig = field(default_factory=StatusPageConfig)
+    notify: NotifyConfig = field(default_factory=NotifyConfig)
     heart_rate: HeartRateConfig = field(default_factory=HeartRateConfig)
     eeg: EegConfig = field(default_factory=EegConfig)
     imu: ImuConfig = field(default_factory=ImuConfig)
@@ -568,6 +602,17 @@ class Config:
             raise ConfigError(f"camera.listen_port {self.camera.listen_port} is already used by [osc]")
         if not self.osc.prefix.startswith("/"):
             raise ConfigError("osc.prefix must start with '/'")
+        n = self.notify
+        if n.enabled:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", n.topic):
+                raise ConfigError("notify.topic: 1 to 64 letters, digits, '-' or '_' (pick a long, "
+                                  "hard-to-guess one on ntfy.sh)")
+            if not n.server.startswith(("http://", "https://")):
+                raise ConfigError(f"notify.server must start with http:// or https://, got {n.server!r}")
+        if n.timeout_s <= 0:
+            raise ConfigError("notify.timeout_s must be positive")
+        if n.retry_for_s < 0:
+            raise ConfigError("notify.retry_for_s must not be negative")
 
 
 def parse_host_port(value: str) -> tuple[str, int]:
