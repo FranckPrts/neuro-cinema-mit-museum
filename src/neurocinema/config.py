@@ -393,8 +393,9 @@ class InteractionConfig:
     # A nod only selects after looking at the target this long (also the
     # time for /dwell to reach 1.0).
     min_dwell_s: float = 0.4
-    # Time spent in SELECTED before tracking resumes.
-    selected_hold_s: float = 2.0
+    # After a nod selects, further nods are ignored (/event nod_ignored
+    # cooldown) and the target is held for this long, so a double nod selects once.
+    nod_cooldown_s: float = 2.0
     # On selection, pull yaw this fraction of the way to the screen centre.
     reanchor_gain: float = 0.5
     # After a shake: wait for stillness this long (or the timeout), then zero yaw.
@@ -421,8 +422,16 @@ class InteractionConfig:
     stand_noise_file: str = "run/stand-noise.json"
     idle_tilt_deg: float = 0.0
     idle_tilt_s: float = 3.0
-    # Leaving IDLE: any gyro reading above this starts calibration.
+    # Leaving IDLE: any gyro reading above this means the headset was picked
+    # up (IN_HANDS; CALIBRATING with auto_calibrate).
     wake_dps: float = 30.0
+    # The calibration mode at startup (the status page and /cmd/auto_calibrate
+    # switch it while running). false: calibration starts only on
+    # /cmd/recalibrate (or /cmd/start) from TouchDesigner, since visitors pass
+    # the headset on between chapters. true, for running without TouchDesigner:
+    # IN_HANDS goes straight on to calibrating (picking it up, a mid-session
+    # reconnect, a handover); such a calibration on the stand goes back to IDLE.
+    auto_calibrate: bool = False
     # After a headset swap (a new headset id, e.g. staff confirmed one by
     # lifting it), IDLE ignores motion until the headset has lain on its stand
     # for `imu.idle_bias_min_s` (`idle_floor_min_s` while its stand noise is
@@ -538,6 +547,8 @@ class Config:
                               f"got {self.targets.areas!r}")
         if self.interaction.start_phase not in ("choosing", "watching"):
             raise ConfigError("interaction.start_phase must be 'choosing' or 'watching'")
+        if self.interaction.nod_cooldown_s < 0:
+            raise ConfigError("interaction.nod_cooldown_s must not be negative")
         for dest in self.osc.destinations:
             parse_host_port(dest)
         for name in ("nod", "shake"):
@@ -591,10 +602,19 @@ def _coerce(current: Any, value: Any, name: str) -> Any:
     raise ConfigError(f"{name}: unsupported setting type")
 
 
+# Keys that existed once: a clearer error than "unknown" for an old local.toml.
+_REMOVED_KEYS = {
+    "interaction.selected_hold_s": "the selected state is gone (a selection is an event now); "
+                                   "use interaction.nod_cooldown_s",
+}
+
+
 def _merge(obj: Any, data: dict[str, Any], path: str) -> None:
     known = {f.name for f in fields(obj)}
     for key, value in data.items():
         name = f"{path}{key}"
+        if name in _REMOVED_KEYS:
+            raise ConfigError(f"'{name}' was removed: {_REMOVED_KEYS[name]}")
         if key not in known:
             raise ConfigError(f"unknown config key '{name}'")
         current = getattr(obj, key)

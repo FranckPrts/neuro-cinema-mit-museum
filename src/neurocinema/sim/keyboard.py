@@ -24,6 +24,8 @@ simulator keys:
   h                  head shake (reset)
   o                  take headset off / put it on (also: pick it up to confirm)
   c                  drop / restore the Bluetooth connection (out of range)
+  k                  calibrate now (as TouchDesigner's /cmd/recalibrate)
+  v                  hand over (as /cmd/handover: the session ends, in_hands)
   ?                  this help
   q                  quit
 """
@@ -166,6 +168,11 @@ class SimKeyboard:
                 return
             self.source.streaming = not self.source.streaming
             self._say("connection restored" if self.source.streaming else "connection dropped")
+            return
+        elif key in ("k", "v"):
+            name = "recalibrate" if key == "k" else "handover"
+            self.engine.command(name, (), now)
+            self._say(f"{name}: {self.engine.state.value}")
             return
         elif key == "?":
             print(HELP, file=sys.stderr)

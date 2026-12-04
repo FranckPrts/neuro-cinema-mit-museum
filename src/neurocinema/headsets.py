@@ -279,7 +279,7 @@ class HeadsetManager:
             else:
                 self._confirm_deadline = now + self.cfg.confirm_timeout_s
                 code = self.headsets[label].name.removeprefix("Muse-")
-                self._set_phase(Phase.CONFIRMING, now, f"Lift headset {label} (#{code}) off its stand to confirm it.")
+                self._set_phase(Phase.CONFIRMING, now, f"Lift headset {label} (#{code}) off its stand to confirm it, then put it back.")
         elif kind == "connect_failed":
             _, label, reason = event
             if label != self.current:

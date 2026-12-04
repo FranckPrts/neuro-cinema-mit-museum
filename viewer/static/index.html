@@ -573,7 +573,7 @@ const projection = new GazeProjection(scene, conf.room, new THREE.Vector3(VISITO
 // --- live state -----------------------------------------------------------
 // Engine /progress/* (0..1), each a pending state change, with what it leads to.
 const PROGRESS = [["calibration", "calibration"], ["dwell", "dwell"], ["putdown", "put down → idle"],
-  ["recentre", "recentre → active"], ["hold", "hold → active"]];
+  ["recentre", "recentre → active"]];
 let barsSig = null;
 const S = { yaw: 0, pitch: 0, roll: 0, state: "-", target: null, dwell: 0, calibration: 0,
   lastBeat: 0, lastMsg: 0, selected: null, selectedAt: -1e9, flashAt: -1e9, lastHeadset: -1e9, lastPose: -1e9,
@@ -621,7 +621,6 @@ function onMessage(a, v) {
     case "progress/calibration": S.calibration = Number(v[0]); break;
     case "progress/putdown": S.putdown = Number(v[0]); break;
     case "progress/recentre": S.recentre = Number(v[0]); break;
-    case "progress/hold": S.hold = Number(v[0]); break;
     case "heartbeat": S.lastBeat = performance.now(); break;
     case "state":
       if (v[0] !== S.state) logLine(`state ${v[0]}`);

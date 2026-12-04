@@ -77,7 +77,12 @@ def test_engine_over_udp():
         source.streaming = False
         assert wait_for(lambda: rx.has("/nc/state", ["disconnected"]), timeout=4)
         source.streaming = True
-        assert wait_for(lambda: app.engine.state == State.CALIBRATING)
+        assert wait_for(lambda: app.engine.state == State.IN_HANDS)  # mid-session: wait for TD
+
+        tx.send_message("/nc/cmd/recalibrate", [])
+        assert wait_for(lambda: app.engine.state == State.ACTIVE, timeout=8)
+        tx.send_message("/nc/cmd/handover", [])
+        assert wait_for(lambda: rx.has("/nc/state", ["in_hands"]))
     finally:
         app.stop_event.set()
         thread.join(timeout=5)

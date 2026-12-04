@@ -187,7 +187,7 @@ def main(argv: list[str] | None = None) -> int:
             return 4
         source = LslImuSource(cfg.muse)
 
-    app = App(cfg, source, out, commands=commands, setups=setups, camera=camera)
+    app = App(cfg, source, out, commands=commands, setups=setups, camera=camera, watch=watch)
 
     if cfg.status_page.enabled:
         from .statuspage import StatusPage

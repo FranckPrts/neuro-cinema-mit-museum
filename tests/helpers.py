@@ -58,16 +58,30 @@ class Rig:
         self.engine.on_connection(False, self.t)
 
     def start_session(self) -> None:
-        """Connect, wake from IDLE by putting the headset on, calibrate."""
+        """Connect, pick the headset up from IDLE and put it on (IN_HANDS), then
+        calibrate on TouchDesigner's word (or, with auto_calibrate, by itself)."""
         self.run(0.5)
         assert self.engine.state == State.IDLE
         self.head.set_worn(False, self.t)
         self.run(0.2)
         self.head.set_worn(True, self.t)
         self.run(1.6)  # put-on motion
-        assert self.engine.state == State.CALIBRATING
-        self.run(3.5)
+        if self.cfg.interaction.auto_calibrate:
+            assert self.engine.state == State.CALIBRATING
+            self.run(3.5)
+        else:
+            assert self.engine.state == State.IN_HANDS, self.engine.state
+            self.calibrate()
         assert self.engine.state == State.ACTIVE, self.engine.state
+
+    def calibrate(self, max_s: float = 8.0) -> None:
+        """/cmd/recalibrate from TouchDesigner, then samples until calibration
+        ends (at most `max_s`: the virtual head's sway can restart it)."""
+        self.engine.command("recalibrate", (), self.t)
+        assert self.engine.state == State.CALIBRATING
+        end = self.t + max_s
+        while self.engine.state == State.CALIBRATING and self.t < end:
+            self.run(0.05)
 
     @property
     def state(self) -> State:

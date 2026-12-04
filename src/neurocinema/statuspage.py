@@ -8,9 +8,13 @@
                        latest EEG state (null when it is still state k)
     POST /api/eeg/electrode  {"electrode": "TP9", "enabled": false}   leave an electrode out (or back in)
     GET  /api/engine   the engine's state, calibration and "put down" numbers (JSON)
-    POST /api/engine/recalibrate   calibrate now (visitor looks at the middle screen)
-    POST /api/engine/idle          the headset is off (on its stand)
-    POST /api/engine/reset         re-centre yaw (visitor faces the middle)
+    POST /api/engine/<command>  {"args": [...]} (optional): the engine command
+                       /cmd/<command> args, exactly as TouchDesigner would send it:
+         recalibrate     calibrate now (visitor looks at the middle screen)
+         handover        end the visitor's session: the headset changes hands (in_hands)
+         idle            the headset is off (on its stand)
+         reset           re-centre yaw (visitor faces the middle)
+         auto_calibrate  {"args": [1]} calibrate on pickup, [0] wait for TouchDesigner
     GET  /api/status   the headset manager's snapshot, or {"managed": false}
     POST /api/select   {"label": "B"}   use headset B (staff then lift it)
     POST /api/release  stop using the current headset
@@ -130,7 +134,12 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
                 return
             command = self.path.removeprefix("/api/engine/")
             if engine is not None and command != self.path and command in PAGE_COMMANDS:
-                engine.submit(command)
+                args = body.get("args", []) if isinstance(body, dict) else []
+                try:
+                    engine.submit(command, *(args if isinstance(args, list) else [args]))
+                except ValueError as e:
+                    self._json(400, {"error": str(e)})
+                    return
                 self._json(200, {"ok": True})
                 return
             if manager is None:

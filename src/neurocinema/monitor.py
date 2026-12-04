@@ -23,10 +23,10 @@ EEG_BANDS = ("delta", "theta", "alpha", "beta", "gamma")
 EEG_SIGNALS = ("eeg/tp9", "eeg/af7", "eeg/af8", "eeg/tp10", "eeg/aux")
 QUALITY = {0: "off", 1: "bad", 2: "ok", 3: "good", -1: "--"}
 CONTINUOUS = ("pose", "aimTile", "aimUv", "progress/calibration", "progress/dwell", "progress/putdown",
-              "progress/recentre", "progress/hold", "status", "status/stream", "heartbeat", "heart",
+              "progress/recentre", "status", "status/stream", "heartbeat", "heart",
               *(f"eeg/{b}" for b in EEG_BANDS))
 # Re-sent by the engine (every second or so); only print them when they change.
-SNAPSHOT = ("state", "phase", "state/target", "state/selected", "setup", "headset",
+SNAPSHOT = ("state", "phase", "auto_calibrate", "state/target", "state/selected", "setup", "headset",
             "calib/imu", "calib/room")
 # /aimTile tile -> name.
 WALLS = tuple(sorted(WALL_INDEX, key=WALL_INDEX.get))
@@ -113,7 +113,7 @@ class Monitor:
             u, v = self.live["aimUv"][:2]
             name = WALLS[int(tile)] if 0 <= int(tile) < len(WALLS) else "off"
             parts.append(f"{name} u {float(u):.2f} v {float(v):.2f}")
-        for prog in ("calibration", "dwell", "putdown", "recentre", "hold"):
+        for prog in ("calibration", "dwell", "putdown", "recentre"):
             d = float(self.live.get(f"progress/{prog}", (0.0,))[0])
             if d > 0:
                 parts.append(f"{prog} " + "#" * int(d * 10) + "." * (10 - int(d * 10)))

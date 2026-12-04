@@ -94,9 +94,30 @@ def test_page_link_only_takes_page_commands():
     link = PageLink()
     with pytest.raises(ValueError):
         link.submit("phase")
+    with pytest.raises(ValueError):
+        link.submit("auto_calibrate", [1])  # plain OSC values only
     link.submit("idle")
-    assert link.drain() == ["idle"]
+    link.submit("auto_calibrate", 1)
+    assert link.drain() == [("idle", ()), ("auto_calibrate", (1,))]
     assert link.drain() == []
+
+
+def test_page_buttons_are_the_touchdesigner_commands():
+    """Each button goes through the same handler as the OSC command of the same
+    name, with the same arguments, and shows on /osc under that address."""
+    from neurocinema.oscwatch import CMD, OscWatch
+
+    watch = OscWatch("/nc")
+    app = App(Config(), StepSource(VirtualHead(seed=5)), EventsOut(), watch=watch)
+    seen = []
+    app.handle_command = lambda name, args, now: seen.append((name, args))
+    app.page.submit("recalibrate")
+    app.page.submit("auto_calibrate", 1)
+    app.step()
+    assert seen == [("recalibrate", ()), ("auto_calibrate", (1,))]
+    rows = {r["address"]: r for r in watch.snapshot()[CMD]["rows"]}
+    assert rows["/nc/cmd/recalibrate"]["count"] == 1
+    assert rows["/nc/cmd/auto_calibrate"]["count"] == 1 and rows["/nc/cmd/auto_calibrate"]["args"] == [1]
 
 
 def _get(url):
@@ -116,15 +137,20 @@ def test_status_page_without_headsets_serves_the_engine_and_its_buttons():
     try:
         assert _get(page.address + "/api/engine")["state"] == "active"
         assert _get(page.address + "/api/status") == {"managed": False}
-        assert b"Calibrate now" in urllib.request.urlopen(page.address + "/", timeout=5).read()
+        html = urllib.request.urlopen(page.address + "/", timeout=5).read()
+        assert b"Calibrate now" in html and b"Hand over" in html
         assert _post(page.address + "/api/engine/recalibrate") == {"ok": True}
+        assert _post(page.address + "/api/engine/handover") == {"ok": True}
         assert _post(page.address + "/api/engine/idle") == {"ok": True}
+        assert _post(page.address + "/api/engine/auto_calibrate", b'{"args": [1]}') == {"ok": True}
+        with pytest.raises(urllib.error.HTTPError):
+            _post(page.address + "/api/engine/auto_calibrate", b'{"args": [{"x": 1}]}')
         for path in ("/api/engine/phase", "/api/select"):  # not a page command; no headsets here
             with pytest.raises(urllib.error.HTTPError):
                 _post(page.address + path, b'{"label": "A"}')
     finally:
         page.close()
-    assert link.drain() == ["recalibrate", "idle"]
+    assert link.drain() == [("recalibrate", ()), ("handover", ()), ("idle", ()), ("auto_calibrate", (1,))]
 
 
 def test_eeg_page_and_incremental_api():

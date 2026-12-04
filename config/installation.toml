@@ -199,7 +199,7 @@ first_sign = 0
 
 [interaction]
 min_dwell_s = 0.4             # look at a target this long before a nod selects it
-selected_hold_s = 2.0
+nod_cooldown_s = 2.0          # after a selection, ignore nods and hold the target this long (a double nod selects once)
 reanchor_gain = 0.5           # on selection, pull yaw halfway to the screen centre
 reset_settle_s = 0.3
 reset_timeout_s = 3.0
@@ -210,7 +210,8 @@ idle_gyro_std_max_dps = 0.45  # ...and never above this (0 = rule off)
 stand_noise_file = "run/stand-noise.json"  # stand noise per headset, kept across restarts ("" = relearn each run)
 idle_tilt_deg = 0.0           # or tilted this far from the calibration pose (0 = off: too brittle)...
 idle_tilt_s = 3.0             # ...for this long
-wake_dps = 30.0               # motion that starts calibration from IDLE
+wake_dps = 30.0               # motion that takes IDLE to IN_HANDS (picked up)
+auto_calibrate = false       # mode at startup: true = picking it up calibrates by itself (no TouchDesigner); false = wait for /cmd/recalibrate. Status page / /cmd/auto_calibrate switch it live
 swap_stand_timeout_s = 20.0   # after a swap, stay idle until it lay on its stand (or this long; 0 = off)
 start_phase = "choosing"      # "choosing" or "watching"
 

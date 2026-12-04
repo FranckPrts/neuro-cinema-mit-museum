@@ -92,8 +92,12 @@ nc-engine --sim
 Keys: arrows to turn and look up/down, `1 2 3` face left/middle/right (the
 active selection setup's centres), `s` next selection setup, `t b`
 look up/down (top/bottom with the split on), `n` nod, `h` shake, `o` take the headset off/put it on, `c` drop
-the connection, `q` quit. The virtual head starts idle: move it (or press `o`
-twice) to start calibration, then keep still for 2 s.
+the connection, `k` calibrate now (as TouchDesigner's `/nc/cmd/recalibrate`),
+`v` hand over (`/nc/cmd/handover`), `q` quit. The virtual head starts idle:
+move it (or press `o` twice) to pick it up (`in_hands`), then press `k` and
+keep still for 2 s. With the status page's calibration mode on "when the
+headset is picked up" (or `interaction.auto_calibrate = true`) picking it up
+calibrates by itself.
 
 **Closest to the museum without hardware** (headset manager, status page,
 battery, heart rate, and the same keys): `nc-engine --sim-headsets`, see
@@ -204,8 +208,9 @@ playback sends exactly the same types; they are written as messages arrive.
 
 1. `muselsl list` and put the headset's address in `config/local.toml`
    (`[muse] address = "..."`). On macOS this is a CoreBluetooth UUID, not a MAC.
-2. Run `nc-engine` and `nc-monitor`. Put the headset on, look at the centre of
-   the middle screen and keep still until `calibrated`.
+2. Run `nc-engine` and `nc-monitor`. Put the headset on (`in_hands`), look at
+   the centre of the middle screen, press **Calibrate now** on the status page
+   (or send `/nc/cmd/recalibrate`) and keep still until `calibrated`.
 3. **Check the axes.** Turn right: `yaw` must go **positive**. Look up: `pitch`
    must go **positive**. If not, set `imu.invert_yaw` / `imu.invert_pitch`. If
    pitch barely moves when looking up and down, the headset's forward axis is
@@ -231,13 +236,18 @@ playback sends exactly the same types; they are written as messages arrive.
 `nc-engine` serves a local page for staff at http://127.0.0.1:8081, whatever
 the source (`[status_page]`; `host = "0.0.0.0"` to open it from a tablet). Its
 Engine card shows what the engine is doing, when it last calibrated and where
-the gyro bias came from, and three buttons:
+the gyro bias came from, four buttons and a calibration-mode switch. Each one
+sends the engine the same command TouchDesigner would, through the same code,
+and shows on the OSC monitor under that address (the page names it on hover):
 
 - **Calibrate now**: the visitor wears the headset, looks at the centre of the
   middle screen and keeps still for 2 s; that gaze becomes straight ahead and
-  level. Calibration also starts by itself when the headset is picked up, at
-  the first 2 s of stillness, wherever the visitor is looking then. Press it
-  when the height looks off.
+  level. Picking the headset up does not calibrate (it goes `in_hands`):
+  TouchDesigner starts calibration with `/nc/cmd/recalibrate`, or staff press
+  this. Press it also when the height looks off.
+- **Hand over**: ends the visitor's session at once (as TouchDesigner does at
+  the end of a chapter with `/nc/cmd/handover`): the engine goes `in_hands`,
+  uncalibrated, until the next calibration.
 - **Headset is on its stand**: the engine goes idle. It notices by itself when
   the headset is as quiet as a stand for 10 s: gyro standard deviation over
   2 s below 1.6x that headset's own noise on the stand (learned while idle,
@@ -253,9 +263,19 @@ the gyro bias came from, and three buttons:
   10 s better), and the next calibration starts from it.
 - **Re-centre**: the visitor faces the middle screen; this resets the
   left/right drift, like a head shake.
+- **Calibration starts: when TouchDesigner says so / when the headset is
+  picked up**: the calibration mode. "TouchDesigner" (the museum) waits for
+  `/nc/cmd/recalibrate` after a pickup; "picked up" (no TouchDesigner, bench
+  work) calibrates by itself, as before `in_hands` existed. It lasts until the
+  engine restarts; `interaction.auto_calibrate` sets the mode at startup.
 
-The same actions are OSC commands: `/nc/cmd/recalibrate`, `/nc/cmd/idle`,
-`/nc/cmd/reset`.
+| Button | OSC command |
+|---|---|
+| Calibrate now | `/nc/cmd/recalibrate` |
+| Hand over | `/nc/cmd/handover` |
+| Headset is on its stand | `/nc/cmd/idle` |
+| Re-centre | `/nc/cmd/reset` |
+| Calibration starts: when TouchDesigner says so / when picked up | `/nc/cmd/auto_calibrate 0` / `1` |
 
 **OSC monitor**: http://127.0.0.1:8081/osc lists every OSC address the engine
 sends (to `osc.destinations`) and receives (commands on 7001, camera bench on
@@ -307,9 +327,13 @@ host = "0.0.0.0"   # reach it from a tablet on the same network
 ```
 
 Swap: switch the old headset off, switch a charged one on, tap its letter on
-the page, pick it up. The engine only uses a headset once it sees it move, so
-the wrong one is never locked in, and headsets outside `registry` are never
-connected. Status has three states: all good, swap soon (under 20 % or 30 min
+the page, pick it up, put it back on its stand. The engine only uses a headset
+once it sees it move, so the wrong one is never locked in, and headsets
+outside `registry` are never connected. After the swap, the engine waits for
+the headset to lie still on its stand for 5 s (it learns its gyro bias there):
+until then a pickup is ignored, so it neither goes to `in_hands` nor calibrates
+by itself (the page says "Put headset E back on its stand"). Calibrate now still
+works, and after `interaction.swap_stand_timeout_s` (20 s) it stops waiting. Status has three states: all good, swap soon (under 20 % or 30 min
 left), offline (no headset in use for 60 s). Settings are in `[headsets]`.
 
 Not verified on hardware yet: muselsl's battery reading (raw / 512) against
@@ -531,12 +555,31 @@ EEG over the LSL path (`source.kind = "muse"`) is not supported.
 
 | State | Meaning | Leaves when |
 |---|---|---|
-| `disconnected` | no data from the headset | data returns (to `calibrating` if a visitor was mid-session, otherwise `idle`) |
-| `idle` | headset not worn (attract mode) | strong motion (someone picks it up), or `/cmd/start` |
-| `calibrating` | "look at the middle screen and keep still" | 2 s of stillness (→ `active`); back to `idle` if that stillness was as quiet as the headset's stand (handled on the stand, then left there) |
-| `active` | tracking: `/state/target` and `/progress/dwell` update | nod (`selected`), shake (`resetting`), headset off (`idle`) |
-| `selected` | a choice was made; target frozen | after 2 s, back to `active` |
-| `resetting` | shake seen; waiting for the head to settle | still for 0.3 s (or 3 s), yaw zeroed, `active` |
+| `disconnected` | no data from the headset | data returns (to `in_hands` if a visitor was mid-session, otherwise `idle`) |
+| `idle` | headset not worn (attract mode) | strong motion (someone picks it up: `in_hands`), or `/cmd/start` / `/cmd/recalibrate` (`calibrating`) |
+| `in_hands` | off its stand and moving, nobody calibrated (visitors pass it on between chapters) | `/cmd/recalibrate` or `/cmd/start` (`calibrating`); lying on its stand for `idle_still_s`, 10 s (`idle`, with `/progress/putdown`) |
+| `calibrating` | "look at the middle screen and keep still" | 2 s of stillness (→ `active`). Only for a calibration the engine started by itself (calibrating on pickup): back to `idle` if that stillness was as quiet as the headset's stand (handled on the stand, then left there) |
+| `active` | tracking: `/state/target` and `/progress/dwell` update | shake (`resetting`), headset off (`idle`), `/cmd/handover` (`in_hands`). A nod that selects stays `active` |
+| `resetting` | shake seen; waiting for the head to settle | still for 0.3 s (or 3 s), yaw zeroed, `active`; `/cmd/handover` (`in_hands`), headset off (`idle`) |
+
+- Calibration starts only when TouchDesigner says so (`/nc/cmd/recalibrate`
+  or `/nc/cmd/start`), never because the headset moved: visitors hand it on
+  between chapters. `/nc/cmd/handover` ends a visitor's session at once (e.g.
+  at the end of a chapter) and clears `/nc/state/selected`, as `idle` does.
+- **Calibration mode** (`/nc/auto_calibrate`, 0 or 1): for running without
+  TouchDesigner, `/nc/cmd/auto_calibrate 1` (or the status page's switch, or
+  `interaction.auto_calibrate = true` at startup) makes `in_hands` go straight
+  on to `calibrating`: picking it up, a mid-session reconnect and a handover
+  calibrate by themselves, at the first 2 s of stillness. Such a calibration is
+  checked against the stand: if it was as quiet as the headset's stand, it is
+  rejected and the engine goes back to `idle`. A calibration someone asked for
+  (`/nc/cmd/recalibrate`, `/nc/cmd/start`, Calibrate now) is never rejected
+  that way: a very still head can be as quiet as a stand (headset E: 0.39 °/s
+  worn against a 0.41 °/s line).
+- A selection is an event (`/nc/event selected <surface>`, `/nc/state/selected`),
+  not a state: the engine stays `active`. For `nod_cooldown_s` (2 s) after it,
+  further nods are ignored (`/nc/event nod_ignored cooldown`, so a double nod
+  selects once) and the target is held where it was.
 
 - A nod only selects after looking at the target for `min_dwell_s` (0.4 s), and
   only in the `choosing` phase. TouchDesigner sets the phase from the film
@@ -638,16 +681,16 @@ split (`.0` top, `.1` bottom): `"1"`, `"2.1"`. `"-1"` = none.
 | `/nc/aimTile` | tile (int: `0` left, `1` front = middle screen, `2` right, `-1` off the screens) | 30 Hz while tracking (with each `/nc/pose`, just before `/nc/aimUv`). See [aimTile, aimUv](#aimtile-aimuv) |
 | `/nc/aimUv` | u, v (floats; u 0..1 across all three screens as one strip, v 0..1 up a screen) | 30 Hz while tracking (with each `/nc/pose`). See [aimTile, aimUv](#aimtile-aimuv) |
 | `/nc/pose` | yaw, pitch, roll (degrees) | 30 Hz while tracking. + = right / up / right ear down. yaw is -180 to 180, 0 = middle screen |
-| `/nc/state` | `disconnected` `idle` `calibrating` `active` `selected` `resetting` | on change, and every second |
+| `/nc/state` | `disconnected` `idle` `in_hands` `calibrating` `active` `resetting` | on change, and every second. A selection is not a state (see `/nc/event selected`) |
 | `/nc/state/target` | surface (string, `"-1"` = none), age_s (float: seconds since that surface was last selected, `-1` = not this session) | on change, after a selection, and every second. The target with hysteresis: what a nod would select |
-| `/nc/state/selected` | surface (string), age_s (float: seconds since). `"-1" -1` = nothing selected this session | on a selection, when a new visitor starts (`idle`), and every second |
+| `/nc/state/selected` | surface (string), age_s (float: seconds since). `"-1" -1` = nothing selected this session | on a selection, when a new visitor starts (`idle`, or `/cmd/handover`), and every second |
 | `/nc/progress/calibration` | 0.0 to 1.0 | 30 Hz, always (0 unless `calibrating`): calibrating → active |
-| `/nc/progress/dwell` | 0.0 to 1.0 | 30 Hz, always (0 unless `active`): time facing the target; 1.0 = a nod would be accepted |
-| `/nc/progress/putdown` | 0.0 to 1.0 | 30 Hz, always: as still as the stand for `idle_still_s` → `idle` (drops to 0 when the headset moves) |
+| `/nc/progress/dwell` | 0.0 to 1.0 | 30 Hz, always (0 unless `active`, and during `nod_cooldown_s` after a selection): time facing the target; 1.0 = a nod would be accepted |
+| `/nc/progress/putdown` | 0.0 to 1.0 | 30 Hz, always: as still as the stand for `idle_still_s` → `idle`, from `active`, `resetting` or `in_hands` (drops to 0 when the headset moves) |
 | `/nc/progress/recentre` | 0.0 to 1.0 | 30 Hz, always (0 unless `resetting`): head settling after a shake |
-| `/nc/progress/hold` | 0.0 to 1.0 | 30 Hz, always (0 unless `selected`): selected → active |
 | `/nc/phase` | `choosing` / `watching` | on change, and every second |
-| `/nc/event` | name [args] | `engine_started`, `engine_stopped`, `calibrated`, `calibration_slow`, `nod`, `shake`, `reset`, `selected <surface>`, `nod_ignored <watching\|no_target\|dwell>`, `setup <name>` |
+| `/nc/auto_calibrate` | 0 = calibration waits for `/nc/cmd/recalibrate` (TouchDesigner), 1 = calibrates by itself on pickup | on change, and every second |
+| `/nc/event` | name [args] | `engine_started`, `engine_stopped`, `calibrated`, `calibration_slow`, `nod`, `shake`, `reset`, `selected <surface>`, `nod_ignored <watching\|no_target\|dwell\|cooldown>`, `setup <name>` |
 | `/nc/calib/imu` | backend, bias_source (`idle` `worn` `vqf` `none`), bias_dps (float), since_s (float, -1 = not calibrated), yaw_corrected_deg (float: re-anchoring + shake resets since calibration; large = drift), clipped (int: gyro samples at full scale since calibration) | on calibration, `/cmd/snapshot`, and every 5 s |
 | `/nc/calib/room` | from_room (0/1), room_hash (string), left, middle, right screen centre yaws, then column bounds lo, left\|middle, middle\|right, hi (degrees) | same |
 | `/nc/setup` | name, then yaw ranges left lo hi, middle lo hi, right lo hi, then column centres left middle right, split_pitch, max_pitch (degrees), then areas (`full` / `split`) | on a switch, every second, and with `/nc/calib/*` |
@@ -670,8 +713,10 @@ TouchDesigner → engine (default `127.0.0.1:7001`):
 
 | Address | Effect |
 |---|---|
-| `/nc/cmd/start`, `/nc/cmd/recalibrate` | start calibration now |
-| `/nc/cmd/reset` | zero yaw now (the visitor faces the middle screen) |
+| `/nc/cmd/start`, `/nc/cmd/recalibrate` | start calibration now (from any state with data; the only way out of `in_hands` to `calibrating`) |
+| `/nc/cmd/handover` | end the visitor's session now (`active` or `resetting` → `in_hands`; clears `/nc/state/selected`); ignored in other states |
+| `/nc/cmd/auto_calibrate` `0\|1` | calibration mode: 0 = wait for `/nc/cmd/recalibrate` (default), 1 = calibrate by itself on pickup (no TouchDesigner). Until the engine restarts |
+| `/nc/cmd/reset` | zero yaw now (the visitor faces the middle screen); from `idle` or `in_hands` only while a calibration is held |
 | `/nc/cmd/idle` | back to attract mode |
 | `/nc/cmd/phase` `choosing\|watching` | allow or block selections |
 | `/nc/cmd/restart_stream` | restart muselsl (not counted as a failure) |
@@ -727,12 +772,12 @@ always belongs to a wall.
 
 | Failure | What happens |
 |---|---|
-| Headset drops out / out of range | samples stop → `disconnected` → muselsl is restarted with backoff (2, 4, 8 … 60 s) → on return, the visitor is recalibrated |
+| Headset drops out / out of range | samples stop → `disconnected` → muselsl is restarted with backoff (2, 4, 8 … 60 s) → on return mid-session, `in_hands` until TouchDesigner recalibrates |
 | muselsl crashes or stalls | same; its output is in the engine log as `muselsl:` lines |
 | Repeated failures (5) | `/nc/status/error stream_unrecoverable` (show "call staff"), optional `muse.escalation_command` (e.g. restart Bluetooth), retries continue |
 | Engine crashes | muselsl notices its parent is gone and exits, freeing the headset; on restart, a leftover muselsl in `run/muselsl.pid` is stopped |
-| Headset taken off | as quiet as on its stand (gyro std < 1.6x its stand noise) for 10 s → `idle`; picking it up starts calibration |
-| Headset knocked or straightened on its stand | starts calibration, but it settles as quiet as the stand → back to `idle`, so the stand pose is never taken for "straight ahead" (needs the stand noise, saved per headset) |
+| Headset taken off | as quiet as on its stand (gyro std < 1.6x its stand noise) for 10 s → `idle`; picking it up → `in_hands` |
+| Headset knocked or straightened on its stand | → `in_hands`, then back to `idle` after 10 s as quiet as the stand. Calibrating on pickup: the calibration settles as quiet as the stand → rejected, back to `idle`, so the stand pose is never taken for "straight ahead" (needs the stand noise, saved per headset) |
 
 Restarting the engine itself after a crash, starting at login and nightly
 reboots are handled by the operating system (milestone A5, once the host OS is

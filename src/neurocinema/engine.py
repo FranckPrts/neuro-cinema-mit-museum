@@ -1,15 +1,31 @@
 """The interaction state machine.
 
-    DISCONNECTED ──data──► IDLE ──motion──► CALIBRATING ──2 s still──► ACTIVE
-         ▲                  ▲                                         │   ▲
-         │                  └──── not worn (still as a stand) ────────┤   │
-     (any state, no data)                                  nod ───────┤   │ hold elapsed
-                                                         ▼            │   │
-                                                      SELECTED ───────┴───┘
-                                       shake (ACTIVE / SELECTED) ──► RESETTING ──still──► ACTIVE
+    DISCONNECTED ──data──► IDLE ──motion──► IN_HANDS ──/cmd/recalibrate──► CALIBRATING ──2 s still──► ACTIVE
+                                                  (or /cmd/start)
 
-CALIBRATING goes back to IDLE instead when the stillness it calibrated on was
-as quiet as that headset's stand: handled on the stand, then left there.
+    ACTIVE ──shake──► RESETTING ──still, or timeout──► ACTIVE
+    IN_HANDS ──on its stand for idle_still_s──► IDLE
+    ACTIVE, RESETTING ──/cmd/handover──► IN_HANDS
+    ACTIVE, RESETTING ──not worn (as still as the stand)──► IDLE
+    any state ──no data──► DISCONNECTED ──data, mid-session──► IN_HANDS
+
+IN_HANDS: off its stand and moving, but nobody calibrated. Visitors pass the
+headset on between film chapters, so by default calibration starts only when
+TouchDesigner says so (/cmd/recalibrate or /cmd/start), never on motion.
+A headset back with data mid-session also lands in IN_HANDS.
+
+Calibration mode (`auto_calibrate`; starts from `interaction.auto_calibrate`,
+switched while running by /cmd/auto_calibrate 0|1 or the status page, sent as
+/auto_calibrate): when on, for running without TouchDesigner, IN_HANDS goes
+straight on to CALIBRATING. That calibration was not asked for, so it is
+checked: if the stillness it calibrated on was as quiet as that headset's
+stand (handled on the stand, then left there) it is rejected and the engine
+goes back to IDLE, so the stand pose is never taken for "straight ahead". A
+calibration someone asked for (/cmd/recalibrate, /cmd/start, the status page)
+is never rejected that way: a very still head can be as quiet as a stand.
+
+A nod that selects is an event, not a state: the engine stays ACTIVE, and
+further nods are ignored (and the target held) for `interaction.nod_cooldown_s`.
 
 After a headset swap (staff confirm it by lifting it) IDLE does not wake on
 motion until the headset has lain on its stand long enough to learn its bias
@@ -43,9 +59,9 @@ log = logging.getLogger(__name__)
 class State(StrEnum):
     DISCONNECTED = "disconnected"
     IDLE = "idle"
+    IN_HANDS = "in_hands"
     CALIBRATING = "calibrating"
     ACTIVE = "active"
-    SELECTED = "selected"
     RESETTING = "resetting"
 
 
@@ -57,11 +73,11 @@ class Phase(StrEnum):
 
 
 # States in which a visitor is wearing a calibrated headset.
-_TRACKING = (State.ACTIVE, State.SELECTED, State.RESETTING)
-# States that belong to a visitor's session (resumed after a short dropout).
-_SESSION = (State.CALIBRATING, *_TRACKING)
+_TRACKING = (State.ACTIVE, State.RESETTING)
+# States that belong to a visitor's session (resumed, as IN_HANDS, after a short dropout).
+_SESSION = (State.IN_HANDS, State.CALIBRATING, *_TRACKING)
 # Entering these drops the target (/state/target -1 -1).
-_CLEARS_TARGET = (State.CALIBRATING, State.IDLE, State.DISCONNECTED, State.RESETTING)
+_CLEARS_TARGET = (State.IN_HANDS, State.CALIBRATING, State.IDLE, State.DISCONNECTED, State.RESETTING)
 
 
 class Output(Protocol):
@@ -83,6 +99,20 @@ def aim_args(room: dict, yaw_deg: float, pitch_deg: float) -> tuple[int, float, 
     """tile (for /aimTile), u, v (for /aimUv); see room.wall_aim."""
     a = wall_aim(room, yaw_deg, pitch_deg)
     return a.tile, round(a.u, 4), round(a.v, 4)
+
+
+def _flag(value: object) -> bool | None:
+    """An OSC on/off argument: 1/0, true/false, "on"/"off"; None if neither."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    text = str(value).strip().lower()
+    if text in ("1", "true", "on", "yes"):
+        return True
+    if text in ("0", "false", "off", "no"):
+        return False
+    return None
 
 
 NO_SURFACE = "-1"  # /state/target and /state/selected with nothing there
@@ -152,6 +182,7 @@ class Engine:
         self._swap_since: float | None = None
         self._swap_stand_s = 0.0
         self._swap_tick: float | None = None
+        self._swap_moved = False  # picked up while waiting for the stand (shown on the page)
         # /state/target goes out at most once per tick: a burst of samples (the Muse
         # sends 3 at a time) can cross a boundary and back, or change column and
         # then row, and TouchDesigner must not see the in-between targets.
@@ -168,6 +199,14 @@ class Engine:
         self._next_calib = 0.0
         # Progresses whose change just completed: sent as 1.0 once (see _complete).
         self._completed: set[str] = set()
+        # When the last nod selected (None = none since ACTIVE began): nods are
+        # ignored and the target held for interaction.nod_cooldown_s after it.
+        self._selected_at: float | None = None
+        # Calibration mode: IN_HANDS calibrates by itself (no TouchDesigner).
+        self.auto_calibrate = cfg.interaction.auto_calibrate
+        # The calibration under way was started by the engine itself (auto
+        # mode), not asked for: only those are checked against the stand.
+        self._calib_auto = False
 
     # --- inputs -------------------------------------------------------------
 
@@ -186,11 +225,16 @@ class Engine:
             return
 
         if self.state == State.IDLE:
-            if self._swap_since is not None:
-                return  # a swapped-in headset: the staff lift, not a visitor
             w = self.fusion.last_gyro
-            if w is not None and float(np.linalg.norm(w - self.fusion.bias)) > self.cfg.interaction.wake_dps:
-                self._set_state(State.CALIBRATING, t, "motion while idle")
+            moving = w is not None and float(np.linalg.norm(w - self.fusion.bias)) > self.cfg.interaction.wake_dps
+            if self._swap_since is not None:  # a swapped-in headset: the staff lift, not a visitor
+                if moving and not self._swap_moved:
+                    self._swap_moved = True
+                    log.info("headset %s picked up before it lay on its stand: ignored (it waits for the "
+                             "stand, or Calibrate now)", self.headset)
+                return
+            if moving:
+                self._to_in_hands(t, "motion while idle")
             return
 
         if self.state not in _TRACKING:
@@ -206,8 +250,9 @@ class Engine:
 
         # Hold the area (top/bottom, with areas = "split") while a nod may be
         # under way, so its pitch swing does not flip the highlight. The column
-        # keeps tracking: nods barely yaw.
-        if self.state == State.ACTIVE:
+        # keeps tracking: nods barely yaw. Right after a selection the target
+        # is held as it was (the nod cooldown).
+        if self.state == State.ACTIVE and not self._cooling_down(t):
             if self.targets.update(t, f.yaw_deg, f.pitch_deg, hold_row=self.nod.busy):
                 self._target_pending = True
 
@@ -216,11 +261,7 @@ class Engine:
         self._now = max(self._now, now)
         self._flush_target()
 
-        if self.state == State.SELECTED and now - self.state_since >= ic.selected_hold_s:
-            self._complete("hold")
-            self._set_state(State.ACTIVE, now, "selection hold elapsed")
-
-        elif self.state == State.RESETTING:
+        if self.state == State.RESETTING:
             if self.fusion.stillness.is_still():
                 if self._reset_still_since is None:
                     self._reset_still_since = now
@@ -241,6 +282,8 @@ class Engine:
 
         if self.state in _TRACKING:
             self._check_not_worn(now)
+        elif self.state == State.IN_HANDS:
+            self._check_not_worn(now, tilt=False)  # not calibrated: no pose to tilt from
         elif self.state == State.IDLE:
             on_stand = self._learn_floor(now)
             if self._swap_since is not None:
@@ -277,12 +320,13 @@ class Engine:
         self.nod.reset()
         self.shake.reset()
         if self._resume_session:
-            self._set_state(State.CALIBRATING, now, "headset back during a session")
+            self._to_in_hands(now, "headset back during a session")
         else:
             if swapped and self.cfg.interaction.swap_stand_timeout_s > 0:
                 # Staff confirm a swap by lifting the headset: that lift (and
                 # the staff hand) must not calibrate. Wait for the stand.
                 self._swap_since, self._swap_stand_s, self._swap_tick = now, 0.0, None
+                self._swap_moved = False
                 log.info("headset %s swapped in: idle until it lies on its stand", headset)
             self._set_state(State.IDLE, now, "headset connected")
 
@@ -290,10 +334,21 @@ class Engine:
         """Commands from TouchDesigner (/<prefix>/cmd/<name>)."""
         if name in ("start", "recalibrate"):
             if self.connected:
-                self._set_state(State.CALIBRATING, now, f"command {name}")
+                self._start_calibration(now, f"command {name}", auto=False)
         elif name == "reset":
-            if self.fusion.calibrated and self.state in (*_TRACKING, State.IDLE):
+            # From IN_HANDS only with a calibration still held (after a handover).
+            if self.fusion.calibrated and self.state in (*_TRACKING, State.IDLE, State.IN_HANDS):
                 self._apply_reset(now, "command")
+        elif name == "handover":
+            # End of a chapter: the visitor's session ends, the headset changes hands.
+            if self.state in _TRACKING:
+                self._to_in_hands(now, "command handover")
+        elif name == "auto_calibrate":
+            on = _flag(args[0]) if args else None
+            if on is None:
+                log.warning("ignoring /cmd/auto_calibrate %r (expected 0 or 1)", args)
+                return
+            self.set_auto_calibrate(on, now)
         elif name == "idle":
             if self.connected:
                 self._set_state(State.IDLE, now, "command idle")
@@ -317,6 +372,15 @@ class Engine:
             self._command_setup(str(args[0]) if args else "")
         else:
             log.warning("unknown command %r", name)
+
+    def set_auto_calibrate(self, on: bool, now: float) -> None:
+        """Switch the calibration mode (see the module docstring)."""
+        if on != self.auto_calibrate:
+            self.auto_calibrate = on
+            log.info("calibration mode -> %s", "auto (on pickup)" if on else "on command (TouchDesigner)")
+            self._emit_auto_calibrate()
+            if on and self.state == State.IN_HANDS:
+                self._start_calibration(now, "auto_calibrate switched on", auto=True)
 
     def _command_setup(self, name: str) -> None:
         """/cmd/setup <name>: switch selection setup. No name: re-read the
@@ -353,6 +417,17 @@ class Engine:
 
     # --- transitions ----------------------------------------------------------
 
+    def _to_in_hands(self, now: float, reason: str) -> None:
+        """Into IN_HANDS; in auto mode straight on to calibrating."""
+        self._set_state(State.IN_HANDS, now, reason)
+        if self.auto_calibrate:
+            self._start_calibration(now, "auto_calibrate", auto=True)
+
+    def _start_calibration(self, now: float, reason: str, auto: bool) -> None:
+        # A command during an automatic calibration makes it an asked-for one.
+        self._calib_auto = auto
+        self._set_state(State.CALIBRATING, now, reason)
+
     def _set_state(self, new: State, now: float, reason: str) -> None:
         if new == self.state:
             return
@@ -361,6 +436,8 @@ class Engine:
             self._save_floor()  # what was learned on the stand, before it moves
         if new not in _CLEARS_TARGET:
             self._flush_target()  # the target as it stands goes out before the new state
+        # Back to IDLE, or handed over (tracking -> IN_HANDS): this visitor is done.
+        session_over = new == State.IDLE or (new == State.IN_HANDS and self.state in _TRACKING)
         self.state = new
         self.state_since = now
         self.fusion.learn_idle_bias = new == State.IDLE
@@ -371,25 +448,30 @@ class Engine:
             self._calibration_slow_sent = False
         if new in _CLEARS_TARGET:
             self._clear_target()
-        if new == State.IDLE and self.selections.last is not None:
+        if session_over and self.selections.last is not None:
             self.selections.clear()  # the next visitor starts with nothing selected
             self._emit_selected()
         if new == State.RESETTING:
             self._reset_still_since = None
-        if new == State.ACTIVE:
+        if new != State.ACTIVE:
+            self._selected_at = None  # the nod cooldown ends with ACTIVE
+        if new in (State.ACTIVE, State.IN_HANDS):
             self._idle_still_since = None
             self._idle_tilt_since = None
+        if new == State.ACTIVE:
             self.nod.reset()
             self.shake.reset()
         self.out.send(f"{self.p}/state", new.value)
 
     def _finish_calibration(self, t: float) -> None:
-        # Still, but as quiet as this headset on its stand: it was handled on
-        # the stand and is lying there again, not on a head (a worn headset
-        # stays above 2x its stand noise). Calibrating now would take the stand
-        # pose for "looking straight ahead" for the visitor who picks it up.
+        # Started by the engine itself (auto mode) and still, but as quiet as
+        # this headset on its stand: it was handled on the stand and is lying
+        # there again, not on a head. Calibrating now would take the stand pose
+        # for "looking straight ahead" for the visitor who picks it up. Not for
+        # a calibration someone asked for: a very still head can be that quiet
+        # (0.39 deg/s against a 0.41 line, headset E, 2026-12-04).
         spread, quiet = self.fusion.spread.std(), self.stand_quiet_dps()
-        if spread is not None and quiet is not None and spread < quiet:
+        if self._calib_auto and spread is not None and quiet is not None and spread < quiet:
             log.info("calibration rejected: gyro spread %.2f deg/s below %.2f, still on the stand",
                      spread, quiet)
             self._set_state(State.IDLE, t, "calibrated on the stand, not on a head")
@@ -423,12 +505,19 @@ class Engine:
 
     def _on_shake(self, g: Gesture) -> None:
         self._event("shake")
-        if self.state in (State.ACTIVE, State.SELECTED):
+        if self.state == State.ACTIVE:
             self._set_state(State.RESETTING, g.t, "shake")
+
+    def _cooling_down(self, t: float) -> bool:
+        """Within interaction.nod_cooldown_s of the last selection."""
+        return self._selected_at is not None and t - self._selected_at < self.cfg.interaction.nod_cooldown_s
 
     def _on_nod(self, g: Gesture) -> None:
         self._event("nod")
         if self.state != State.ACTIVE:
+            return
+        if self._cooling_down(g.t):
+            self._event("nod_ignored", "cooldown")  # e.g. a double nod: one selection
             return
         if self.phase != Phase.CHOOSING:
             self._event("nod_ignored", "watching")
@@ -454,7 +543,7 @@ class Engine:
         self._emit_selected()
         self._emit_target()  # its age is now 0
         self._event("selected", target.surface_id)
-        self._set_state(State.SELECTED, t, f"nod on {target}")
+        self._selected_at = t  # stays ACTIVE; the cooldown starts
 
     @property
     def floor(self) -> NoiseFloor:
@@ -522,7 +611,9 @@ class Engine:
             return None
         return min(ic.idle_floor_factor * floor, ic.idle_gyro_std_max_dps)
 
-    def _check_not_worn(self, now: float) -> None:
+    def _check_not_worn(self, now: float, tilt: bool = True) -> None:
+        """To IDLE when lying as still as the stand for idle_still_s (from
+        tracking or IN_HANDS), or (`tilt`) tilted off the calibration pose."""
         ic = self.cfg.interaction
         spread = self.fusion.spread.std()
         quiet = self.stand_quiet_dps()
@@ -535,6 +626,8 @@ class Engine:
                 return
         else:
             self._idle_still_since = None
+        if not tilt:
+            return
 
         # Off by default (0): a headset left balanced oddly on its stand, or a
         # visitor tilting far, made it brittle.
@@ -552,6 +645,10 @@ class Engine:
     def _event(self, name: str, *args: object) -> None:
         log.info("event %s %s", name, " ".join(map(str, args)))
         self.out.send(f"{self.p}/event", name, *args)
+
+    def _emit_auto_calibrate(self) -> None:
+        """/auto_calibrate 0|1: the calibration mode (1 = on pickup, no TouchDesigner)."""
+        self.out.send(f"{self.p}/auto_calibrate", int(self.auto_calibrate))
 
     def _emit_setup(self) -> None:
         """/setup name l_lo l_hi m_lo m_hi r_lo r_hi c_l c_m c_r split max areas:
@@ -586,31 +683,28 @@ class Engine:
         if self._sent_target is not None:
             self._emit_target()
 
-    PROGRESS = ("calibration", "dwell", "putdown", "recentre", "hold")
+    PROGRESS = ("calibration", "dwell", "putdown", "recentre")
 
     def progress(self, now: float) -> dict[str, float]:
         """How far along each pending transition is, 0..1 (0 = not under way).
 
         calibration: calibrating -> active (still for calibration.still_s).
         dwell: in active, time facing the target / min_dwell_s (1 = a nod selects).
-        putdown: tracking -> idle (as still as the stand for idle_still_s).
+        putdown: tracking or in_hands -> idle (as still as the stand for idle_still_s).
         recentre: resetting -> active (still for reset_settle_s, or the timeout).
-        hold: selected -> active (selected_hold_s).
         """
         ic = self.cfg.interaction
         p = dict.fromkeys(self.PROGRESS, 0.0)
         if self.state == State.CALIBRATING:
             p["calibration"] = self.calibrator.progress(now)
-        if self.state == State.ACTIVE:
+        if self.state == State.ACTIVE and not self._cooling_down(now):
             p["dwell"] = self.targets.dwell(now) / max(ic.min_dwell_s, 1e-6)
-        if self.state in _TRACKING and self._idle_still_since is not None:
+        if self.state in (*_TRACKING, State.IN_HANDS) and self._idle_still_since is not None:
             p["putdown"] = (now - self._idle_still_since) / max(ic.idle_still_s, 1e-6)
         if self.state == State.RESETTING:
             settle = (0.0 if self._reset_still_since is None
                       else (now - self._reset_still_since) / max(ic.reset_settle_s, 1e-6))
             p["recentre"] = max(settle, (now - self.state_since) / max(ic.reset_timeout_s, 1e-6))
-        if self.state == State.SELECTED:
-            p["hold"] = (now - self.state_since) / max(ic.selected_hold_s, 1e-6)
         return {k: round(min(1.0, max(0.0, v)), 3) for k, v in p.items()}
 
     def _complete(self, name: str) -> None:
@@ -672,6 +766,7 @@ class Engine:
             "state_s": None if self.state_since is None else round(now - self.state_since, 1),
             "connected": self.connected,
             "phase": self.phase.value,
+            "auto_calibrate": self.auto_calibrate,
             "setup": self.setup_name,
             "backend": self.cfg.imu.backend,
             "calibrated": f.calibrated,
@@ -686,6 +781,7 @@ class Engine:
             "stand_needed_s": self.cfg.imu.idle_bias_min_s,
             # After a swap: idle until the headset lies on its stand ("put it back").
             "awaiting_stand": self._swap_since is not None,
+            "swap_picked_up": self._swap_since is not None and self._swap_moved,
             "swap_stand_s": round(self._swap_stand_s, 1) if self._swap_since is not None else None,
             "swap_stand_needed_s": self.swap_stand_needed_s() if self._swap_since is not None else None,
             "swap_timeout_s_left": (round(max(0.0, ic.swap_stand_timeout_s - (now - self._swap_since)))
@@ -698,7 +794,8 @@ class Engine:
             "stand_floor_from": None if floor is None else ("learned" if self.floor.learned else "saved"),
             "stand_floor_needed_s": ic.idle_floor_min_s,
             "dead_still_s": (round(now - self._idle_still_since, 1)
-                             if tracking and self._idle_still_since is not None else None),
+                             if (tracking or self.state == State.IN_HANDS)
+                             and self._idle_still_since is not None else None),
             "put_down_after_s": ic.idle_still_s,
             "tilt_deg": None if tilt is None else round(tilt),
             "put_down_tilt_deg": ic.idle_tilt_deg,
@@ -710,6 +807,7 @@ class Engine:
         """Re-send the latest discrete values, so a late-starting TD catches up."""
         self.out.send(f"{self.p}/state", self.state.value)
         self.out.send(f"{self.p}/phase", self.phase.value)
+        self._emit_auto_calibrate()
         self._emit_setup()
         self._emit_target()
         self._emit_selected()

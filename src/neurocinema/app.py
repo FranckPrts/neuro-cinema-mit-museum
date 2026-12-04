@@ -28,6 +28,7 @@ from .eeg import (
 from .engine import Engine, Output
 from .heartrate import HeartRate, HeartReading
 from .osc import OscCommandServer
+from .oscwatch import CMD, OscWatch
 from .setups import SelectionSetup
 from .sources.base import ImuSource
 from .supervisor import MuseStreamSupervisor
@@ -38,8 +39,12 @@ LOOP_HZ = 200.0
 # The EEG rate on /nc/eeg/status is measured over this much arrival time.
 EEG_RATE_WINDOW_S = 2.0
 
-# Engine commands the status page may send (see Engine.command).
-PAGE_COMMANDS = ("recalibrate", "idle", "reset")
+# Engine commands the status page may send (see Engine.command). Each button is
+# the OSC command of the same name, /<prefix>/cmd/<name> [args]: it goes through
+# the same handler, with the same arguments, as one from TouchDesigner.
+PAGE_COMMANDS = ("recalibrate", "handover", "idle", "reset", "auto_calibrate")
+# Arguments a page command may carry: a few plain OSC values.
+PAGE_MAX_ARGS = 4
 
 
 def _values(row, n: int, digits: int) -> list[float]:
@@ -56,7 +61,7 @@ class PageLink:
     def __init__(self):
         self._lock = threading.Lock()
         self._status: dict = {}
-        self._commands: queue.SimpleQueue[str] = queue.SimpleQueue()
+        self._commands: queue.SimpleQueue[tuple[str, tuple]] = queue.SimpleQueue()
 
     def publish(self, status: dict) -> None:
         with self._lock:
@@ -66,12 +71,15 @@ class PageLink:
         with self._lock:
             return dict(self._status)
 
-    def submit(self, command: str) -> None:
+    def submit(self, command: str, *args: object) -> None:
         if command not in PAGE_COMMANDS:
             raise ValueError(f"unknown engine command {command!r}")
-        self._commands.put(command)
+        if len(args) > PAGE_MAX_ARGS or not all(
+                isinstance(a, (str, int, float, bool)) for a in args):
+            raise ValueError(f"bad arguments for {command!r}: {args!r}")
+        self._commands.put((command, tuple(args)))
 
-    def drain(self) -> list[str]:
+    def drain(self) -> list[tuple[str, tuple]]:
         out = []
         while True:
             try:
@@ -91,6 +99,7 @@ class App:
         hooks: list[Callable[[float], None]] | None = None,
         setups: dict[str, SelectionSetup] | None = None,
         camera: CameraRelay | None = None,
+        watch: OscWatch | None = None,
     ):
         self.cfg = cfg
         self.source = source
@@ -98,6 +107,7 @@ class App:
         self.commands = commands
         self.supervisor = supervisor
         self.camera = camera
+        self.watch = watch  # the /osc page: status page presses show as their /cmd address
         self.hooks = hooks or []
         self.engine = Engine(cfg, out, setups)
         self.page = PageLink()
@@ -163,9 +173,11 @@ class App:
             for name, args in self.commands.drain():
                 self.handle_command(name, args, now)
         page_commands = self.page.drain()
-        for name in page_commands:
-            log.info("status page: %s", name)
-            self.handle_command(name, (), now)
+        for name, args in page_commands:
+            log.info("status page: /cmd/%s %s", name, " ".join(map(str, args)))
+            if self.watch is not None:
+                self.watch.record(CMD, f"{self.p}/cmd/{name}", args)
+            self.handle_command(name, args, now)
         if self.camera:
             self.camera.poll(self.engine.phase.value)
         for hook in self.hooks:

@@ -152,3 +152,20 @@ def test_targets_follow_the_room_screen_edges():
     col = lambda yaw: (tr.reset(), tr.update(0.0, yaw, 5.0), tr.current and tr.current.column)[2]
     assert col(25) == "middle" and col(34) == "right" and col(-34) == "left"
     assert col(98) == "right" and col(108) is None  # side screens end at the back corners (102.8)
+
+
+def test_removed_selected_hold_s_says_what_replaced_it(tmp_path):
+    f = tmp_path / "local.toml"
+    f.write_text("[interaction]\nselected_hold_s = 2.0\n")
+    with pytest.raises(ConfigError, match="nod_cooldown_s"):
+        load_config([f])
+
+
+def test_in_hands_settings_load(tmp_path):
+    f = tmp_path / "local.toml"
+    f.write_text("[interaction]\nauto_calibrate = true\nnod_cooldown_s = 1.5\n")
+    cfg = load_config([f])
+    assert cfg.interaction.auto_calibrate and cfg.interaction.nod_cooldown_s == 1.5
+    f.write_text("[interaction]\nnod_cooldown_s = -1\n")
+    with pytest.raises(ConfigError, match="nod_cooldown_s"):
+        load_config([f])
