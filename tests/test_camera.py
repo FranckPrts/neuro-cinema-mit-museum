@@ -79,6 +79,7 @@ def test_selection_passes_while_choosing():
     relay.receive("/nc/cam/state", "selected")
     relay.poll("choosing")
     assert sent(out)[2:] == [
+        ("/nc/cam/progress/dwell", (1.0,)),  # the dwell completed
         ("/nc/cam/state/selected", ("2.1", 0.0)),
         ("/nc/cam/state/target", ("2.1", 0.0)),
         ("/nc/cam/event", ("selected", "2.1")),
@@ -109,6 +110,7 @@ def test_selection_blocked_while_watching():
     relay.receive("/nc/cam/state", "selected")
     relay.poll("watching")
     assert sent(out)[1:] == [
+        ("/nc/cam/progress/dwell", (1.0,)),  # the dwell completed all the same
         ("/nc/cam/event", ("selected_ignored", "watching")),
         ("/nc/cam/state", ("active",)),
     ]

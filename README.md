@@ -627,6 +627,7 @@ The engine's output comes in three groups, plus progress and health:
 - **state**: `/nc/state`, `/nc/state/target`, `/nc/state/selected`: the
   interaction state, the target aimed at and the last selection;
 - **progress**: `/nc/progress/*`, how far each pending state change has got.
+  A change that completes sends 1.0 for one frame, then 0.
 
 Surface IDs (strings) name the selection targets: the wall index as in
 `/nc/aimTile` (`0` left, `1` middle, `2` right), then `.area` when the columns are
@@ -658,7 +659,7 @@ Camera, re-published by the engine on the same port (only while the camera bench
 | `/nc/cam/state` | `idle` `active` `selected` (`idle` when the camera is lost; `selected` is sent as `active` while watching) | on change, and every second |
 | `/nc/cam/state/target` | surface, age_s, as `/nc/state/target` (`.0`/`.1` areas only when the bench runs with `--halves`) | on change, and every second |
 | `/nc/cam/state/selected` | surface, age_s, as `/nc/state/selected` (cleared when the camera goes `idle`) | when a dwell selects (not while watching) |
-| `/nc/cam/progress/dwell` | 0.0 to 1.0 | every camera frame while a target is highlighted; 0 when the target goes |
+| `/nc/cam/progress/dwell` | 0.0 to 1.0 | every camera frame while a target is highlighted; 1.0 for 0.1 s when the dwell selects, then 0; 0 when the target goes |
 | `/nc/cam/pose` | yaw, pitch, roll (degrees, yaw -180 to 180, roll = 0) | every camera frame while someone is aiming |
 | `/nc/cam/aimTile` | tile, as `/nc/aimTile` | after each `/nc/cam/pose` |
 | `/nc/cam/aimUv` | u, v, as `/nc/aimUv` | after each `/nc/cam/aimTile` |

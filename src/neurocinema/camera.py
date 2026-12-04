@@ -26,6 +26,9 @@ with these changes:
     /nc/cam/event selected_ignored watching, and /state selected is sent as
     active;
   - the camera's selections are forgotten when it goes idle (a new visitor);
+  - the bench's /dwell stops just below 1 when its dwell selects, and is not
+    sent again until the next highlight: on its /selected the engine sends
+    /nc/cam/progress/dwell 1.0, then 0 DWELL_DONE_S later;
   - the bench's legacy /nc/cam/aim, /highlight and /select are dropped;
   - /nc/cam/aimTile and /nc/cam/aimUv are worked out by the engine as
     /nc/aimTile and /nc/aimUv are (the camera's
@@ -53,6 +56,9 @@ log = logging.getLogger(__name__)
 
 # What the engine takes from the bench (after the prefix /nc/cam/).
 FORWARD = ("state", "target", "dwell", "selected", "pose", "event", "calib")
+
+# After the bench's dwell selects, /progress/dwell stays at 1.0 this long, then 0.
+DWELL_DONE_S = 0.1
 
 
 def surface_of(col: object, row: object) -> str | None:
@@ -82,6 +88,7 @@ class CameraRelay:
         self._last_msg = 0.0
         self._state: str | None = None  # last state sent, for snapshots
         self._target: str | None = None  # surface aimed at
+        self._dwell_done: float | None = None  # when the bench's dwell selected (0 still to send)
         self.selections = Selections()
         self._queue: queue.SimpleQueue[tuple[str, tuple]] = queue.SimpleQueue()
         self._server: BlockingOSCUDPServer | None = None
@@ -120,6 +127,9 @@ class CameraRelay:
             except queue.Empty:
                 break
             self._handle(address, args, phase, now)
+        if self._dwell_done is not None and now - self._dwell_done >= DWELL_DONE_S:
+            self._dwell_done = None
+            self._send("progress/dwell", 0.0)
         if self.connected and now - self._last_msg > self.stale_after_s:
             self._lose(f"nothing for {self.stale_after_s:g} s")
 
@@ -149,6 +159,8 @@ class CameraRelay:
             return
         watching = phase == "watching"
         if name == "selected":
+            self._dwell_done = now
+            self._send("progress/dwell", 1.0)  # the bench's last /dwell was just below 1
             surface = surface_of(*args[:2]) if len(args) >= 2 else None
             if not watching and surface is not None:
                 self.selections.add(surface, now)
@@ -170,11 +182,13 @@ class CameraRelay:
         if name == "target":
             surface = surface_of(*args[:2]) if len(args) >= 2 else None
             if surface is None and self._target is not None:
+                self._dwell_done = None
                 self._send("progress/dwell", 0.0)
             self._target = surface
             self._send_target(now)
             return
         if name == "dwell":
+            self._dwell_done = None
             self._send("progress/dwell", *args)
             return
         yaw = None
@@ -200,6 +214,7 @@ class CameraRelay:
         self._send("event", "camera_lost")
         self._send_state("idle")
         self._target = None
+        self._dwell_done = None
         self._send_target(self.clock())
         self._send("progress/dwell", 0.0)
 

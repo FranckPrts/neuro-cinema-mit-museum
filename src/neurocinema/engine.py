@@ -166,6 +166,8 @@ class Engine:
         self._yaw_corrected = 0.0
         self._clipped_at_calib = 0
         self._next_calib = 0.0
+        # Progresses whose change just completed: sent as 1.0 once (see _complete).
+        self._completed: set[str] = set()
 
     # --- inputs -------------------------------------------------------------
 
@@ -215,6 +217,7 @@ class Engine:
         self._flush_target()
 
         if self.state == State.SELECTED and now - self.state_since >= ic.selected_hold_s:
+            self._complete("hold")
             self._set_state(State.ACTIVE, now, "selection hold elapsed")
 
         elif self.state == State.RESETTING:
@@ -405,6 +408,7 @@ class Engine:
         self._clipped_at_calib = self.fusion.clipped_samples
         self._event("calibrated")
         self.emit_calibration(t)
+        self._complete("calibration")
         self._set_state(State.ACTIVE, t, "calibrated")
 
     def _apply_reset(self, now: float, why: str) -> None:
@@ -413,6 +417,8 @@ class Engine:
         self._clear_target()
         log.info("yaw zeroed (%s)", why)
         self._event("reset")
+        if self.state == State.RESETTING:
+            self._complete("recentre")
         self._set_state(State.ACTIVE, now, f"reset by {why}")
 
     def _on_shake(self, g: Gesture) -> None:
@@ -524,6 +530,7 @@ class Engine:
             if self._idle_still_since is None:
                 self._idle_still_since = now
             elif now - self._idle_still_since >= ic.idle_still_s:
+                self._complete("putdown")
                 self._set_state(State.IDLE, now, "no motion at all (headset off?)")
                 return
         else:
@@ -606,11 +613,19 @@ class Engine:
             p["hold"] = (now - self.state_since) / max(ic.selected_hold_s, 1e-6)
         return {k: round(min(1.0, max(0.0, v)), 3) for k, v in p.items()}
 
+    def _complete(self, name: str) -> None:
+        """`name`'s change has happened: its progress goes out as 1.0 on the
+        next frame, then 0 as usual. The state switches on the step the change
+        completes, before the frame is sent, so without this the last value
+        sent would be the one a frame earlier, just below 1."""
+        self._completed.add(name)
+
     def _emit_continuous(self, now: float) -> None:
         # Every progress, always: an OSC In CHOP keeps the last value it got,
         # so one that stopped being sent would stay stuck where it was.
         for name, value in self.progress(now).items():
-            self.out.send(f"{self.p}/progress/{name}", value)
+            self.out.send(f"{self.p}/progress/{name}", 1.0 if name in self._completed else value)
+        self._completed.clear()
         if self.state in _TRACKING:
             f = self.fusion
             self.out.send(f"{self.p}/pose", round(wrap_deg(f.yaw_deg), 2), round(f.pitch_deg, 2), round(f.roll_deg, 2))
