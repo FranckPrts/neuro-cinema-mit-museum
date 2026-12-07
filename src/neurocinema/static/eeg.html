@@ -72,9 +72,27 @@
   @media (max-width: 640px) {
     .el { grid-template-columns: 1fr; }
   }
+  /* Top bar shared with the status page (/): plain CSS and links, no script, no requests. */
+  .topbar { position: sticky; top: 0; z-index: 10; background: var(--card); border-bottom: 1px solid var(--line); }
+  .topbar nav { max-width: 1200px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 4px 14px;
+                white-space: nowrap; overflow-x: auto; font-size: 15px; }
+  .topbar a { color: var(--accent); text-decoration: none; }
+  .topbar .brand { font-weight: 700; color: var(--ink); }
+  .topbar .tab { border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; }
+  .topbar [aria-current] { color: var(--ink); border-color: var(--ink); font-weight: 600; }
+  @media (max-width: 560px) { .topbar nav { gap: 4px 10px; font-size: 14px; } }
 </style>
 </head>
 <body>
+<header class="topbar">
+  <nav aria-label="Pages">
+    <a href="/" class="brand" title="Status page">Neurocinema</a>
+    <a href="/">Status</a>
+    <span style="flex:1"></span>
+    <a href="/osc" target="_blank" rel="noopener" class="tab" title="New tab: every OSC address in and out, with its last value">OSC ↗</a>
+    <a href="/eeg" class="tab" aria-current="page">EEG</a>
+  </nav>
+</header>
 <main>
   <header>
     <h1>EEG</h1>
@@ -83,7 +101,6 @@
     <span class="stat">packet age <b id="age">–</b> ms</span>
     <span class="stat">head <b id="moving">–</b></span>
     <span class="stat" id="blinkstat">blinks last minute <b id="blinks">–</b></span>
-    <a href="/">Status page</a> <a href="/osc">OSC</a>
   </header>
   <p id="conn">Cannot reach the engine.</p>
   <p id="unworn"></p>

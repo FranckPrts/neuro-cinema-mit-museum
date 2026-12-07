@@ -90,18 +90,66 @@
   .notify-form input { flex: 1; min-width: 0; font: inherit; padding: 10px 12px; border-radius: 10px;
                        border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
   .notify-form button { width: auto; }
-  .notify-off { opacity: .45; }
-  .notify-off input, .notify-off button { pointer-events: none; }
+  .notify-off .notify-form { opacity: .45; pointer-events: none; }
   #sound-again { display: none; font-size: 20px; padding: 18px; margin-bottom: 18px; }
+  a { color: var(--accent); }
+  [hidden] { display: none !important; }
+  /* Rebuilt every second: Firefox must not anchor the scroll position to them, or the page creeps ~4 px a second. */
+  #headsets, #e-facts, #unknown, .topbar { overflow-anchor: none; }
+  /* Sticky top bar: plain CSS, no blur or animation, updated by the existing 1 s refresh only. */
+  .topbar { position: sticky; top: 0; z-index: 10; background: var(--card); border-bottom: 1px solid var(--line); }
+  .topbar nav { max-width: 760px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 4px 14px;
+                white-space: nowrap; overflow-x: auto; font-size: 15px; }
+  .topbar .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; min-width: 0; flex: 0 1 auto; }
+  .topbar #tb-head { font-weight: 400; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; }
+  .topbar .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); flex: none; }
+  .topbar .dot.ok { background: var(--ok); }
+  .topbar .dot.swap_soon { background: var(--warn); }
+  .topbar .dot.offline { background: var(--bad); }
+  .topbar .dot.action { background: var(--accent); }
+  .topbar a { text-decoration: none; }
+  .topbar .tab { border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; }
+  @media (max-width: 560px) {
+    .topbar nav { gap: 4px 10px; font-size: 14px; }
+    .topbar .brand { flex: none; }
+    .topbar #tb-head, .topbar .name { display: none; }
+  }
+  section, h2[id] { scroll-margin-top: 56px; }
+  /* Room below the last section, so a top-bar link can bring any section, the last one too, up under the bar. */
+  #alerts-section { min-height: calc(100vh - 56px); }
+  details.help { margin-top: 12px; }
+  details.help summary { cursor: pointer; color: var(--quiet); font-size: 14px; }
+  .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 700;
+          letter-spacing: 0; text-transform: none; vertical-align: 1px; margin-left: 6px;
+          border: 1px solid var(--line); color: var(--quiet); }
+  .pill.on { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+  .pill.fail { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+  a.btn { display: inline-block; border-radius: 10px; border: 1px solid var(--line); padding: 10px 14px;
+          color: var(--ink); text-decoration: none; background: var(--card); }
 </style>
 </head>
 <body>
-<main>
+<header class="topbar">
+  <nav aria-label="Page">
+    <a href="#top" class="brand" title="Back to the top"><span id="tb-dot" class="dot"></span><span class="name">Neurocinema</span>
+      <span id="tb-head"></span></a>
+    <span style="flex:1"></span>
+    <a href="#engine">Engine</a>
+    <a href="#hs-section" class="hs-only">Headsets</a>
+    <a href="#tools">Tools</a>
+    <a href="#alerts">Alerts</a>
+    <a href="/osc" target="_blank" rel="noopener" class="tab"
+       title="New tab: every OSC address in and out, with its last value">OSC ↗</a>
+    <a href="/eeg" target="_blank" rel="noopener" class="tab"
+       title="New tab: live traces, signal quality, spectrum and blinks">EEG ↗</a>
+  </nav>
+</header>
+<main id="top">
   <button id="sound-again" class="primary">Tap to turn alerts back on</button>
   <div id="banner" class="banner"><h1 id="headline">Loading…</h1><p id="detail"></p></div>
   <p id="conn" class="small">Cannot reach the engine. Is the computer on and nc-engine running?</p>
 
-  <h2>Engine</h2>
+  <h2 id="engine">Engine</h2>
   <div class="card">
     <div class="estate"><span id="e-state">…</span> <span id="e-since" class="small"></span></div>
     <div id="e-bar" class="bar"><div></div></div>
@@ -118,6 +166,8 @@
       <button id="mode-td" title="sends /nc/cmd/auto_calibrate 0">When TouchDesigner says so</button>
       <button id="mode-auto" title="sends /nc/cmd/auto_calibrate 1">When the headset is picked up</button>
     </div>
+    <details class="help">
+    <summary>What these buttons and modes do</summary>
     <p class="small">Each button sends the engine the same command TouchDesigner would: Calibrate now =
       <code>/nc/cmd/recalibrate</code>, Hand over = <code>/nc/cmd/handover</code>, Headset is on its stand =
       <code>/nc/cmd/idle</code>, Re-centre = <code>/nc/cmd/reset</code>, the two calibration modes =
@@ -135,6 +185,7 @@
       <b>Headset is on its stand:</b> when the engine has not noticed by itself; it then learns the gyro bias
       while the headset rests (leave it still at least 5 s, better 10).
       <b>Re-centre:</b> the visitor faces the middle screen; resets the left/right drift, like a head shake.</p>
+    </details>
   </div>
 
   <section id="hs-section">
@@ -144,19 +195,25 @@
     switch a charged one on, tap its letter here (check the # matches the number printed on the headset), then pick it up.</p>
   </section>
 
-  <h2>Tools</h2>
+  <h2 id="tools">Tools</h2>
   <div class="row">
     <button id="reconnect" class="hs-only">Reconnect</button>
     <button id="release" class="hs-only">Stop using headset</button>
     <button id="sound">Turn on alert sound</button>
   </div>
-  <p class="small"><a href="/osc">OSC monitor</a>: every OSC address in and out, with its last value.
-    <a href="/eeg">EEG</a>: live traces, signal quality, spectrum and blinks.</p>
   <div id="unknown"></div>
 
-  <h2>Staff alerts (ntfy)</h2>
+  <section id="alerts-section">
+  <h2 id="alerts">Staff alerts (ntfy) <span id="n-pill" class="pill">…</span></h2>
   <div id="notify" class="card notify-off">
     <p id="n-where" class="small" style="margin-top:0">Loading…</p>
+    <div id="n-links" class="row" hidden>
+      <a id="n-open" class="btn" target="_blank" rel="noopener"
+         title="New tab: the ntfy web page for this topic; subscribe there or see past alerts">Open topic ↗</a>
+      <a id="n-app" class="btn" title="Phones with the ntfy app: subscribes the app to this topic">Open in ntfy app</a>
+      <button id="n-copy" type="button" style="width:auto">Copy link</button>
+    </div>
+    <p class="small" style="margin-bottom:0">Test message:</p>
     <form id="n-form" class="notify-form">
       <input id="n-text" type="text" maxlength="500" value="Test from the NeuroCinema status page"
              aria-label="Test message" disabled>
@@ -165,6 +222,7 @@
     <p id="n-result" class="small" style="margin-bottom:0"></p>
     <p id="n-muted" class="small" style="margin-bottom:0"></p>
   </div>
+  </section>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
@@ -541,10 +599,31 @@ async function refresh() {
     $("headline").textContent = "Status page lost contact with the engine";
     alertSound("lost");
   }
+  syncTopbar();
+}
+
+// The top bar repeats the banner (colour dot + headline) so it stays in view while scrolling.
+// Copied from the banner the refresh above just drew: no extra request, and the DOM is only touched on a change.
+function syncTopbar() {
+  const dot = "dot " + ($("banner").className.split(" ")[1] || "");
+  const head = $("headline").textContent;
+  if ($("tb-dot").className !== dot) $("tb-dot").className = dot;
+  if ($("tb-head").textContent !== head) $("tb-head").textContent = head;
 }
 
 // --- Staff alerts (ntfy) ---
-let notifyOn = false, notifySending = false;
+let notifyOn = false, notifySending = false, notifyUrl = null;
+
+// Clipboard needs a secure page (127.0.0.1 is one; a LAN address is not): show the link to copy by hand there.
+$("n-copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(notifyUrl);
+    $("n-copy").textContent = "Copied";
+    setTimeout(() => { $("n-copy").textContent = "Copy link"; }, 1500);
+  } catch (e) {
+    prompt("Copy this link:", notifyUrl);
+  }
+};
 
 function renderNotify(n) {
   const messages = n.messages || {};
@@ -555,17 +634,27 @@ function renderNotify(n) {
   const muted = Object.keys(messages).filter((k) => !messages[k]);
   $("n-muted").textContent = n.enabled && muted.length
     ? `Switched off on this machine ([notify.messages]): ${muted.join(", ")}.` : "";
+  const pill = $("n-pill"), last = n.last;
+  const pillCls = !n.enabled ? "pill" : last && !last.ok ? "pill fail" : "pill on";
+  const pillText = !n.enabled ? "Off" : last && !last.ok ? (last.retrying ? "Retrying" : "Failing") : "On";
+  if (pill.className !== pillCls) pill.className = pillCls;
+  if (pill.textContent !== pillText) pill.textContent = pillText;
+  $("n-links").hidden = !n.enabled;
   if (!n.enabled) {
     where.textContent = "Phone alerts are off. Set [notify] in config/local.toml.";
     $("n-result").textContent = "";
     return;
   }
   const url = `${n.server}/${n.topic}`;
-  where.innerHTML = "Sending to <b></b>. Subscribe to this topic in the ntfy app or at <a></a> in a browser.";
-  where.querySelector("b").textContent = url;
-  const a = where.querySelector("a");
-  a.href = url; a.target = "_blank"; a.rel = "noopener"; a.textContent = url;
-  const last = n.last, res = $("n-result");
+  if (notifyUrl !== url) {  // rebuilt only when the topic changes, not every 5 s
+    notifyUrl = url;
+    where.innerHTML = "Staff phones subscribed to <code></code> get the alerts.";
+    where.querySelector("code").textContent = url.replace(/^https?:\/\//, "");
+    $("n-open").href = url;
+    // ntfy://host/topic subscribes the phone app; plain-http servers need secure=false.
+    $("n-app").href = url.replace(/^https?:\/\//, "ntfy://") + (url.startsWith("http://") ? "?secure=false" : "");
+  }
+  const res = $("n-result");
   res.className = "small";
   if (!last) {
     res.textContent = n.pending ? "Sending…" : "Nothing sent yet.";
