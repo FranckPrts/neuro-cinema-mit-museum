@@ -23,8 +23,8 @@ from pathlib import Path
 
 DEFAULTS: dict = {
     "room": {
-        "width_m": 16.5 * 0.3048,
-        "depth_m": 16.5 * 0.3048,
+        "width_m": 20 * 0.3048,
+        "depth_m": 20 * 0.3048,
         "ceiling_m": 10 * 0.3048,      # unconfirmed
         "eye_height_m": 1.6,           # unconfirmed
         "visitor_inset_m": 2 * 0.3048,

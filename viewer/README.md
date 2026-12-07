@@ -92,7 +92,7 @@ off the screens (tile -1) and 1 s after the messages stop. The scene card's "aim
 row shows the same values.
 
 Press `v` to toggle the visitor's own view. Reload the page after editing the
-target angles. Room: 16.5 x 16.5 ft, visitor centred on one edge, 2 ft in,
+target angles. Room: 20 x 20 ft, visitor centred on one edge, 2 ft in,
 yaw 0 straight across the room. Ceiling (10 ft) and eye height (1.6 m) are
 assumptions at the top of `static/index.html`. Three.js loads from a CDN, so
 the page needs internet the first time.
@@ -130,7 +130,7 @@ room for the viewer only.
 
 | key | default | |
 |---|---|---|
-| `room.width_m`, `room.depth_m` | 5.0292 (16.5 ft) | |
+| `room.width_m`, `room.depth_m` | 6.096 (20 ft) | |
 | `room.ceiling_m` | 3.048 (10 ft) | **unconfirmed** |
 | `room.eye_height_m` | 1.6 | **unconfirmed** |
 | `room.visitor_inset_m` | 0.6096 (2 ft) | from the back wall, centred left/right |
@@ -140,8 +140,8 @@ room for the viewer only.
 
 Room frame: metres, y up, origin on the floor under the visitor's eyes, x to
 the visitor's right, -z straight ahead (yaw 0). With the defaults the front wall
-is 4.420 m away, the side walls 2.515 m to each side, and the front/side corners
-are at ±29.64° yaw.
+is 5.486 m away, the side walls 3.048 m to each side, and the front/side corners
+are at ±29.05° yaw.
 
 **Uniforms** (all in the room frame, shared by every surface):
 

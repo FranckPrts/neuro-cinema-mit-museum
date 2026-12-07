@@ -48,11 +48,11 @@ def test_bad_config_is_rejected(tmp_path, text):
 
 def test_screen_yaws_and_edges_come_from_the_room():
     t = load_config([ROOT / "config" / "installation.toml"]).targets
-    # The default room, config/rooms/onx.toml: 16.5 ft square room, visitor
+    # The default room, config/rooms/onx.toml: 20 ft square room, visitor
     # 2 ft from the back wall, screens on the front and both side walls.
     assert t.room == "onx"
-    assert (t.left_yaw_deg, t.middle_yaw_deg, t.right_yaw_deg) == pytest.approx((-52.9, 0.0, 52.9), abs=0.1)
-    assert t.bounds() == pytest.approx((-102.8, -29.6, 29.6, 102.8), abs=0.1)
+    assert (t.left_yaw_deg, t.middle_yaw_deg, t.right_yaw_deg) == pytest.approx((-51.3, 0.0, 51.3), abs=0.1)
+    assert t.bounds() == pytest.approx((-100.6, -29.0, 29.0, 100.6), abs=0.1)
 
 
 def test_room_is_picked_by_name(tmp_path):
@@ -138,7 +138,7 @@ def test_every_room_file_loads():
 
 def test_room_change_moves_the_screens(tmp_path):
     room = tmp_path / "room.toml"
-    room.write_text("[room]\nwidth_m = 8.0\n")  # a wider room: side walls further out
+    room.write_text("[room]\nwidth_m = 10.0\n")  # a wider room: side walls further out
     cfg = tmp_path / "c.toml"
     cfg.write_text(f"[targets]\nroom_file = '{room}'\n")
     t = load_config([cfg]).targets
@@ -151,7 +151,7 @@ def test_targets_follow_the_room_screen_edges():
     tr = TargetTracker(load_config([ROOT / "config" / "installation.toml"]).targets)
     col = lambda yaw: (tr.reset(), tr.update(0.0, yaw, 5.0), tr.current and tr.current.column)[2]
     assert col(25) == "middle" and col(34) == "right" and col(-34) == "left"
-    assert col(98) == "right" and col(108) is None  # side screens end at the back corners (102.8)
+    assert col(95) == "right" and col(106) is None  # side screens end at the back corners (100.6)
 
 
 def test_removed_selected_hold_s_says_what_replaced_it(tmp_path):

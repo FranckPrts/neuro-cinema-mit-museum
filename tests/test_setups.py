@@ -150,7 +150,7 @@ def test_builtin_setup_is_always_there():
     room = load_config([ROOT / "config" / "installation.toml"]).targets
     assert startup_name(room, load_setups(room)) == "narrow-centre"
     assert builtin_setup(room).name == "room"
-    assert builtin_setup(room).ranges["middle"] == pytest.approx((-29.6 - 3, 29.6 + 3), abs=0.1)
+    assert builtin_setup(room).ranges["middle"] == pytest.approx((-29.0 - 3, 29.0 + 3), abs=0.1)
     t.setup = "nope"
     with pytest.raises(SetupError):
         startup_name(t, setups)

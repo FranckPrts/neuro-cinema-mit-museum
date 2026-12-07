@@ -219,7 +219,7 @@ and still play.
    must go **positive**. If not, set `imu.invert_yaw` / `imu.invert_pitch`. If
    pitch barely moves when looking up and down, the headset's forward axis is
    not `x`: try the others in `imu.forward_axis` (and recalibrate).
-4. Pick the room: `[targets] room` in `config/local.toml`, `"onx"` (16.5 ft
+4. Pick the room: `[targets] room` in `config/local.toml`, `"onx"` (20 ft
    square test room, the default) or `"mit-museum"` (250 x 234 in). Each is a
    file in `config/rooms/` (room size, where the visitor stands, eye height,
    which walls have screens); measure and fill in the UNCONFIRMED values, or
