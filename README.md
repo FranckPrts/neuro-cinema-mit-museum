@@ -587,7 +587,7 @@ default), what is measured on the stand is noise, so the engine stops sending it
 An OSC In CHOP keeps the last value it got, so TouchDesigner then holds a flat
 line (signal) and -1 (bands, heart rate) instead of a random frozen value;
 **`/nc/worn` is what says the flat line means "not worn"**. `/nc/eeg/quality`,
-`/nc/eeg/status`, `/nc/status`, `/nc/headset` and `/nc/heartbeat` go on, so
+`/nc/eeg/status`, `/nc/status`, `/nc/headset` and `/nc/engineHeartbeat` go on, so
 staff see the contact while putting the headset on. `in_hands` (2) streams
 everything. When a visitor's session ends (back to `idle`, or
 `/nc/cmd/handover`) the EEG and pulse history is cleared, so the next head
@@ -828,7 +828,7 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 
 | Address | Arguments | When |
 |---|---|---|
-| `/nc/heartbeat` | uptime_s (float) | 1 Hz, always. No heartbeat for ~3 s means the engine is down. |
+| `/nc/engineHeartbeat` | uptime_s (float) | 1 Hz, always. No heartbeat for ~3 s means the engine is down. The engine's, not the wearer's heart rate (that is `/nc/heart`); was `/nc/heartbeat` before v0.13.0. |
 | `/nc/status` | connected (0/1), packet_age_ms (int, -1 = never), rate_hz (float), motion_dps (float, -1 = unknown) | 2 Hz |
 | `/nc/status/stream` | state (`stopped` `starting` `streaming` `backoff`), consecutive_failures (int) | 2 Hz, headset mode |
 | `/nc/status/error` | code (`stream_unrecoverable` / `ok`), message | after repeated stream failures; `ok` once recovered |

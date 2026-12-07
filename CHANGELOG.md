@@ -6,6 +6,17 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.13.0] - 2026-12-06
+### Changed
+- The engine's alive signal is renamed `/nc/engineHeartbeat`, so it can't be
+  mistaken for the wearer's heart rate (`/nc/heart`). Viewer, `oscwatch`,
+  `monitor`, OSC recordings, README and tests follow.
+### OSC / config
+- `/nc/heartbeat` → `/nc/engineHeartbeat` (same argument: uptime_s, 1 Hz,
+  always). Breaking: receivers (TouchDesigner OSC In CHOP, staff fault
+  check) must listen on the new address. `/nc/cam/heartbeat` (camera bench →
+  engine, internal) is unchanged.
+
 ## [0.12.3] - 2026-12-06
 ### Added
 - One version number for everything, kept only in `src/neurocinema/__init__.py`

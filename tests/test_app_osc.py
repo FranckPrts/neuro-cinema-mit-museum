@@ -61,7 +61,7 @@ def test_engine_over_udp():
     thread.start()
     tx = SimpleUDPClient("127.0.0.1", cmd_port)
     try:
-        assert wait_for(lambda: rx.has("/nc/heartbeat"))
+        assert wait_for(lambda: rx.has("/nc/engineHeartbeat"))
         assert wait_for(lambda: rx.has("/nc/event", ["engine_started", __version__]))  # version: additive arg
         assert wait_for(lambda: rx.has("/nc/status"))
         assert wait_for(lambda: app.engine.state == State.IDLE)

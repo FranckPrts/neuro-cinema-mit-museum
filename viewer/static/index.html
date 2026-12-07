@@ -631,7 +631,7 @@ function onMessage(a, v) {
     case "progress/calibration": S.calibration = Number(v[0]); break;
     case "progress/putdown": S.putdown = Number(v[0]); break;
     case "progress/recentre": S.recentre = Number(v[0]); break;
-    case "heartbeat": S.lastBeat = performance.now(); break;
+    case "engineHeartbeat": S.lastBeat = performance.now(); break;
     case "state":
       if (v[0] !== S.state) logLine(`state ${v[0]}`);
       S.state = v[0]; $("state").textContent = v[0]; break;

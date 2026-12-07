@@ -477,7 +477,7 @@ class App:
         mono = time.monotonic()
         if mono >= self._next_heartbeat:
             self._next_heartbeat = mono + 1.0
-            self.out.send(f"{self.p}/heartbeat", round(mono - self._started, 1))
+            self.out.send(f"{self.p}/engineHeartbeat", round(mono - self._started, 1))
             self._send_worn()  # on change (_step_worn) and every second
         if mono >= self._next_status:
             self._next_status = mono + 1.0 / self.cfg.osc.status_rate_hz

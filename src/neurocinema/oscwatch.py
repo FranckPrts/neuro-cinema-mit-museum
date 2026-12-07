@@ -42,7 +42,7 @@ CAM = "cam"
 
 CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
     OUT: [
-        ("/heartbeat", ["uptime_s"], "1 Hz, always"),
+        ("/engineHeartbeat", ["uptime_s"], "1 Hz, always; engine alive (not the heart rate)"),
         ("/status", ["connected", "packet_age_ms", "rate_hz", "motion_dps"], "2 Hz"),
         ("/status/stream", ["state", "failures"], "2 Hz, LSL headset mode"),
         ("/status/error", ["code", "message"], "after repeated stream failures"),
