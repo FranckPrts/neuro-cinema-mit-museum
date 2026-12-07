@@ -1,0 +1,247 @@
+# Changelog
+
+Every pushed commit has its own version (rules: README, "Versioning"). Newest
+first, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
+OSC and config changes are listed under their own heading, so receivers
+(TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
+afterwards, from the git history.
+
+## [0.12.3] - 2026-12-06
+### Added
+- One version number for everything, kept only in `src/neurocinema/__init__.py`
+  (`pyproject.toml` reads it), and this changelog.
+- The version is shown in the engine start log line, the status, OSC and EEG
+  pages (top bar), the viewer (engine card), the ntfy "Engine started" and
+  "Engine restarted" messages, and OSC recordings.
+- `GET /api/version` on the status page.
+### OSC / config
+- `/nc/event engine_started` now carries the engine version as a second
+  argument (`engine_started 0.12.3`). Additive: receivers matching only the
+  first argument need no change.
+- OSC recordings: `nc_version` in the first (meta) line, and `engine_version`
+  in the end summary when `engine_started` was recorded. Older files still play.
+
+## [0.12.2] - 2026-12-06
+### Changed
+- Sticky top bar on every engine page, ntfy links, Firefox scroll fix (commit 3ebe057).
+
+## [0.12.1] - 2026-12-06
+### Added
+- "Stop Neurocinema" double-click launchers for staff, Mac and Windows (commit fd5e735).
+
+## [0.12.0] - 2026-12-04
+### Added
+- Staff alerts through ntfy, per-alert switches, a test panel on the status page,
+  Windows setup (commit 265d27f).
+### OSC / config
+- New `[notify]` and `[notify.messages]` config sections (off by default).
+
+## [0.11.1] - 2026-12-04
+### Added
+- EEG and heart rate pause while the headset rests on its stand (commit 00a17f7).
+### OSC / config
+- New `/nc/worn`; `/nc/eeg/*` and `/nc/heart` stay quiet while not worn.
+
+## [0.11.0] - 2026-12-04
+### Changed
+- State machine v2: `in_hands` state, handover, calibration-mode switch, nod
+  selection event (commit ef0d69e).
+### OSC / config
+- New engine state `in_hands`; `selected` state removed in favour of a nod
+  selection event; `auto_calibrate` switch and `handover` command.
+
+## [0.10.7] - 2026-12-04
+### Changed
+- Progress values send 1.0 when done, then 0; camera dwell unsticks after a
+  selection (commit f745101).
+### OSC / config
+- Progress addresses now end on 1.0 before returning to 0.
+
+## [0.10.6] - 2026-12-03
+### Changed
+- Lighter /eeg page polling and redraws; single-thread viewer OSC receiver (commit 5a98889).
+
+## [0.10.5] - 2026-12-03
+### Fixed
+- Repeating faults are throttled in the log; stuck "connecting" fixed (commit 9027d8f).
+
+## [0.10.4] - 2026-12-03
+### Changed
+- Viewer panels regrouped (commit c0f0324).
+
+## [0.10.3] - 2026-12-03
+### Changed
+- `aimUv` u spans the three screens as one strip (commit 1cbdb77).
+### OSC / config
+- `/nc/aimUv` u: 0..1 across all three screens, not per screen.
+
+## [0.10.2] - 2026-12-03
+### Added
+- EEG signal, quality (BrainWaves style), band powers, blinks; the /eeg page (commit 6a80294).
+### OSC / config
+- New `/nc/eeg/*` signal, quality and blink addresses.
+
+## [0.10.1] - 2026-12-03
+### Changed
+- three.js and fonts vendored: the viewer works offline (commit 678cf43).
+
+## [0.10.0] - 2026-12-02
+### Added
+- EEG band powers and a bench recorder (commit d52b8dd).
+### OSC / config
+- New `/nc/eeg/...` band power addresses; `[eeg]` config section.
+
+## [0.9.3] - 2026-12-02
+### Changed
+- `/nc/aimTile` split out of `/nc/aimUv` (commit 822a0db).
+### OSC / config
+- New `/nc/aimTile` (tile); `/nc/aimUv` carries u v only.
+
+## [0.9.2] - 2026-12-01
+### Added
+- Keyboard-driven simulated headsets; clearer staff steps (commit 57c8f45).
+
+## [0.9.1] - 2026-12-01
+### Changed
+- After a swap, the engine stays idle until the headset is on its stand (commit 0faf375).
+
+## [0.9.0] - 2026-12-01
+### Changed
+- Full-height columns are the default selection areas (commit e3b41b5).
+### OSC / config
+- Default `areas = "full"`: `/nc/target` row is `none`; set `areas = "split"`
+  for top/bottom.
+
+## [0.8.3] - 2026-11-30
+### Added
+- Put-down detection from stand noise (commit 7adf19d).
+
+## [0.8.2] - 2026-11-30
+### Added
+- `/nc/gaze` per wall (commit c83b0d7).
+### OSC / config
+- New `/nc/gaze` messages, one per wall.
+
+## [0.8.1] - 2026-11-29
+### Fixed
+- Missing bash setup scripts (commit 5278780).
+
+## [0.8.0] - 2026-11-29
+### Added
+- Room presets: `onx`, `mit-museum` (commit ae36277).
+### OSC / config
+- `[targets] room` picks `config/rooms/<room>.toml`.
+
+## [0.7.7] - 2026-11-27
+### Added
+- PowerShell twins of the VS Code tasks (commit 724f2a9).
+
+## [0.7.6] - 2026-11-24
+### Added
+- Environment setup task (commit 0d60436).
+
+## [0.7.5] - 2026-11-17
+### Fixed
+- Headset reconnect loop (commit 796af15).
+
+## [0.7.4] - 2026-11-17
+### Added
+- Headset picker in the recording tasks (commit 3fe5642).
+
+## [0.7.3] - 2026-11-16
+### Added
+- Stand IMU recording tasks (commit f0d3d4f).
+
+## [0.7.2] - 2026-11-16
+### Fixed
+- Heart rate without EEG (commit 4c4cb97).
+
+## [0.7.1] - 2026-11-16
+### Added
+- Live OSC monitor page (/osc) (commit a9fb1e2).
+
+## [0.7.0] - 2026-11-12
+### Added
+- PPG heart rate (commit ec424cf).
+### OSC / config
+- New `/nc/heart`.
+
+## [0.6.3] - 2026-11-12
+### Added
+- Battery trace (commit afc2fb2).
+
+## [0.6.2] - 2026-11-11
+### Added
+- OSC record and playback: `nc-osc-record`, `nc-osc-play` (commit ba94d35).
+
+## [0.6.1] - 2026-11-11
+### Added
+- The engine is the camera's OSC hub; no-headset mode (commit 7dc665b).
+### OSC / config
+- Camera messages relayed by the engine under `/nc/cam/...`.
+
+## [0.6.0] - 2026-11-10
+### Added
+- Named selection setups, switchable live over OSC; VQF is the default
+  orientation backend (commit a54f908).
+### OSC / config
+- New `/nc/cmd/setup <name>` and `/nc/setup`; default `imu.backend = "vqf"`.
+
+## [0.5.4] - 2026-11-09
+### Added
+- Status page: calibrate, put down, re-centre buttons (commit 5d4b8c4).
+
+## [0.5.3] - 2026-11-08
+### Added
+- Viewer camera and calibration OSC (commit 4927a47).
+### OSC / config
+- New calibration messages (`/nc/calib/...`).
+
+## [0.5.2] - 2026-11-08
+### Changed
+- Screens read from `config/room.toml` (commit 08a3c1d).
+### OSC / config
+- New room geometry config file.
+
+## [0.5.1] - 2026-11-08
+### Added
+- VQF orientation backend behind a switch (commit 2b337fe).
+### OSC / config
+- New `imu.backend` key.
+
+## [0.5.0] - 2026-11-08
+### Added
+- Idle gyro bias learning on the stand (commit 6c5cd3f).
+
+## [0.4.3] - 2026-11-08
+### Added
+- Camera up/down pointing (commit 1c5d667).
+
+## [0.4.2] - 2026-11-08
+### Fixed
+- muselsl duplicate IMU timestamps (commit 251ce9e).
+
+## [0.4.1] - 2026-11-07
+### Added
+- Headset manager and simulated headsets (commit c297db4).
+
+## [0.4.0] - 2026-11-07
+### Added
+- `muse_direct` BLE source and the status page (commit 1310047).
+
+## [0.3.0] - 2026-11-05
+### Added
+- Camera bench (commit e3d7902).
+
+## [0.2.1] - 2026-11-04
+### Added
+- VS Code tasks (commit ac7d7b3).
+
+## [0.2.0] - 2026-11-04
+### Added
+- Three.js 3D viewer (commit 4b63940).
+
+## [0.1.0] - 2026-10-20
+### Added
+- Engine core: IMU fusion, nod and shake, targets, OSC, LSL source,
+  simulator, supervisor (commit fdfbbcc).

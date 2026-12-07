@@ -133,6 +133,7 @@
       <div id="bars"></div>
       <div class="row"><span class="k">engine</span><span id="link" class="bad">waiting for OSC</span></div>
       <div class="row"><span class="k">phase</span><span id="phase">-</span></div>
+      <div class="row"><span class="k">version</span><span id="version" title="viewer version; the engine's arrives with its engine_started event">-</span></div>
       <div class="row" id="pagelinks" hidden><span class="k">engine pages</span><span><a id="link-status" class="pagebtn" target="_blank" rel="noopener" title="the engine's status page (staff)">status ↗</a> <a id="link-eeg" target="_blank" rel="noopener">eeg</a> · <a id="link-osc" target="_blank" rel="noopener" title="every OSC stream in and out">osc</a></span></div>
     </div>
   </section>
@@ -285,6 +286,7 @@ for (const card of document.querySelectorAll(".card")) {
   const m = (x) => `${x.toFixed(2)} m`;
   const R = conf.room.room;
   document.getElementById("b-source").textContent = conf.source || "-";
+  document.getElementById("version").textContent = conf.version ? `viewer v${conf.version}` : "-";
   document.getElementById("c-backend").textContent = conf.imu_backend || "-";  // the engine's /calib/imu overrides
   document.getElementById("b-dims").textContent = `${R.width_m.toFixed(2)} × ${R.depth_m.toFixed(2)} × ${R.ceiling_m.toFixed(2)} m`;
   document.getElementById("b-eye").textContent = m(R.eye_height_m);
@@ -642,6 +644,9 @@ function onMessage(a, v) {
       logLine(v.join(" "));
       if (["confirm", "recenter", "calibrated", "reset"].includes(v[0])) S.flashAt = performance.now();
       if (v[0] === "selected") { S.selected = surfaceKey(v[1]); S.selectedAt = performance.now(); }
+      if (v[0] === "engine_started" && v[1]) {  // older engines send no version
+        $("version").textContent = v[1] === conf.version ? `v${v[1]}` : `engine v${v[1]} · viewer v${conf.version}`;
+      }
       break;
     case "calib/imu": onCalibImu(v); break;
     case "calib/room": onCalibRoom(v); break;

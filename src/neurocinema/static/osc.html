@@ -65,6 +65,7 @@
   .topbar a { color: var(--accent); text-decoration: none; }
   .topbar .brand { font-weight: 700; color: var(--ink); }
   .topbar .tab { border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; }
+  .topbar .ver { color: var(--quiet); font-size: 13px; font-weight: 400; }
   .topbar [aria-current] { color: var(--ink); border-color: var(--ink); font-weight: 600; }
   @media (max-width: 560px) { .topbar nav { gap: 4px 10px; font-size: 14px; } }
 </style>
@@ -74,6 +75,7 @@
   <nav aria-label="Pages">
     <a href="/" class="brand" title="Status page">Neurocinema</a>
     <a href="/">Status</a>
+    <span class="ver" title="Engine version (CHANGELOG.md)">v{{NC_VERSION}}</span>
     <span style="flex:1"></span>
     <a href="/osc" class="tab" aria-current="page">OSC</a>
     <a href="/eeg" target="_blank" rel="noopener" class="tab" title="New tab: live traces, signal quality, spectrum and blinks">EEG ↗</a>

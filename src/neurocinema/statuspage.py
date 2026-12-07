@@ -19,12 +19,14 @@
     POST /api/select   {"label": "B"}   use headset B (staff then lift it)
     POST /api/release  stop using the current headset
     POST /api/reconnect
+    GET  /api/version  {"version": "0.12.3"}: neurocinema.__version__ of this engine
     GET  /api/notify   staff alerts (ntfy): on or off, server, topic, queued, last result
     POST /api/notify/test  {"message": "..."}   send a test message (1-500 characters;
                        409 when [notify] is off, 429 if the last test was under 5 s ago)
 
 The headset routes need source.kind = "muse_direct". Runs on its own thread;
-commands are queued to the main loop.
+commands are queued to the main loop. The pages show the engine's version in
+their top bar: VERSION_MARK in the HTML is replaced when the page is loaded.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.resources import files
 from urllib.parse import parse_qs, urlsplit
 
+from . import __version__
 from .app import PAGE_COMMANDS, PageLink
 from .eeg import EegFeed
 from .headsets import HeadsetManager
@@ -48,6 +51,11 @@ log = logging.getLogger(__name__)
 MAX_BODY = 4096  # a 500-character test message, in UTF-8 and JSON escapes
 TEST_MAX_CHARS = 500
 TEST_EVERY_S = 5.0
+VERSION_MARK = b"{{NC_VERSION}}"
+
+
+def _page(static, name: str) -> bytes:
+    return static.joinpath(name).read_bytes().replace(VERSION_MARK, __version__.encode())
 
 
 class StatusPage:
@@ -55,9 +63,9 @@ class StatusPage:
                  osc: OscWatch | None = None, eeg: EegFeed | None = None, notify: Notifier | None = None):
         self.manager = manager
         static = files("neurocinema").joinpath("static")
-        page = static.joinpath("status.html").read_bytes()
-        osc_page = static.joinpath("osc.html").read_bytes()
-        eeg_page = static.joinpath("eeg.html").read_bytes()
+        page = _page(static, "status.html")
+        osc_page = _page(static, "osc.html")
+        eeg_page = _page(static, "eeg.html")
         handler = _make_handler(manager, engine, page, osc, osc_page, eeg, eeg_page, notify)
         self.server = ThreadingHTTPServer((host, port), handler)
         self.server.daemon_threads = True
@@ -136,6 +144,8 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
                 self._json(200, osc.snapshot())
             elif self.path == "/api/engine" and engine is not None:
                 self._json(200, engine.status())
+            elif self.path == "/api/version":
+                self._json(200, {"version": __version__})
             elif self.path == "/api/notify" and notify is not None:
                 self._json(200, notify.status())
             else:

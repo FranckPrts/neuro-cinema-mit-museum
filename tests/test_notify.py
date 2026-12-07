@@ -5,6 +5,7 @@ import os
 
 import pytest
 
+from neurocinema import __version__
 from neurocinema.config import NotifyConfig
 from neurocinema.notify import MESSAGES, QUEUE_MAX, Notifier, messages_table
 
@@ -209,7 +210,7 @@ def test_engine_lifecycle_and_crash_marker(setup):
     assert n.marker.exists()
     n.start()
     n.engine_stopped()
-    assert post.messages == ["Engine started", "Engine stopped"]
+    assert post.messages == [f"Engine v{__version__} started", "Engine stopped"]
     assert [b["priority"] for _, b, _, _ in post.calls] == [2, 3]
     assert not n.marker.exists()  # clean stop
 
@@ -221,7 +222,7 @@ def test_engine_lifecycle_and_crash_marker(setup):
     n2.engine_started()
     n2.deliver_one()
     body = post2.calls[0][1]
-    assert body["message"].startswith("Engine restarted after an unexpected stop (last running ")
+    assert body["message"].startswith(f"Engine v{__version__} restarted after an unexpected stop (last running ")
     assert body["priority"] == 5 and body["tags"] == ["rotating_light"]
     assert n.marker.stat().st_mtime > 1_700_000_000 + 86400  # rewritten now
 
@@ -316,7 +317,7 @@ def test_switched_off_messages_are_not_sent(tmp_path):
 
 
 def test_every_message_text_fills_in():
-    fills = {"headline": "h", "last_running": "Fri 04 Dec 17:00", "error": "E: x", "text": "t"}
+    fills = {"headline": "h", "last_running": "Fri 04 Dec 17:00", "error": "E: x", "text": "t", "version": "0.0.0"}
     for m in MESSAGES.values():
         assert "{" not in m.text.format(**fills), m.key
         assert 1 <= m.priority <= 5

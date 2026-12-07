@@ -3,6 +3,7 @@
 import json
 import urllib.request
 
+from neurocinema import __version__
 from neurocinema.oscwatch import CAM, CMD, OUT, OscWatch
 from neurocinema.statuspage import StatusPage
 
@@ -60,6 +61,10 @@ def test_page_serves_osc_routes():
     try:
         html = urllib.request.urlopen(page.address + "/osc").read().decode()
         assert "<title>Neurocinema OSC</title>" in html
+        assert f"v{__version__}</span>" in html and "{{NC_VERSION}}" not in html
+        assert f"v{__version__}</span>" in urllib.request.urlopen(page.address + "/").read().decode()
+        data = json.loads(urllib.request.urlopen(page.address + "/api/version").read())
+        assert data == {"version": __version__}
         data = json.loads(urllib.request.urlopen(page.address + "/api/osc").read())
         assert rows(data, OUT)["/nc/state"]["args"] == ["active"]
     finally:
@@ -146,3 +151,15 @@ def test_streams_quiet_while_not_worn_show_as_paused_without_warnings():
     w.record(OUT, "/nc/worn", (1, "tracking"))
     rows = {r["address"]: r for r in w.snapshot()[OUT]["rows"]}
     assert not rows["/nc/eeg/alpha"]["paused"] and rows["/nc/eeg/alpha"]["health"]  # worn: stale is stale
+
+
+def test_every_page_shows_the_version():
+    from importlib.resources import files
+
+    from neurocinema.statuspage import VERSION_MARK, _page
+
+    static = files("neurocinema").joinpath("static")
+    for name in ("status.html", "osc.html", "eeg.html"):
+        assert VERSION_MARK in static.joinpath(name).read_bytes(), name
+        html = _page(static, name)
+        assert VERSION_MARK not in html and f"v{__version__}".encode() in html, name

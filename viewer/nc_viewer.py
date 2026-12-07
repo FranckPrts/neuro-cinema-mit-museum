@@ -30,6 +30,7 @@ from pythonosc.udp_client import SimpleUDPClient
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "src"))
+from neurocinema import __version__  # noqa: E402
 from neurocinema.config import ConfigError, load_config, room_path  # noqa: E402
 from neurocinema.setups import load_setups, startup_name  # noqa: E402
 
@@ -102,7 +103,10 @@ def make_handler(hub: Hub, config_paths: list[Path], room_path: Path):
                                        "source": full.source.kind,
                                        "imu_backend": full.imu.backend,
                                        "status_page": {"enabled": full.status_page.enabled,
-                                                       "port": full.status_page.port}})
+                                                       "port": full.status_page.port},
+                                       # This checkout's version; the engine's own comes
+                                       # with /nc/event engine_started.
+                                       "version": __version__})
                 except (ConfigError, RoomError, OSError) as e:
                     self.send_error(500, str(e))
                     return
@@ -210,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
     http = ThreadingHTTPServer(("127.0.0.1", args.http_port), make_handler(hub, config_paths, room_file))
     http.daemon_threads = True
     url = f"http://127.0.0.1:{args.http_port}"
-    print(f"OSC in on {args.osc_host}:{args.osc_port}, viewer at {url} (Ctrl-C to stop)")
+    print(f"nc-viewer v{__version__}: OSC in on {args.osc_host}:{args.osc_port}, viewer at {url} (Ctrl-C to stop)")
     if not args.no_browser:
         webbrowser.open(url)
     try:

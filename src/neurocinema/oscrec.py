@@ -20,10 +20,12 @@ band powers (/nc/eeg/...) are always dropped, even with --filter: EEG is
 never written to disk.
 
 File format: JSON Lines, written as messages arrive (a crash loses nothing).
-The first line is {"meta": {...}}, then one {"t", "address", "args", "types"}
+The first line is {"meta": {...}} (with "nc_version": the recorder's
+neurocinema version; files from before 0.12.3 have none), then one {"t", "address", "args", "types"}
 per message (t = seconds since the recording started; types = OSC type tags, so
 playback sends exactly the same types), and on a clean stop a last
-{"end": {...}} line with a summary. nc-osc-play also reads the older
+{"end": {...}} line with a summary (with "engine_version" when the engine's
+/nc/event engine_started, which carries it, was recorded). nc-osc-play also reads the older
 {"meta", "messages"} JSON files of the NeuroTheater osc_recorder.py.
 """
 
@@ -43,6 +45,7 @@ from pathlib import Path
 from pythonosc.osc_message_builder import OscMessageBuilder
 from pythonosc.osc_packet import OscPacket, ParseError
 
+from . import __version__
 from .config import parse_host_port
 
 DEFAULT_DIR = Path("recordings/osc")
@@ -94,8 +97,10 @@ class Recorder:
         self.started = dt.datetime.now().astimezone()
         self.first_t: float | None = None
         self.last_t = 0.0
+        self.engine_version: str | None = None
         self._write({"meta": {
             "schema": SCHEMA,
+            "nc_version": __version__,
             "recorded_at": self.started.isoformat(timespec="seconds"),
             "listen": f"{host}:{port}",
             "filter": prefixes,
@@ -132,6 +137,9 @@ class Recorder:
             self.first_t = t
         self.last_t = t
         self.counts[address] += 1
+        if (address.endswith("/event") and len(msg.params) > 1 and msg.params[0] == "engine_started"
+                and isinstance(msg.params[1], str)):
+            self.engine_version = msg.params[1]
         self._write({"t": round(t, 4), "address": address,
                      "args": [_jsonable(a) for a in msg.params], "types": _type_tags(msg.dgram)})
         if not self.quiet and not sys.stdout.isatty():
@@ -158,6 +166,8 @@ class Recorder:
             "duration_s": round(duration, 3),
             "streams": [{"address": a, "count": c} for a, c in self.counts.most_common()],
         }
+        if self.engine_version:
+            summary["engine_version"] = self.engine_version
         self._write({"end": summary})
         self.file.close()
         self.sock.close()
@@ -373,7 +383,8 @@ def play_main(argv: list[str] | None = None) -> int:
 
     meta, messages = load_recording(path)
     chosen = select(messages, args.start, args.end, args.filter, args.exclude)
-    print(f"{path}" + (f"  (recorded {meta['recorded_at']})" if meta.get("recorded_at") else ""))
+    print(f"{path}" + (f"  (recorded {meta['recorded_at']})" if meta.get("recorded_at") else "")
+          + (f"  [recorder v{meta['nc_version']}]" if meta.get("nc_version") else ""))
     if args.info:
         _print_summary(_summary_of(messages))
         print("  events and changes:")

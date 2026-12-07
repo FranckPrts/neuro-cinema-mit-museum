@@ -11,7 +11,7 @@ from pythonosc.osc_message_builder import OscMessageBuilder
 from pythonosc.osc_packet import OscPacket
 from pythonosc.udp_client import UDPClient
 
-from neurocinema import oscrec
+from neurocinema import __version__, oscrec
 
 
 def _free_port() -> int:
@@ -61,7 +61,9 @@ def test_record_writes_jsonl_with_types(tmp_path):
     path = _record(tmp_path, MESSAGES)
     lines = [json.loads(line) for line in path.read_text().splitlines()]
     assert lines[0]["meta"]["schema"] == oscrec.SCHEMA
+    assert lines[0]["meta"]["nc_version"] == __version__
     assert lines[-1]["end"]["message_count"] == 5
+    assert "engine_version" not in lines[-1]["end"]  # engine_started without a version (before 0.12.3)
     msgs = [x for x in lines if "address" in x]
     assert [m["address"] for m in msgs] == ["/nc/event", "/nc/pose", "/nc/status", "/nc/cam/target", "/nc/blob"]
     assert msgs[2]["types"] == "Tifd"
@@ -137,3 +139,20 @@ def test_truncated_last_line_is_skipped(tmp_path):
     path.write_text('{"meta":{}}\n{"t":0.0,"address":"/nc/a","args":[1],"types":"i"}\n{"t":0.1,"addr')
     _, msgs = oscrec.load_recording(path)
     assert len(msgs) == 1
+
+
+def test_record_keeps_the_engine_version(tmp_path):
+    path = _record(tmp_path, [(0.0, _msg("/nc/event", ("engine_started", "s"), ("9.8.7", "s")))])
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    assert lines[-1]["end"]["engine_version"] == "9.8.7"
+
+
+def test_plays_recordings_without_a_version(tmp_path, capsys):
+    # Recorded before 0.12.3: meta has no nc_version, engine_started no version arg.
+    path = tmp_path / "old.jsonl"
+    path.write_text('{"meta":{"schema":"nc-osc-recording/1","recorded_at":"x"}}\n'
+                    '{"t":0.0,"address":"/nc/event","args":["engine_started"],"types":"s"}\n')
+    meta, msgs = oscrec.load_recording(path)
+    assert "nc_version" not in meta and len(msgs) == 1
+    assert oscrec.play_main([str(path), "--info"]) == 0
+    assert "recorder v" not in capsys.readouterr().out

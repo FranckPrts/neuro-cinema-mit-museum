@@ -7,6 +7,7 @@ from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_server import ThreadingOSCUDPServer
 from pythonosc.udp_client import SimpleUDPClient
 
+from neurocinema import __version__
 from neurocinema.app import App
 from neurocinema.config import Config
 from neurocinema.engine import State
@@ -61,6 +62,7 @@ def test_engine_over_udp():
     tx = SimpleUDPClient("127.0.0.1", cmd_port)
     try:
         assert wait_for(lambda: rx.has("/nc/heartbeat"))
+        assert wait_for(lambda: rx.has("/nc/event", ["engine_started", __version__]))  # version: additive arg
         assert wait_for(lambda: rx.has("/nc/status"))
         assert wait_for(lambda: app.engine.state == State.IDLE)
 

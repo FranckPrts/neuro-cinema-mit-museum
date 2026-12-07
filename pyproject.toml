@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "neurocinema"
-version = "0.1.0"
+dynamic = ["version"]  # from neurocinema.__version__ (src/neurocinema/__init__.py)
 description = "Head-gesture interface for the Neurocinema installation: Muse 2 IMU -> gestures -> OSC (TouchDesigner)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -36,6 +36,9 @@ nc-engine = "neurocinema.cli:main"
 nc-monitor = "neurocinema.monitor:main"
 nc-osc-record = "neurocinema.oscrec:record_main"
 nc-osc-play = "neurocinema.oscrec:play_main"
+
+[tool.setuptools.dynamic]
+version = {attr = "neurocinema.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]

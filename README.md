@@ -204,6 +204,9 @@ EEG: `/nc/eeg/...` is dropped on arrival, even with `--filter /nc/eeg`.
 Files are JSON Lines, one message per line with its time and OSC type tags, so
 playback sends exactly the same types; they are written as messages arrive.
 `nc-osc-play` also reads the NeuroTheater `osc_recorder.py` JSON files.
+The first line records the recorder's version (`nc_version`), the last the
+engine's (`engine_version`, from `engine_started`); older files have neither
+and still play.
 
 ## First session with the real headset
 
@@ -329,8 +332,8 @@ The status page's Staff alerts panel lists the ones switched off. With
 | `swap_soon` | `{headline}` | headset alert turns `swap_soon` (battery or time left low); muse_direct only | 4 (high) | `battery` |
 | `offline` | `{headline}` | headset alert turns `offline` (no headset in use for a while); muse_direct only | 5 (max) | `warning` |
 | `all_good` | `All good again: {headline}` | back to `ok` for 30 s, after a swap_soon or offline that was sent | 3 (default) | `white_check_mark` |
-| `engine_started` | `Engine started` | the engine starts, after a clean stop last time | 2 (low) | none |
-| `engine_restarted` | `Engine restarted after an unexpected stop (last running {last_running})` | the engine starts and `run/engine.running` is still there (crash, power cut, killed) | 5 (max) | `rotating_light` |
+| `engine_started` | `Engine v{version} started` | the engine starts, after a clean stop last time | 2 (low) | none |
+| `engine_restarted` | `Engine v{version} restarted after an unexpected stop (last running {last_running})` | the engine starts and `run/engine.running` is still there (crash, power cut, killed) | 5 (max) | `rotating_light` |
 | `engine_stopped` | `Engine stopped` | clean stop: Ctrl+C, Ctrl+Break, SIGTERM, `run/engine.stop` | 3 (default) | none |
 | `engine_error` | `Engine stopped after an error ({error})` | the main loop raised an error | 5 (max) | `rotating_light` |
 | `test` | `{text}` (title: `{title} test`) | Send on the status page (off = the page cannot send tests) | 3 (default) | `speech_balloon` |
@@ -391,7 +394,7 @@ To try it with a test topic, on macOS or Windows:
    name; for a self-hosted server, set its URL) or open `<server>/<topic>` in a
    browser and allow notifications (on a Windows desktop, Chrome or Edge can
    install it as an app; it notifies while the browser or that app runs).
-3. Restart the engine; the phone gets "Engine started". Open the status page
+3. Restart the engine; the phone gets "Engine v0.x.y started". Open the status page
    and press **Send** under **Staff alerts (ntfy)** at the bottom. The line
    under it says when it went out, or why not.
 
@@ -870,7 +873,7 @@ split (`.0` top, `.1` bottom): `"1"`, `"2.1"`. `"-1"` = none.
 | `/nc/phase` | `choosing` / `watching` | on change, and every second |
 | `/nc/auto_calibrate` | 0 = calibration waits for `/nc/cmd/recalibrate` (TouchDesigner), 1 = calibrates by itself on pickup | on change, and every second |
 | `/nc/worn` | worn (int: `-1` no data, `0` on its stand, `1` on a head, `2` in hands), reason (string) | on change, every second, and on `/cmd/snapshot`. While 0 or -1 the EEG signal sends 0.0 once and the bands and `/nc/heart` -1 once, then they stop: the flat line means "not worn". See [Not worn](#not-worn-nc-worn) |
-| `/nc/event` | name [args] | `engine_started`, `engine_stopped`, `calibrated`, `calibration_slow`, `nod`, `shake`, `reset`, `selected <surface>`, `nod_ignored <watching\|no_target\|dwell\|cooldown>`, `setup <name>` |
+| `/nc/event` | name [args] | `engine_started <version>` (version string e.g. `0.12.3`, since 0.12.3; older engines send no arg), `engine_stopped`, `calibrated`, `calibration_slow`, `nod`, `shake`, `reset`, `selected <surface>`, `nod_ignored <watching\|no_target\|dwell\|cooldown>`, `setup <name>` |
 | `/nc/calib/imu` | backend, bias_source (`idle` `worn` `vqf` `none`), bias_dps (float), since_s (float, -1 = not calibrated), yaw_corrected_deg (float: re-anchoring + shake resets since calibration; large = drift), clipped (int: gyro samples at full scale since calibration) | on calibration, `/cmd/snapshot`, and every 5 s |
 | `/nc/calib/room` | from_room (0/1), room_hash (string), left, middle, right screen centre yaws, then column bounds lo, left\|middle, middle\|right, hi (degrees) | same |
 | `/nc/setup` | name, then yaw ranges left lo hi, middle lo hi, right lo hi, then column centres left middle right, split_pitch, max_pitch (degrees), then areas (`full` / `split`) | on a switch, every second, and with `/nc/calib/*` |
@@ -984,10 +987,35 @@ sensor data is ever written to disk.
       on, at least 10 s before the next visitor
 - [ ] Recovery: headset switched off and on, out of range and back, muselsl killed, engine killed
 
+## Versioning
+
+Every pushed commit carries its own version, `MAJOR.MINOR.PATCH`, tagged
+`vX.Y.Z`. The version is written in one place only: `__version__` in
+`src/neurocinema/__init__.py` (`pyproject.toml` reads it). The engine log,
+the status, OSC and EEG pages (top bar, and `GET /api/version`), the viewer,
+`/nc/event engine_started <version>`, the ntfy "Engine started" message and
+OSC recordings all show it. What changed in each version: [CHANGELOG.md](CHANGELOG.md),
+with OSC and config changes under their own heading.
+
+- **MINOR** (0.x.0): a milestone (a new sensor, page or subsystem) or any change
+  a receiver can see: an OSC address, type or meaning changed or removed, an
+  engine state or transition changed, a default that changes behaviour, a config
+  key renamed or removed.
+- **PATCH** (0.x.y): every other push: fixes, tuning, docs, tests, tooling,
+  small additive features.
+- **1.0.0**: engine logic locked: the OSC contract (the OSC reference above),
+  the engine states and the config schema are frozen; after it, 1.x only adds.
+  Thresholds and tuning values may still change.
+- **2.0.0**: ready for the museum (installed, auto-starting, staff-operable,
+  soak-tested on site).
+
+A bump touches only `__init__.py` and `CHANGELOG.md`.
+
 ## Code map
 
 | Path | What |
 |---|---|
+| `src/neurocinema/__init__.py`, `CHANGELOG.md` | the version (the only copy) and what changed in each |
 | `src/neurocinema/fusion.py` | gravity + gyro → yaw / pitch / roll, bias tracking, calibration |
 | `src/neurocinema/fusion_vqf.py` | optional VQF backend for "up" and the gyro bias (`imu.backend = "vqf"`) |
 | `src/neurocinema/gestures.py` | nod and shake detection |

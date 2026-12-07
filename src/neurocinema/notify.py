@@ -35,6 +35,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from . import __version__
 from .config import NotifyConfig, repo_path
 
 log = logging.getLogger(__name__)
@@ -69,9 +70,9 @@ MESSAGES: dict[str, Message] = {m.key: m for m in (
             "headset alert turns `offline` (no headset in use for a while); muse_direct only"),
     Message("all_good", "All good again: {headline}", 3, ("white_check_mark",),
             "back to `ok` for 30 s, after a swap_soon or offline that was sent"),
-    Message("engine_started", "Engine started", 2, (),
+    Message("engine_started", "Engine v{version} started", 2, (),
             "the engine starts, after a clean stop last time"),
-    Message("engine_restarted", "Engine restarted after an unexpected stop (last running {last_running})", 5,
+    Message("engine_restarted", "Engine v{version} restarted after an unexpected stop (last running {last_running})", 5,
             ("rotating_light",), "the engine starts and `run/engine.running` is still there (crash, "
                                  "power cut, killed)"),
     Message("engine_stopped", "Engine stopped", 3, (),
@@ -308,9 +309,10 @@ class Notifier:
         try:
             last = self.marker.stat().st_mtime
         except OSError:
-            self.emit("engine_started")
+            self.emit("engine_started", version=__version__)
         else:
-            self.emit("engine_restarted", last_running=datetime.fromtimestamp(last).strftime("%a %d %b %H:%M"))
+            self.emit("engine_restarted", version=__version__,
+                      last_running=datetime.fromtimestamp(last).strftime("%a %d %b %H:%M"))
         self.touch_marker(force=True)
 
     def touch_marker(self, force: bool = False) -> None:

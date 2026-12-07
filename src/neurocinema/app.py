@@ -12,6 +12,7 @@ from collections.abc import Callable
 
 import numpy as np
 
+from . import __version__
 from .ble import EEG_RATE_HZ
 from .camera import CameraRelay
 from .config import Config
@@ -173,8 +174,8 @@ class App:
         self._sessions_ended = self.engine.sessions_ended
 
     def run(self) -> None:
-        log.info("engine running (source=%s)", self.cfg.source.kind)
-        self.out.send(f"{self.p}/event", "engine_started")
+        log.info("engine v%s running (source=%s)", __version__, self.cfg.source.kind)
+        self.out.send(f"{self.p}/event", "engine_started", __version__)
         if self.commands:
             self.commands.start()
         if self.supervisor:
