@@ -588,7 +588,7 @@ def test_progress_follows_each_transition():
     n = len(rig.out.messages)
     rig.run(2.0)
     dwell = [args[0] for _, a, args in rig.out.messages[n:] if a.endswith("/progress/dwell")]
-    assert any(0 < d < 1 for d in dwell)  # rises over min_dwell_s (0.4 s)...
+    assert any(0 < d < 1 for d in dwell)  # rises over min_dwell_s (1 s)...
     assert rig.out.last("/progress/dwell") == (1.0,)  # ...and is held at 1 while facing it
     rig.head.nod(rig.t)  # head movement on the same screen does not restart it
     rig.run(1.0)

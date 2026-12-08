@@ -365,7 +365,7 @@ class TargetsConfig:
 @dataclass
 class InteractionConfig:
     # /progress/dwell reaches 1.0 after facing the target this long.
-    min_dwell_s: float = 0.4
+    min_dwell_s: float = 1.0
     # IDLE (headset not worn, interaction over): as quiet as a stand for
     # `idle_still_s`. Optionally also when tilted more than `idle_tilt_deg`
     # from the calibration pose for `idle_tilt_s` (0 = off, the default: a

@@ -6,6 +6,14 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.16.1] - 2026-12-08
+### Changed
+- `interaction.min_dwell_s` default from 0.4 s to 1 s: `/nc/progress/dwell`
+  now takes 1 s of facing a target to reach 1.
+### OSC / config
+- `/nc/progress/dwell`: same address and range, rises over 1 s instead of
+  0.4 s. `config/installation.toml` sets `min_dwell_s = 1.0`.
+
 ## [0.16.0] - 2026-12-08
 ### Removed
 - The `resetting` state: the engine has five states now (`disconnected`,

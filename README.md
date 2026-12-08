@@ -768,7 +768,7 @@ Not verified on hardware yet:
 - The engine does not select (since 0.16.0: no nods, no shakes, no
   `/nc/state/selected`). TouchDesigner decides what was chosen from
   `/nc/state/target` and `/nc/progress/dwell`, which rises from 0 to 1 over
-  `min_dwell_s` (0.4 s) of facing the same target and stays at 1 until the
+  `min_dwell_s` (1 s) of facing the same target and stays at 1 until the
   target changes.
 - Yaw is integrated from the gyro and drifts. Only `/nc/cmd/reset` (the visitor
   faces the middle screen) and a calibration zero it, so TouchDesigner (or
@@ -869,7 +869,7 @@ split (`.0` top, `.1` bottom): `"1"`, `"2.1"`. `"-1"` = none.
 | `/nc/state` | `disconnected` `idle` `in_hands` `calibrating` `active` | on change, and every second (`resetting` was removed in 0.16.0) |
 | `/nc/state/target` | surface (string, `"-1"` = none) | on change, and every second. The target aimed at, with hysteresis. Since 0.16.0 no age argument, and no `/nc/state/selected`: the engine does not select |
 | `/nc/progress/calibration` | 0.0 to 1.0 | 30 Hz, always (0 unless `calibrating`): calibrating → active |
-| `/nc/progress/dwell` | 0.0 to 1.0 | 30 Hz, always (0 unless `active`): time facing the current target / `min_dwell_s` (0.4 s), held at 1.0 until the target changes |
+| `/nc/progress/dwell` | 0.0 to 1.0 | 30 Hz, always (0 unless `active`): time facing the current target / `min_dwell_s` (1 s), held at 1.0 until the target changes |
 | `/nc/progress/putdown` | 0.0 to 1.0 | 30 Hz, always: as still as the stand for `idle_still_s` → `idle`, from `active` or `in_hands` (drops to 0 when the headset moves) |
 | `/nc/phase` | `choosing` / `watching` | on change, and every second. Only gates the camera relay's selections now |
 | `/nc/auto_calibrate` | 0 = calibration waits for `/nc/cmd/recalibrate` (TouchDesigner), 1 = calibrates by itself on pickup | on change, and every second |
