@@ -6,6 +6,14 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.17.1] - 2026-12-08
+### Added
+- "Start Neurocinema" double-click launchers for staff (`.command` on macOS,
+  `.bat` on Windows), the counterpart of "Stop Neurocinema": they run the
+  cleanup, then open one window each for the engine, monitor and viewer
+  (the VS Code task "headset + viewer + monitor", without VS Code). The work
+  is in `scripts/nc-start.sh` and `scripts/nc-start.ps1`.
+
 ## [0.17.0] - 2026-12-08
 ### Changed
 - EEG and heart rate stream at all times: `osc.mute_when_not_worn` now
