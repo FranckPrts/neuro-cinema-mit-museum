@@ -6,6 +6,12 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.14.1] - 2026-12-08
+### Fixed
+- LSL source: the clock sync is measured when the inlets open, not on the
+  first pull in the main loop, and freshness is judged after a pull, so a slow
+  first pull no longer makes fresh data look stale and drop the inlets.
+
 ## [0.14.0] - 2026-12-08
 ### Added
 - Staff page `/diagram` on the status page port (8081): the engine's state

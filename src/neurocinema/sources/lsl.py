@@ -140,6 +140,9 @@ class LslImuSource:
                 samples.append(ImuSample(ts, kind, values[0], values[1], values[2]))
                 if kind == "gyro":
                     self._rate.add(now)
+        # A pull can block (e.g. clock sync on a new inlet); judge freshness
+        # from after it, or fresh data looks stale and the inlets get dropped.
+        now = self.now()
         if samples:
             self._last_receive = now
             samples.sort(key=lambda s: s.t)
@@ -229,6 +232,10 @@ class LslImuSource:
                 }
                 for inlet in inlets.values():
                     inlet.open_stream(timeout=2.0)
+                    # With proc_clocksync the first pull blocks until the clock
+                    # offset is measured (~0.65 s per inlet); do it here so
+                    # poll() on the main loop never waits for it.
+                    inlet.time_correction(timeout=2.0)
             except Exception:  # noqa: BLE001
                 log.exception("could not open LSL inlets for %s", source_id)
                 continue
