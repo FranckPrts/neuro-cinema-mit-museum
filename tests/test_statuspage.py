@@ -199,6 +199,52 @@ def test_eeg_page_is_absent_without_eeg():
         page.close()
 
 
+def test_diagram_page_and_the_osc_counts_it_flashes_from():
+    """/diagram serves the drawing; it polls /api/engine for the state and /api/osc
+    for progress values and the per-address count of each incoming command, which
+    tells two identical commands apart."""
+    from neurocinema.oscwatch import CMD, OscWatch
+
+    watch = OscWatch("/nc")
+    page = StatusPage(None, "127.0.0.1", 0, engine=PageLink(), osc=watch)
+    page.start()
+    try:
+        for path in ("/diagram", "/diagram/"):
+            html = urllib.request.urlopen(page.address + path, timeout=5).read()
+            assert b"<svg" in html and b"/api/engine" in html and b"/api/osc" in html
+            assert b"{{NC_VERSION}}" not in html
+        for link in (b'href="/"', b'href="/osc"', b'href="/eeg"'):
+            assert link in html
+        assert b'href="/diagram"' in urllib.request.urlopen(page.address + "/", timeout=5).read()
+        assert b'href="/diagram"' in urllib.request.urlopen(page.address + "/osc", timeout=5).read()
+
+        def count(address):
+            rows = {r["address"]: r for r in _get(page.address + "/api/osc")[CMD]["rows"]}
+            return rows[address]["count"]
+
+        watch.record(CMD, "/nc/cmd/recalibrate", ())
+        assert count("/nc/cmd/recalibrate") == 1
+        watch.record(CMD, "/nc/cmd/recalibrate", ())
+        assert count("/nc/cmd/recalibrate") == 2
+    finally:
+        page.close()
+
+
+def test_diagram_has_a_box_for_every_engine_state():
+    """Drift guard: adding, renaming or removing an engine.State fails here until
+    static/diagram.html is redrawn to match."""
+    import re
+    from importlib.resources import files
+
+    html = files("neurocinema").joinpath("static", "diagram.html").read_text()
+    drawn = set(re.findall(r'id="state-([a-z_]+)"', html))
+    assert drawn == {s.value for s in State}
+    for name in ("calibration", "putdown", "recentre", "dwell"):
+        assert f'data-progress="{name}"' in html
+    for name in ("recalibrate", "handover", "idle", "reset"):
+        assert f'data-cmd="{name}"' in html
+
+
 def _post_code(url, body):
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
     try:

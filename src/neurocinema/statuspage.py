@@ -3,6 +3,7 @@
     GET  /             the page
     GET  /osc          every OSC address in and out, with its last value
     GET  /api/osc      the same as JSON
+    GET  /diagram      the engine's state diagram, current state highlighted live (read-only)
     GET  /eeg          EEG: live traces, quality, spectrum, bands, blinks (eeg.enabled, muse_direct)
     GET  /api/eeg?since=<seq>&session=<n>&state=<k>   new samples since seq, and the
                        latest EEG state (null when it is still state k)
@@ -66,7 +67,8 @@ class StatusPage:
         page = _page(static, "status.html")
         osc_page = _page(static, "osc.html")
         eeg_page = _page(static, "eeg.html")
-        handler = _make_handler(manager, engine, page, osc, osc_page, eeg, eeg_page, notify)
+        diagram_page = _page(static, "diagram.html")
+        handler = _make_handler(manager, engine, page, osc, osc_page, eeg, eeg_page, notify, diagram_page)
         self.server = ThreadingHTTPServer((host, port), handler)
         self.server.daemon_threads = True
         self.address = f"http://{host}:{self.server.server_address[1]}"
@@ -83,7 +85,7 @@ class StatusPage:
 
 def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page: bytes,
                   osc: OscWatch | None = None, osc_page: bytes = b"", eeg: EegFeed | None = None,
-                  eeg_page: bytes = b"", notify: Notifier | None = None):
+                  eeg_page: bytes = b"", notify: Notifier | None = None, diagram_page: bytes = b""):
     last_test = [float("-inf")]  # monotonic time of the last test message
     test_lock = threading.Lock()
 
@@ -134,6 +136,8 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
                 self._json(200, eeg.since(since, session, state_seq))
             elif self.path in ("/eeg", "/eeg/") and eeg is not None:
                 self._send(200, eeg_page, "text/html; charset=utf-8")
+            elif self.path in ("/diagram", "/diagram/") and diagram_page:
+                self._send(200, diagram_page, "text/html; charset=utf-8")
             elif self.path in ("/", "/index.html"):
                 self._send(200, page, "text/html; charset=utf-8")
             elif self.path == "/api/status":

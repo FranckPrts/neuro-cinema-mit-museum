@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neurocinema states</title>
+<style>
+  /* The engine's state diagram, read-only, with the current state highlighted live.
+     Box ids (state-<value>) follow neurocinema.engine.State: tests/test_statuspage.py
+     fails when a state is added or removed and this drawing is not updated. */
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1d1b; --quiet: #6b6a66; --line: #dddbd5;
+    --ok: #1f7a4d; --warn: #9a5b00; --bad: #a8261b; --accent: #2457c5; --on: #2457c5;
+    --arrow: #3a3f4c; --wait: #eceef3; --waitb: #9aa1b2; --live: #e6e9ff; --liveb: #3b4fd8; --frame: #c3c9f5;
+    --tag: #0b6e6e; --tagbg: #e3f5f4; --td: #7a2fd0; --tdbg: #f3eaff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --card: #20201f; --ink: #f1f0ec; --quiet: #a3a29d; --line: #3a3936;
+      --ok: #5cc98f; --warn: #f0b54d; --bad: #f2786c; --accent: #7aa2ff; --on: #3557c9;
+      --arrow: #c7cde0; --wait: #26262a; --waitb: #66656e; --live: #22295a; --liveb: #8fa0ff; --frame: #3d4ca8;
+      --tag: #5fd4cf; --tagbg: #123a3c; --td: #c9a2ff; --tdbg: #2e1c55;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { padding: 12px 16px 32px; }
+  .scroll { overflow-x: auto; }
+  svg { display: block; width: 100%; min-width: 780px; height: auto; }
+  svg text { font-size: 15px; fill: var(--ink); paint-order: stroke; stroke: var(--bg); stroke-width: 5px;
+             stroke-linejoin: round; }
+  svg .name { font-size: 17px; font-weight: 700; stroke: none; }
+  svg .sub { font-size: 13px; fill: var(--quiet); }
+  svg .state .sub { stroke: none; }
+  svg .flabel { font-size: 13px; fill: var(--liveb); font-weight: 600; stroke: none; }
+  svg .tag rect { fill: var(--tagbg); stroke: var(--tag); stroke-width: 1; }
+  svg .tag rect.fill { fill: var(--tag); stroke: none; opacity: .38; }
+  svg .tag text, svg .td text { font: 500 12px ui-monospace, Menlo, monospace; stroke: none; }
+  svg .tag text { fill: var(--tag); }
+  svg .td rect { fill: var(--tdbg); stroke: var(--td); stroke-width: 1; }
+  svg .td text { fill: var(--td); }
+  .box { stroke-width: 2; }
+  .box.wait { fill: var(--wait); stroke: var(--waitb); }
+  .box.live { fill: var(--live); stroke: var(--liveb); }
+  .frame { fill: none; stroke: var(--frame); stroke-width: 1.5; stroke-dasharray: 4 4; }
+  .arr { fill: none; stroke: var(--arrow); stroke-width: 1.8; }
+  .arr.cmd { stroke: var(--td); stroke-width: 2.2; }
+  .arr.dash { stroke-dasharray: 6 5; }
+  .halo { fill: none; stroke: var(--bg); stroke-width: 9; }
+  /* Live: the current state, a progress under way, a command just received. */
+  .state.on .box { fill: var(--on); stroke: var(--accent); stroke-width: 5; }
+  .state.on text { fill: #fff; }
+  .state.on .sub { fill: #fff; opacity: .85; }
+  .arr.hot { stroke: var(--accent); stroke-width: 3; }
+  .td.flash rect { fill: var(--td); animation: blink .5s 3; }
+  .td.flash text { fill: var(--card); }
+  .arr.flash { stroke: var(--td); stroke-width: 4; animation: blink .5s 3; }
+  @keyframes blink { 50% { opacity: .35; } }
+  #line { margin: 12px 0 0; font-variant-numeric: tabular-nums; }
+  #line b { font-weight: 600; }
+  #line .sep { color: var(--quiet); margin: 0 6px; }
+  #line .quiet { color: var(--quiet); }
+  #note { margin: 8px 0 0; font-weight: 600; color: var(--bad); }
+  #note:empty { display: none; }
+  #note.warn { color: var(--warn); }
+  /* Top bar shared with the status page (/): plain CSS and links, no script, no requests. */
+  .topbar { position: sticky; top: 0; z-index: 10; background: var(--card); border-bottom: 1px solid var(--line); }
+  .topbar nav { padding: 8px 16px; display: flex; align-items: center; gap: 4px 14px;
+                white-space: nowrap; overflow-x: auto; font-size: 15px; }
+  .topbar a { color: var(--accent); text-decoration: none; }
+  .topbar .brand { font-weight: 700; color: var(--ink); }
+  .topbar .tab { border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; }
+  .topbar .ver { color: var(--quiet); font-size: 13px; font-weight: 400; }
+  .topbar [aria-current] { color: var(--ink); border-color: var(--ink); font-weight: 600; }
+  @media (max-width: 560px) { .topbar nav { gap: 4px 10px; font-size: 14px; } }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <nav aria-label="Pages">
+    <a href="/" class="brand" title="Status page">Neurocinema</a>
+    <a href="/">Status</a>
+    <span class="ver" title="Engine version (CHANGELOG.md)">v{{NC_VERSION}}</span>
+    <span style="flex:1"></span>
+    <a href="/osc" target="_blank" rel="noopener" class="tab" title="New tab: every OSC address in and out, with its last value">OSC ↗</a>
+    <a href="/eeg" target="_blank" rel="noopener" class="tab" title="New tab: live traces, signal quality, spectrum and blinks">EEG ↗</a>
+    <a href="/diagram" class="tab" aria-current="page">Diagram</a>
+  </nav>
+</header>
+<main>
+  <div class="scroll">
+  <svg id="diagram" viewBox="0 -24 1140 594" role="img" aria-label="State diagram of the Neurocinema engine">
+    <defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--arrow)"/></marker>
+      <marker id="ahc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--td)"/></marker>
+      <marker id="aha" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--accent)"/></marker>
+    </defs>
+
+    <!-- visitor session frame -->
+    <rect class="frame" x="520" y="262" width="610" height="290" rx="18"/>
+    <text class="flabel" x="540" y="536">Visitor session</text>
+
+    <!-- lost signal, from anywhere -->
+    <path class="arr dash" d="M120 470V376" marker-end="url(#ah)"/>
+    <circle cx="120" cy="474" r="4" style="fill:var(--arrow)"/>
+    <text x="120" y="500" text-anchor="middle">signal lost</text>
+    <text x="120" y="519" text-anchor="middle" class="sub">from any state</text>
+
+    <!-- disconnected -> idle -->
+    <path class="arr" d="M150 300V106H246" marker-end="url(#ah)"/>
+    <text x="160" y="170">headset</text>
+    <text x="160" y="189">connects</text>
+
+    <!-- disconnected -> in hands (resume) -->
+    <path class="arr" d="M90 300V56Q90 44 102 44H668Q680 44 680 56V56" marker-end="url(#ah)"/>
+    <text x="470" y="36" text-anchor="middle">signal comes back in the middle of a visit</text>
+
+    <!-- calibrating -> idle (auto calibration on the stand), over the top -->
+    <path class="halo" d="M300 30V50"/>
+    <path class="arr" d="M1080 60V22Q1080 12 1070 12H310Q300 12 300 22V56" marker-end="url(#ah)"/>
+    <text x="760" y="4" text-anchor="middle">automatic calibration found it still on its stand</text>
+
+    <!-- idle <-> in hands -->
+    <path class="arr" d="M430 84H586" marker-end="url(#ah)"/>
+    <text x="510" y="74" text-anchor="middle">picked up</text>
+    <path class="arr" data-progress-arrow="putdown" data-from="in_hands" d="M590 116H434" marker-end="url(#ah)"/>
+    <text x="510" y="140" text-anchor="middle">lying still on</text>
+    <text x="510" y="158" text-anchor="middle">its stand 10 s</text>
+    <g class="tag" data-progress="putdown" data-from="in_hands"><rect x="466" y="166" width="88" height="20" rx="10"/><text x="510" y="180" text-anchor="middle">putdown</text></g>
+
+    <!-- idle command, from any state -->
+    <path class="arr cmd dash" data-cmd-arrow="idle" d="M280 214V136" marker-end="url(#ahc)"/>
+    <circle cx="280" cy="218" r="4" style="fill:var(--td)"/>
+    <g class="td" data-cmd="idle"><rect x="236" y="226" width="88" height="20" rx="10"/><text x="280" y="240" text-anchor="middle">idle</text></g>
+    <text x="280" y="264" text-anchor="middle" class="sub">from any state</text>
+
+    <!-- in hands -> calibrating -->
+    <path class="arr cmd" data-cmd-arrow="recalibrate" d="M770 84H926" marker-end="url(#ahc)"/>
+    <g class="td" data-cmd="recalibrate"><rect x="796" y="58" width="108" height="20" rx="10"/><text x="850" y="72" text-anchor="middle">recalibrate</text></g>
+    <text x="850" y="106" text-anchor="middle" class="sub">or start, from any state</text>
+    <text x="850" y="124" text-anchor="middle" class="sub">automatic if auto-</text>
+    <text x="850" y="140" text-anchor="middle" class="sub">calibrate is on</text>
+
+    <!-- calibrating -> active -->
+    <path class="arr" data-progress-arrow="calibration" d="M1020 132V316" marker-end="url(#ah)"/>
+    <text x="1008" y="180" text-anchor="end">held still 2 s</text>
+    <text x="1008" y="199" text-anchor="end" class="sub">looking at the middle screen</text>
+    <g class="tag" data-progress="calibration"><rect x="896" y="208" width="112" height="20" rx="10"/><text x="952" y="222" text-anchor="middle">calibration</text></g>
+
+    <!-- session -> idle (taken off) -->
+    <path class="arr" data-progress-arrow="putdown" data-from="active resetting" d="M520 292L352 138" marker-end="url(#ah)"/>
+    <text x="505" y="322" text-anchor="end">taken off</text>
+    <text x="505" y="341" text-anchor="end" class="sub">lying still for 10 s</text>
+    <g class="tag" data-progress="putdown" data-from="active resetting"><rect x="417" y="350" width="88" height="20" rx="10"/><text x="461" y="364" text-anchor="middle">putdown</text></g>
+
+    <!-- session -> in hands (handover) -->
+    <path class="arr cmd" data-cmd-arrow="handover" d="M690 262V136" marker-end="url(#ahc)"/>
+    <g class="td" data-cmd="handover"><rect x="702" y="200" width="88" height="20" rx="10"/><text x="746" y="214" text-anchor="middle">handover</text></g>
+    <text x="702" y="240" class="sub">end of a chapter</text>
+
+    <!-- active <-> resetting -->
+    <path class="arr" d="M930 344H764" marker-end="url(#ah)"/>
+    <text x="845" y="334" text-anchor="middle">head shake</text>
+    <path class="arr" data-progress-arrow="recentre" data-cmd-arrow="reset" d="M760 372H926" marker-end="url(#ah)"/>
+    <text x="845" y="396" text-anchor="middle">head still again</text>
+    <g class="tag" data-progress="recentre"><rect x="801" y="406" width="88" height="20" rx="10"/><text x="845" y="420" text-anchor="middle">recentre</text></g>
+    <g class="td" data-cmd="reset"><rect x="801" y="434" width="88" height="20" rx="10"/><text x="845" y="448" text-anchor="middle">reset</text></g>
+    <text x="845" y="472" text-anchor="middle" class="sub">or re-centre at once</text>
+
+    <!-- nod: event, stays active -->
+    <path class="arr" data-progress-arrow="dwell" d="M985 392C985 470 1060 470 1060 398" marker-end="url(#ah)"/>
+    <text x="1022" y="484" text-anchor="middle">nod at a screen</text>
+    <text x="1022" y="502" text-anchor="middle" class="sub">"selected" event, stays Active</text>
+    <g class="tag" data-progress="dwell"><rect x="986" y="510" width="72" height="20" rx="10"/><text x="1022" y="524" text-anchor="middle">dwell</text></g>
+
+    <!-- boxes: one group per engine.State value -->
+    <g class="state" id="state-disconnected">
+      <rect class="box wait" x="30" y="300" width="180" height="72" rx="14"/>
+      <text class="name" x="120" y="332" text-anchor="middle">Disconnected</text>
+      <text class="sub" x="120" y="354" text-anchor="middle">no headset data</text>
+    </g>
+    <g class="state" id="state-idle">
+      <rect class="box wait" x="250" y="60" width="180" height="72" rx="14"/>
+      <text class="name" x="340" y="92" text-anchor="middle">Idle</text>
+      <text class="sub" x="340" y="114" text-anchor="middle">on its stand</text>
+    </g>
+    <g class="state" id="state-in_hands">
+      <rect class="box wait" x="590" y="60" width="180" height="72" rx="14"/>
+      <text class="name" x="680" y="92" text-anchor="middle">In hands</text>
+      <text class="sub" x="680" y="114" text-anchor="middle">waiting for the go</text>
+    </g>
+    <g class="state" id="state-calibrating">
+      <rect class="box wait" x="930" y="60" width="180" height="72" rx="14"/>
+      <text class="name" x="1020" y="92" text-anchor="middle">Calibrating</text>
+      <text class="sub" x="1020" y="114" text-anchor="middle">"stand still, look ahead"</text>
+    </g>
+    <g class="state" id="state-resetting">
+      <rect class="box live" x="560" y="320" width="200" height="72" rx="14"/>
+      <text class="name" x="660" y="352" text-anchor="middle">Resetting</text>
+      <text class="sub" x="660" y="374" text-anchor="middle">re-centring direction</text>
+    </g>
+    <g class="state" id="state-active">
+      <rect class="box live" x="930" y="320" width="180" height="72" rx="14"/>
+      <text class="name" x="1020" y="352" text-anchor="middle">Active</text>
+      <text class="sub" x="1020" y="374" text-anchor="middle">looking around</text>
+    </g>
+  </svg>
+  </div>
+  <p id="line">Waiting for the engine…</p>
+  <p id="note"></p>
+</main>
+<script>
+"use strict";
+// Read-only: polls GET /api/engine (current state) and GET /api/osc (progress
+// values and the count of each incoming /cmd/* message, from TouchDesigner or a
+// status page button). Nothing on this page sends a command.
+const EVERY_MS = 250;
+const FLASH_MS = 1500;
+const PROGRESS_STALE_S = 1.0;    // older than this: the engine stopped sending, show 0
+const CMD_NAMES = { recalibrate: "recalibrate", start: "recalibrate", handover: "handover", idle: "idle", reset: "reset" };
+const SVGNS = "http://www.w3.org/2000/svg";
+const svg = document.getElementById("diagram");
+const lineEl = document.getElementById("line");
+const noteEl = document.getElementById("note");
+const LABELS = {};
+svg.querySelectorAll(".state").forEach(g => { LABELS[g.id.slice(6)] = g.querySelector(".name").textContent; });
+
+// Progress tags: a clipped rect that fills the pill from left to right.
+const tags = [...svg.querySelectorAll("[data-progress]")].map((g, i) => {
+  const base = g.querySelector("rect");
+  const clip = document.createElementNS(SVGNS, "clipPath");
+  clip.id = "pclip" + i;
+  clip.appendChild(base.cloneNode());
+  svg.querySelector("defs").appendChild(clip);
+  const fill = document.createElementNS(SVGNS, "rect");
+  for (const a of ["x", "y", "height"]) fill.setAttribute(a, base.getAttribute(a));
+  fill.setAttribute("width", "0");
+  fill.setAttribute("class", "fill");
+  fill.setAttribute("clip-path", `url(#${clip.id})`);
+  base.after(fill);
+  return { g, fill, width: +base.getAttribute("width") };
+});
+const arrows = [...svg.querySelectorAll("[data-progress-arrow], [data-cmd-arrow]")];
+arrows.forEach(p => { p._marker = p.getAttribute("marker-end"); p._hot = false; p._flash = false; });
+
+// "putdown" appears twice; data-from says which state each one leaves.
+const applies = (el, state) => !el.dataset.from || el.dataset.from.split(" ").includes(state);
+
+function paintArrow(p) {
+  p.classList.toggle("hot", p._hot && !p._flash);
+  p.classList.toggle("flash", p._flash);
+  p.setAttribute("marker-end", p._flash ? "url(#ahc)" : p._hot ? "url(#aha)" : p._marker);
+}
+
+function showState(state) {
+  svg.querySelectorAll(".state").forEach(g => g.classList.toggle("on", g.id === "state-" + state));
+}
+
+function showProgress(values, state) {
+  for (const t of tags) {
+    const v = applies(t.g, state) ? (values[t.g.dataset.progress] || 0) : 0;
+    t.fill.setAttribute("width", (Math.min(1, Math.max(0, v)) * t.width).toFixed(1));
+  }
+  for (const p of arrows) {
+    const name = p.dataset.progressArrow;
+    if (!name) continue;
+    p._hot = applies(p, state) && (values[name] || 0) > 0;
+    paintArrow(p);
+  }
+}
+
+const flashTimers = {};
+function flash(cmd) {
+  const els = [...svg.querySelectorAll(`[data-cmd="${cmd}"]`)];
+  const paths = arrows.filter(p => p.dataset.cmdArrow === cmd);
+  els.forEach(g => { g.classList.remove("flash"); g.getBoundingClientRect(); g.classList.add("flash"); });
+  paths.forEach(p => { p._flash = false; paintArrow(p); p.getBoundingClientRect(); p._flash = true; paintArrow(p); });
+  clearTimeout(flashTimers[cmd]);
+  flashTimers[cmd] = setTimeout(() => {
+    els.forEach(g => g.classList.remove("flash"));
+    paths.forEach(p => { p._flash = false; paintArrow(p); });
+  }, FLASH_MS);
+}
+
+async function getJson(url) {
+  const res = await fetch(url, { cache: "no-store" });
+  if (!res.ok) throw new Error(url + " " + res.status);
+  return res.json();
+}
+
+let cmdCounts = null;  // address -> count seen last time; null until the first answer
+let lastCmd = null;    // { name, age_s }
+
+function readOsc(osc) {
+  const progress = {};
+  for (const r of (osc.out && osc.out.rows) || []) {
+    const m = r.address.match(/\/progress\/(calibration|putdown|recentre|dwell)$/);
+    if (!m || r.address.includes("/cam/")) continue;
+    const v = typeof r.args[0] === "number" ? r.args[0] : 0;
+    progress[m[1]] = r.age_s !== null && r.age_s <= PROGRESS_STALE_S ? v : 0;
+  }
+  const counts = {};
+  lastCmd = null;
+  for (const r of (osc.cmd && osc.cmd.rows) || []) {
+    const m = r.address.match(/\/cmd\/(\w+)$/);
+    if (!m || !(m[1] in CMD_NAMES)) continue;
+    counts[r.address] = r.count;
+    const before = cmdCounts && cmdCounts[r.address];
+    if (before !== undefined && r.count > before) flash(CMD_NAMES[m[1]]);
+    if (r.count > 0 && r.age_s !== null && (!lastCmd || r.age_s < lastCmd.age_s)) lastCmd = { name: m[1], age_s: r.age_s };
+  }
+  // A lower count means the engine restarted: take the new counts as they are.
+  cmdCounts = counts;
+  return progress;
+}
+
+function fmtS(s) {
+  if (s === null || s === undefined) return "–";
+  return s < 60 ? s.toFixed(1) + " s" : Math.floor(s / 60) + " min " + Math.round(s % 60) + " s";
+}
+
+function showLine(e) {
+  const yn = b => b ? "yes" : "no";
+  const parts = [
+    `<b>${LABELS[e.state] || e.state}</b>`,
+    `${fmtS(e.state_s)} in this state`,
+    `headset connected: <b>${yn(e.connected)}</b>`,
+    `phase: <b>${e.phase ?? "–"}</b>`,
+    `auto-calibrate: <b>${e.auto_calibrate ? "on" : "off"}</b>`,
+  ];
+  if (lastCmd) parts.push(`<span class="quiet">last command: ${lastCmd.name}, ${fmtS(lastCmd.age_s)} ago</span>`);
+  lineEl.innerHTML = parts.join('<span class="sep">·</span>');
+}
+
+let oscOk = true;
+async function tick() {
+  try {
+    const [eng, osc] = await Promise.allSettled([getJson("/api/engine"), getJson("/api/osc")]);
+    let progress = {};
+    oscOk = osc.status === "fulfilled";
+    if (oscOk) progress = readOsc(osc.value);
+    if (eng.status !== "fulfilled") {
+      showState(null);
+      showProgress({}, null);
+      lineEl.textContent = "–";
+      noteEl.className = "";
+      noteEl.textContent = "Engine not responding: is nc-engine running?";
+      return;
+    }
+    const e = eng.value;
+    if (!e.state) {
+      showState(null);
+      lineEl.textContent = "Waiting for the engine's first status…";
+      noteEl.textContent = "";
+      return;
+    }
+    showState(e.state);
+    showProgress(progress, e.state);
+    showLine(e);
+    const notes = [];
+    if (!e.connected) notes.push("No headset: no data from the headset.");
+    if (!(e.state in LABELS)) notes.push(`State "${e.state}" is not on this diagram.`);
+    if (!oscOk) notes.push("OSC view not available: progress and commands are not shown live.");
+    noteEl.className = e.connected && e.state in LABELS ? "warn" : "";
+    noteEl.textContent = notes.join(" ");
+  } finally {
+    setTimeout(tick, EVERY_MS);
+  }
+}
+tick();
+</script>
+</body>
+</html>

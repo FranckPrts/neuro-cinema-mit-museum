@@ -304,6 +304,10 @@ powers and blinks ([The /eeg page](#the-eeg-page)). The in-use headset's card
 on the status page also shows the four verdicts as chips (hover for the pooled
 SD).
 
+**State diagram**: http://127.0.0.1:8081/diagram draws the engine's states with
+the current one highlighted, the progress tags filling and command tags flashing
+as TouchDesigner (or a status page button) sends them. Read-only.
+
 ## Staff alerts (ntfy)
 
 The engine can push alerts to staff phones and desktops through

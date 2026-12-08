@@ -6,6 +6,17 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.14.0] - 2026-12-08
+### Added
+- Staff page `/diagram` on the status page port (8081): the engine's state
+  diagram with the current state highlighted live, the progress tags
+  (calibration, putdown, recentre, dwell) filling as they run, and the command
+  tags (recalibrate, handover, idle, reset) flashing when TouchDesigner or a
+  status page button sends them. Read-only; polls `/api/engine` and `/api/osc`.
+- "Diagram" link in the top bar of the status, OSC and EEG pages.
+- Test that fails when an engine state is added or removed and the diagram is
+  not redrawn to match.
+
 ## [0.13.0] - 2026-12-06
 ### Changed
 - The engine's alive signal is renamed `/nc/engineHeartbeat`, so it can't be
