@@ -1,4 +1,4 @@
-"""/worn: is the headset on a head? And EEG / heart muted while it is not."""
+"""/worn: is the headset on a head? EEG / heart stream anyway (or are muted, osc.mute_when_not_worn)."""
 
 import pytest
 from test_eeg import app_harness, eeg_messages, run_app
@@ -103,6 +103,11 @@ def test_a_session_that_ends_clears_the_eeg_and_heart_history():
     assert sorted(resets) == ["eeg", "heart"]
 
 
+def test_muting_is_off_by_default():
+    from neurocinema.config import Config
+    assert Config().osc.mute_when_not_worn is False
+
+
 def test_without_muting_the_streams_carry_on_on_the_stand():
     clock, _driver, worker, app, out = app_harness(mute=False)
     run_app(clock, worker, app, 6.0)
@@ -111,3 +116,39 @@ def test_without_muting_the_streams_carry_on_on_the_stand():
     out.messages.clear()
     run_app(clock, worker, app, 1.0)
     assert len(eeg_messages(out, "/tp9")) > 50
+    assert eeg_messages(out, "/bands/tp9") and eeg_messages(out, "/alpha")
+    app._next_status = 0.0  # the 2 Hz block is paced by the wall clock: run it now
+    app.step()
+    assert out.last("/heart") is not None
+    assert not app._page_status(clock.t)["worn"]["muted"]
+
+
+def test_without_muting_a_disconnect_leaves_the_signal_flat_once_and_heart_unknown():
+    clock, _driver, worker, app, out = app_harness(mute=False)
+    run_app(clock, worker, app, 6.0)
+    assert len(eeg_messages(out, "/tp9")) > 50  # streaming on the stand
+    out.messages.clear()
+    app.source.submit("release")
+    run_app(clock, worker, app, 3.0)
+    assert worn_messages(out)[0] == (WORN_NO_DATA, "no data")
+    for name in OSC_NAMES:
+        assert eeg_messages(out, f"/{name}") == [(0.0,)]  # once: no samples to send after it
+    app._next_status = 0.0  # the 2 Hz block is paced by the wall clock: run it now
+    app.step()
+    assert out.last("/heart")[0] == -1.0  # the heart window was cleared: unknown, from the regular send
+    assert eeg_messages(out, "/bands")[-1] == (-1.0,) * 5  # bands carry on as unknown
+    assert len(eeg_messages(out, "/bands")) > 3
+    out.messages.clear()
+    run_app(clock, worker, app, 2.0)
+    assert all(eeg_messages(out, f"/{n}") == [] for n in OSC_NAMES)  # no second 0.0
+
+
+def test_muted_a_disconnect_keeps_the_once_then_nothing_behaviour():
+    clock, _driver, worker, app, out = app_harness(mute=True)
+    run_app(clock, worker, app, 6.0)  # on its stand: already muted
+    out.messages.clear()
+    app.source.submit("release")
+    run_app(clock, worker, app, 3.0)
+    assert worn_messages(out)[0] == (WORN_NO_DATA, "no data")
+    assert all(eeg_messages(out, f"/{n}") == [] for n in OSC_NAMES)  # 0.0 was sent on the stand already
+    assert eeg_messages(out, "/bands") == [] and out.last("/heart") is None

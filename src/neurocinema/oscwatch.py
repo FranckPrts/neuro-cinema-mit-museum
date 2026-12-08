@@ -22,17 +22,24 @@ TIMES_KEPT = 256
 EEG_ELECTRODES = ("tp9", "af7", "af8", "tp10")
 EEG_BANDS = ("delta", "theta", "alpha", "beta", "gamma")
 EEG_VERDICTS = {0: "off", 1: "bad", 2: "ok", 3: "good"}
+# The EEG signal: nothing to send while /worn is -1 (no data), whatever the
+# switch; 0.0 once, then quiet.
+SIGNAL = frozenset(("/eeg/aux", *(f"/eeg/{el}" for el in EEG_ELECTRODES)))
 # What the engine stops sending while /worn is 0 (on its stand) or -1 (no
 # data), with osc.mute_when_not_worn: shown as "not worn" instead of stale.
-MUTED_WHEN_NOT_WORN = frozenset((
-    "/heart", "/eeg/aux", "/eeg/blink", "/eeg/bands",
-    *(f"/eeg/{el}" for el in EEG_ELECTRODES),
+MUTED_WHEN_NOT_WORN = SIGNAL | frozenset((
+    "/heart", "/eeg/blink", "/eeg/bands",
     *(f"/eeg/bands/{el}" for el in EEG_ELECTRODES),
     *(f"/eeg/bands/{el}/db" for el in EEG_ELECTRODES),
     *(f"/eeg/{band}" for band in EEG_BANDS),
 ))
 STALE_S = 2.0  # the page shows a row as live up to this age
-NOT_WORN_ONCE = "{} once, then nothing, while /worn is 0 or -1"
+# Gating notes. By default everything streams whatever /worn says.
+STAND = "on its stand (/worn 0) noise: gate on /worn"
+MUTED = "osc.mute_when_not_worn: {} once, then nothing, while /worn is 0 or -1"
+SIGNAL_NOTE = f"{STAND}; /worn -1: 0.0 once, then nothing; " + MUTED.format("0.0")
+BANDS_NOTE = ("-1 = unknown; on its stand they look like real data (sum to 1): gate on /worn and "
+              "/eeg/quality; " + MUTED.format("-1"))
 
 # (address after the prefix, argument names, what it is). Argument names label
 # the values on the page; extra values are shown unlabelled.
@@ -48,20 +55,22 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
         ("/worn", ["worn", "reason"],
          "on change + every second: -1 no data, 0 on its stand, 1 on a head, 2 in hands"),
         ("/heart", ["bpm", "quality", "age_s", "moving"],
-         "2 Hz, muse_direct + heart_rate; " + NOT_WORN_ONCE.format("bpm -1")),
-        *((f"/eeg/{el}", ["uV"], "64 Hz (eeg.raw_decimate), muse_direct + eeg; " + NOT_WORN_ONCE.format("0.0"))
+         "2 Hz, muse_direct + heart_rate; bpm -1 = unknown (also with no data); " + MUTED.format("bpm -1")),
+        *((f"/eeg/{el}", ["uV"], "64 Hz (eeg.raw_decimate), muse_direct + eeg; " + SIGNAL_NOTE)
           for el in EEG_ELECTRODES),
-        ("/eeg/aux", ["uV"], "64 Hz, eeg.aux = true only; " + NOT_WORN_ONCE.format("0.0")),
+        ("/eeg/aux", ["uV"], "64 Hz, eeg.aux = true only; " + SIGNAL_NOTE),
         ("/eeg/quality", list(EEG_ELECTRODES), "4 Hz; 0 off, 1 bad, 2 ok, 3 good, -1 = no headset (or switched off on /eeg)"),
-        *((f"/eeg/bands/{el}", list(EEG_BANDS), "4 Hz, relative 0..1; -1 = unknown; " + NOT_WORN_ONCE.format("-1"))
+        *((f"/eeg/bands/{el}", list(EEG_BANDS), "4 Hz, relative 0..1; " + BANDS_NOTE)
           for el in EEG_ELECTRODES),
-        *((f"/eeg/bands/{el}/db", list(EEG_BANDS), "4 Hz, absolute dB; -1 = unknown; " + NOT_WORN_ONCE.format("-1"))
+        *((f"/eeg/bands/{el}/db", list(EEG_BANDS), "4 Hz, absolute dB; " + BANDS_NOTE)
           for el in EEG_ELECTRODES),
         ("/eeg/bands", list(EEG_BANDS),
-         "4 Hz, relative, mean of ok/good electrodes; -1 = unknown; " + NOT_WORN_ONCE.format("-1")),
-        *((f"/eeg/{band}", ["relative"], "4 Hz, head average; -1 = unknown; " + NOT_WORN_ONCE.format("-1"))
+         "4 Hz, relative, mean of ok/good electrodes; -1 = unknown or no ok/good electrode; " + MUTED.format("-1")),
+        *((f"/eeg/{band}", ["relative"], "4 Hz, head average; -1 = unknown or no ok/good electrode; "
+           + MUTED.format("-1"))
           for band in EEG_BANDS),
-        ("/eeg/blink", ["amplitude_uv"], "each detected blink, eeg.blink.enabled; none while /worn is 0 or -1"),
+        ("/eeg/blink", ["amplitude_uv"], "each detected blink, eeg.blink.enabled; only meaningful while /worn is 1 "
+         "(handling can fake one); none while muted (osc.mute_when_not_worn)"),
         ("/eeg/status", ["streaming", "rate_hz", "packet_age_ms", "good_count", "moving", "label"], "2 Hz"),
         ("/state", ["state"], "on change + every second: disconnected idle in_hands calibrating active"),
         ("/phase", ["phase"], "on change + every second"),
@@ -225,8 +234,9 @@ class OscWatch:
     """Thread-safe: OSC threads record, the status page thread reads."""
 
     def __init__(self, prefix: str = "/nc", ports: dict[str, str] | None = None,
-                 clock: Callable[[], float] = time.monotonic):
+                 clock: Callable[[], float] = time.monotonic, mute_when_not_worn: bool = False):
         self.prefix = prefix.rstrip("/")
+        self.mute_when_not_worn = mute_when_not_worn
         self.ports = ports or {}
         self.clock = clock
         self._lock = threading.Lock()
@@ -252,7 +262,15 @@ class OscWatch:
         out = {}
         with self._lock:
             worn = self._entries.get(OUT, {}).get(self.prefix + "/worn")
-            not_worn = worn is not None and worn.count > 0 and bool(worn.last) and _num(worn.last[0]) in (0, -1)
+            worn_value = _num(worn.last[0]) if worn is not None and worn.count > 0 and worn.last else None
+            # Quiet on purpose: everything muted while not worn (osc.mute_when_not_worn),
+            # else only the signal while there is no data.
+            if worn_value in (0, -1) and self.mute_when_not_worn:
+                quiet = MUTED_WHEN_NOT_WORN
+            elif worn_value == -1:
+                quiet = SIGNAL
+            else:
+                quiet = frozenset()
             for direction, entries in self._entries.items():
                 rows = []
                 for address, e in entries.items():
@@ -261,9 +279,9 @@ class OscWatch:
                     if len(recent) == TIMES_KEPT:  # faster than we keep: rate over what is kept
                         window = max(now - recent[0], 1e-3)
                     suffix = address[len(self.prefix):] if address.startswith(self.prefix + "/") else address
-                    # Gone quiet because the headset is not worn, not because something
-                    # broke; its last value (-1 = unknown) is the "not worn" one: no warning.
-                    paused = (direction == OUT and not_worn and suffix in MUTED_WHEN_NOT_WORN
+                    # Gone quiet because the headset is not worn (or no data), not because
+                    # something broke; its last value (0.0, -1) is the "not worn" one: no warning.
+                    paused = (direction == OUT and suffix in quiet
                               and e.last_t is not None and now - e.last_t > STALE_S)
                     rows.append({
                         "address": address,

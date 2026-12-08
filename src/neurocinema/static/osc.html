@@ -93,9 +93,11 @@
   <p class="small legend">Last value of every OSC address the engine sends and receives.
     <b>Dot = when it was last sent:</b> <span class="k">green within 2 s,</span> <span class="k">amber longer ago,</span>
     <span class="k">grey never since the engine started,</span>
-    <span class="k">grey "(not worn)" paused on purpose:</span> while <code>/nc/worn</code> is 0 (on its stand) or −1
-    (no data) the engine sends the EEG signal 0.0 once, the bands and <code>/nc/heart</code> −1 once, then nothing
-    (no blinks either) until the headset is picked up; <code>/nc/worn</code> is what says the flat line means "not worn".
+    <span class="k">grey "(not worn)" quiet on purpose:</span> by default the EEG and <code>/nc/heart</code> stream
+    whatever <code>/nc/worn</code> says (on its stand they are noise: gate on <code>/nc/worn</code>); with no data
+    (−1) the EEG signal sends 0.0 once, then has nothing to send. With <code>osc.mute_when_not_worn</code> on, while
+    <code>/nc/worn</code> is 0 or −1 the signal sends 0.0 once, the bands and <code>/nc/heart</code> −1 once, then
+    nothing (no blinks either) until the headset is picked up.
     <b>Bar on the left = what the value says:</b> <span class="k"><span class="bar" style="background:var(--bad)"></span>red a problem</span>
     (not connected, headset lost, camera lost…), <span class="k"><span class="bar" style="background:var(--warn)"></span>amber worth a look</span>
     (-1 = unknown, swap soon…). Values flash when they change.</p>
@@ -171,7 +173,7 @@ function render(data) {
         tr.querySelector(".a").textContent = r.address;
         tr.querySelector(".note").textContent = r.note;
       }
-      // paused: quiet on purpose while /worn is 0 or -1 (osc.mute_when_not_worn), not stale.
+      // paused: quiet on purpose (no data, or osc.mute_when_not_worn while /worn is 0 or -1), not stale.
       tr.className = (r.age_s === null ? "never" : r.age_s <= 2 ? "live" : r.paused ? "paused" : "stale") +
         (r.known ? "" : " unknown") +
         (r.health ? " " + r.health.level : "");

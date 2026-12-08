@@ -677,7 +677,7 @@ function onMessage(a, v) {
       S.worn = w; S.lastWorn = performance.now();
       $("worn").textContent = { 0: "on its stand", 2: "in hands" }[w] ?? "";
       $("worn").className = w === 2 ? "hands" : "";
-      $("worn").title = `/worn ${w}: ${v[1]}` + (w === 0 || w === -1 ? " (EEG and heart rate paused)" : "");
+      $("worn").title = `/worn ${w}: ${v[1]}` + (w === 0 || w === -1 ? " (EEG and heart rate not from a head)" : "");
       $("card-headset").classList.toggle("unworn", w === 0 || w === -1);
       break;
     }

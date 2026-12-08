@@ -6,6 +6,31 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.17.0] - 2026-12-08
+### Changed
+- EEG and heart rate stream at all times: `osc.mute_when_not_worn` now
+  defaults to false (and is false in `config/installation.toml`). The switch
+  and its muting stay, as the fallback if the stand's noise bothers
+  TouchDesigner.
+- The pages follow the actual muted flag: the `/osc` page marks rows "(not
+  worn)" only when they are quiet on purpose, the viewer, `/eeg` banner and
+  `nc-monitor` say "not from a head" instead of "paused".
+### Added
+- With muting off, when `/nc/worn` goes to -1 (no data) the EEG signal sends
+  0.0 once, so TouchDesigner does not freeze on the last real value.
+### OSC / config
+- `osc.mute_when_not_worn` default `true` -> `false`. While `/nc/worn` is 0
+  (on its stand), `/nc/eeg/<electrode>`, `/nc/eeg/aux`, `/nc/eeg/bands*`,
+  `/nc/eeg/<band>`, `/nc/eeg/blink` and `/nc/heart` now keep streaming
+  instead of going quiet after one 0.0 / -1.
+- Gate on `/nc/worn`: the raw signal, bands, head average and blinks are only
+  meaningful while it is 1 (or 2 with `/nc/eeg/quality` ok or good). On the
+  stand the per-electrode bands look like real data (relative values that sum
+  to 1): gate on `/nc/worn` and `/nc/eeg/quality`.
+- `/nc/worn` -> -1: `/nc/eeg/<electrode>` 0.0 once; the bands (4 Hz) and
+  `/nc/heart` (2 Hz) go on as -1 (`/nc/heart` `-1 0 -1 0` from then on: pulse
+  history cleared).
+
 ## [0.16.1] - 2026-12-08
 ### Changed
 - `interaction.min_dwell_s` default from 0.4 s to 1 s: `/nc/progress/dwell`

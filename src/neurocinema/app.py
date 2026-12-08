@@ -164,9 +164,11 @@ class App:
         self._eeg_blinks: deque[tuple[float, float, float]] = deque()  # (start, end, amplitude), last minute
         names = OSC_NAMES + ((AUX.lower(),) if cfg.eeg.aux else ())
         self._eeg_addresses = [f"{self.p}/eeg/{n}" for n in names]
-        # /worn: (value, reason); None until the first loop. While muted (not
-        # worn, osc.mute_when_not_worn) EEG and /heart stay quiet.
+        # /worn: (value, reason); None until the first loop. Everything streams
+        # whatever /worn says, unless osc.mute_when_not_worn: then EEG and
+        # /heart stay quiet while it is 0 or -1.
         self._worn: tuple[int, str] | None = None
+        self._worn_was: int | None = None
         self._muted = False
         self._sessions_ended = self.engine.sessions_ended
 
@@ -273,7 +275,10 @@ class App:
         muted = self.cfg.osc.mute_when_not_worn and worn[0] in (WORN_NO_DATA, WORN_OFF)
         if muted and (first or not self._muted):
             self._send_unworn()
+        elif not muted and worn[0] == WORN_NO_DATA and (first or self._worn_was != WORN_NO_DATA):
+            self._send_disconnected()
         self._muted = muted
+        self._worn_was = worn[0]
 
     def _send_unworn(self) -> None:
         """Once, as EEG and /heart go quiet: TouchDesigner's CHOPs keep the last
@@ -296,6 +301,17 @@ class App:
                 self.out.send(f"{p}/eeg/{band}", -1.0)
         if self.heart is not None:
             self.out.send(f"{p}/heart", -1.0, 0.0, -1.0, 0)
+
+    def _send_disconnected(self) -> None:
+        """Once, as /worn goes to -1 with nothing muted: no samples arrive
+        while disconnected, so leave the signal on 0.0 rather than frozen on
+        the last real value. The bands and /heart carry on by themselves, as
+        -1 (their windows are cleared when the headset goes)."""
+        if self.eeg is not None and self.cfg.eeg.send_raw:
+            disabled = self.eeg.disabled
+            for r, address in enumerate(self._eeg_addresses):
+                if r >= len(CHANNELS) or not disabled[r]:
+                    self.out.send(address, 0.0)
 
     def _clear_body_history(self) -> None:
         """Forget the EEG and pulse windows (a visitor's session ended)."""

@@ -164,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
         OUT: "→ " + ", ".join(cfg.osc.destinations),
         CMD: f"← {cfg.osc.listen_host}:{cfg.osc.listen_port}",
         CAM: f"← {cfg.camera.listen_host}:{cfg.camera.listen_port}",
-    })
+    }, mute_when_not_worn=cfg.osc.mute_when_not_worn)
     out = OscOutput(cfg.osc.destinations, watch=watch)
     log.info("sending OSC to %s", ", ".join(cfg.osc.destinations))
     try:

@@ -147,7 +147,6 @@ def test_ppg_preset_switches_the_sensor_on():
 def test_engine_sends_heart_rate_from_the_simulated_headset():
     clock, driver, worker, manager = harness()
     cfg = Config()
-    cfg.osc.mute_when_not_worn = False  # the engine stays idle here (swapped in, waiting for its stand)
     out = RecordingOutput()
     app = App(cfg, manager, out)
     manager.submit("select", "A")

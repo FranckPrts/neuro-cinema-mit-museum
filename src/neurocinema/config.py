@@ -418,10 +418,13 @@ class OscConfig:
     pose_rate_hz: float = 30.0
     status_rate_hz: float = 2.0
     snapshot_rate_hz: float = 1.0
-    # While /worn is 0 (on its stand) or -1 (no data): raw EEG sends 0.0 once
-    # per address, EEG bands and /heart send -1 once, then all of them (and
-    # blinks) stop until the headset is worn or in hands again.
-    mute_when_not_worn: bool = True
+    # false (default): EEG and /heart stream whatever /worn says; receivers
+    # gate on /worn (on the stand the signal and bands are noise). When /worn
+    # goes to -1 (no data) the signal sends 0.0 once; bands and /heart go on as -1.
+    # true: while /worn is 0 (on its stand) or -1 (no data), raw EEG sends 0.0
+    # once per address, EEG bands and /heart send -1 once, then all of them
+    # (and blinks) stop until the headset is worn or in hands again.
+    mute_when_not_worn: bool = False
 
 
 @dataclass

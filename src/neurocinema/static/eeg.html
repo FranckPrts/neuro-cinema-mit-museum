@@ -27,7 +27,7 @@
   main { max-width: 1200px; margin: 0 auto; padding: 16px 16px 48px; }
   header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 8px; }
   header h1 { font-size: 22px; margin: 0; }
-  /* /nc/worn 0 or -1: the engine has stopped sending EEG to TouchDesigner. */
+  /* /nc/worn 0 or -1: what is drawn here is not from a head. */
   #unworn { display: none; margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; font-weight: 600;
             background: var(--card); border: 1px solid var(--warn); color: var(--warn); }
   body.unworn #rows { opacity: .45; }
@@ -423,14 +423,15 @@ function drawHeader() {
     $("blinks").textContent = recent.length;
   }
   $("why").textContent = state.why ? `(${state.why.replace("_", " ")})` : "";
-  // Not worn: the traces still show here, but nothing goes to TouchDesigner.
+  // Not worn: the traces still show here; sent to TouchDesigner unless muted.
   const w = state.worn, off = !!(w && (w.value === 0 || w.value === -1));
   document.body.classList.toggle("unworn", off);
   $("unworn").style.display = off ? "block" : "none";
   if (off) {
     $("unworn").textContent = `Not worn (${w.reason}): ` + (w.muted
       ? "EEG is not sent to TouchDesigner until the headset is picked up (quality still is)."
-      : "EEG is still sent to TouchDesigner (osc.mute_when_not_worn = false).");
+      : "EEG is still sent to TouchDesigner, but it is not from a head: gate on /nc/worn "
+        + "(osc.mute_when_not_worn = false).");
   }
 }
 
