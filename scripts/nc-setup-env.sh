@@ -56,10 +56,10 @@ echo "==> Checking imports"
 "$py" - <<'EOF'
 import importlib, sys
 missing = []
-for mod in ("neurocinema", "numpy", "pythonosc", "psutil", "vqf", "muselsl", "pylsl", "pytest", "cv2", "mediapipe"):
+for mod in ("neurocinema", "numpy", "pythonosc", "vqf", "muselsl", "pylsl", "pytest", "cv2", "mediapipe"):
     try:
         importlib.import_module(mod)
-    except Exception as e:  # pylsl raises RuntimeError when liblsl is missing
+    except Exception as e:  # muselsl imports pylsl, which raises RuntimeError when liblsl is missing
         missing.append(f"  {mod}: {e}")
 if missing:
     print("Some modules failed to import:\n" + "\n".join(missing))

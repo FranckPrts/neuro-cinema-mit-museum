@@ -5,19 +5,13 @@ This is not part of nc-engine, which never records anything.
 
     python bench/imu/record.py --participant P01
     python bench/imu/record.py --participant P01 --quick --no-voice   # 2-minute dry run
-    python bench/imu/record.py --participant P01 --source muse_direct --headset A
+    python bench/imu/record.py --participant P01 --headset A
     python bench/imu/record.py --participant T1 --fake-headset --quick  # no Muse needed
 
-Two ways to reach the headset, through the engine's own sources, so samples
-and timestamps are exactly what the engine would see:
-
-  muse         the LSL streams (`source.kind = "muse"`). nc-engine (and
-               nc-monitor) can run at the same time.
-  muse_direct  connects to the headset in-process (`source.kind =
-               "muse_direct"`, `[headsets] registry`). Stop nc-engine first: a
-               Muse accepts one Bluetooth connection.
-
-The default is the config's `source.kind`. Writes
+The headset is reached through the engine's own in-process connection
+(`source.kind = "muse_direct"`, `[headsets] registry`), so samples and
+timestamps are exactly what the engine would see. Stop nc-engine first: a Muse
+accepts one Bluetooth connection. Writes
 bench/imu/recordings/<participant>_<date-time>/ (see recording.py).
 """
 
@@ -58,24 +52,11 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--quick", action="store_true", help="short protocol (about 2 minutes) for a dry run")
     p.add_argument("--no-voice", action="store_true", help="do not speak the prompts (macOS `say`)")
     p.add_argument("--wait-s", type=float, default=90.0, help="give up if the stream is not found in time")
-    p.add_argument("--source", choices=("muse", "muse_direct"),
-                   help="LSL streams or in-process connection (default: source.kind in the config)")
-    p.add_argument("--headset", help="muse_direct: headset label from [headsets] registry "
+    p.add_argument("--headset", help="headset label from [headsets] registry "
                    "(default: the only one there)")
     p.add_argument("--fake-headset", action="store_true",
-                   help="muse_direct with a simulated headset, to try the recorder without a Muse")
+                   help="a simulated headset, to try the recorder without a Muse")
     return p.parse_args(argv)
-
-
-def open_lsl(cfg):
-    try:
-        from neurocinema.sources.lsl import LslImuSource
-    except ImportError as e:
-        print(f"LSL support is not installed ({e}); run: pip install -e '.[muse]'", file=sys.stderr)
-        return 4
-    print(f"Looking for the Muse LSL streams (name '{cfg.muse.stream_name}')... "
-          "start nc-engine, or `muselsl stream --acc --gyro --lsltime --disable-eeg`, if nothing happens.")
-    return LslImuSource(cfg.muse)
 
 
 def open_direct(cfg, label: str | None, fake: bool):
@@ -149,9 +130,8 @@ def main(argv: list[str] | None = None) -> int:
     steps = protocol.build(layout, stand_s=args.stand_s, quick=args.quick, off_s=args.off_s,
                            still_s=args.still_s)
 
-    kind = "muse_direct" if args.fake_headset else (
-        args.source or (cfg.source.kind if cfg.source.kind in ("muse", "muse_direct") else "muse"))
-    opened = open_lsl(cfg) if kind == "muse" else open_direct(cfg, args.headset, args.fake_headset)
+    kind = "muse_direct"
+    opened = open_direct(cfg, args.headset, args.fake_headset)
     if isinstance(opened, int):
         return opened
     source = opened
@@ -179,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     meta = {
         "participant": args.participant,
         "started": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
-        # source clock (LSL local_clock, or time.monotonic for muse_direct), as in imu.csv / events.csv
+        # source clock (time.monotonic for muse_direct; LSL local_clock in older recordings), as in imu.csv / events.csv
         "clock_t0": t0,
         "time_time_t0": time.time(),
         "monotonic_t0": time.monotonic(),

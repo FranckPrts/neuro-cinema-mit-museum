@@ -1,4 +1,4 @@
-"""Where IMU samples come from: the headset (via LSL) or the simulator."""
+"""Where IMU samples come from: the simulator, or none (the headset is headsets.HeadsetManager)."""
 
 from .base import ImuSource, RateMeter
 

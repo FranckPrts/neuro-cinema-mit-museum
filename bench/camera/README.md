@@ -1,5 +1,8 @@
 # Camera bench: pick a screen without the IMU
 
+**Parked (2026-12):** not part of the museum setup and not developed further
+for now; the code is kept as it is.
+
 First attempt at using a camera instead of the Muse IMU for screen selection.
 The Muse is not used here at all. MediaPipe Pose finds the visitor and
 `pointing.py` turns a raised, straight arm into an eye-to-fingertip ray in the

@@ -1,33 +1,15 @@
 # Neurocinema head-gesture engine: site configuration.
 #
 # Every value here equals the built-in default; edit what you need to tune.
-# Machine-specific overrides (e.g. the headset address) go in config/local.toml,
+# Machine-specific overrides (e.g. the headset registry) go in config/local.toml,
 # which is loaded after this file and is not committed.
 # Units: degrees, degrees per second (dps), seconds (s), g.
 
 [source]
-kind = "muse"                 # "muse" (headset via LSL), "sim" (virtual head), "muse_direct" (in-process, battery + headset swaps) or "none" (camera only)
-
-[muse]
-manage_stream = true          # launch and supervise `muselsl stream` ourselves
-address = ""                  # empty = first Muse found. macOS: CoreBluetooth UUID from `muselsl list`
-name = ""                     # e.g. "Muse-41D2"
-backend = "auto"
-stream_eeg = false            # Layer A uses the IMU only
-extra_args = []
-stream_name = "Muse"          # LSL stream name to look for
-source_id = ""                # pin one LSL source if several Muses are around
-startup_grace_s = 45.0        # time allowed to find + connect before retrying
-stale_after_s = 2.0           # no samples this long = stream lost
-resolve_wait_s = 1.0
-backoff_initial_s = 2.0       # retry delays: 2, 4, 8 ... up to backoff_max_s
-backoff_max_s = 60.0
-escalate_after_failures = 5   # then report stream_unrecoverable (and run escalation_command)
-escalation_command = []       # e.g. ["blueutil", "--power", "0"]; argument list, no shell
-pidfile = "run/muselsl.pid"
+kind = "muse_direct"          # "muse_direct" (headsets in [headsets] registry, battery + swaps), "sim" (virtual head) or "none" (no headset)
 
 [headsets]
-# Only used with source.kind = "muse_direct". Proof of concept.
+# Used with source.kind = "muse_direct".
 registry = []                 # "LABEL=BLE name", e.g. ["A=Muse-41D2", "B=Muse-0C3A"]; label = sticker
 scan_interval_s = 10.0        # look for headsets this often while none is in use
 scan_timeout_s = 5.0

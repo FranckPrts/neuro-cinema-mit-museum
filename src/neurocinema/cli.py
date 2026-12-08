@@ -117,8 +117,6 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--no-camera", action="store_true", help="do not listen for the camera bench")
     p.add_argument("--no-keyboard", action="store_true",
                    help="simulator (--sim, --sim-headsets) without keyboard control")
-    p.add_argument("--unmanaged", action="store_true",
-                   help="do not launch muselsl; read LSL streams published by something else")
     kind.add_argument("--sim-headsets", action="store_true",
                       help="in-process headset manager with four simulated headsets, as in the museum: "
                            "choose one on the status page, then drive it from the keyboard")
@@ -147,8 +145,6 @@ def main(argv: list[str] | None = None) -> int:
         cfg.source.kind = "none"
     if args.no_camera:
         cfg.camera.enabled = False
-    if args.unmanaged:
-        cfg.muse.manage_stream = False
     if args.sim_headsets:
         cfg.source.kind = "muse_direct"
         cfg.headsets.registry = [f"{label}=Muse-SIM{label}" for label in SIM_BATTERY]
@@ -202,17 +198,10 @@ def main(argv: list[str] | None = None) -> int:
         from .sources.sim import SimSource
 
         source = SimSource()
-    elif cfg.source.kind == "muse_direct":
+    else:  # muse_direct
         source = make_headset_manager(cfg, simulated=args.sim_headsets, keyboard=keyboard)
         if source is None:
             return 4
-    else:
-        try:
-            from .sources.lsl import LslImuSource
-        except ImportError as e:
-            log.error("headset support is not installed (%s); run: pip install -e '.[muse]'", e)
-            return 4
-        source = LslImuSource(cfg.muse)
 
     app = App(cfg, source, out, commands=commands, setups=setups, camera=camera, watch=watch)
     managed = cfg.source.kind == "muse_direct"
@@ -247,11 +236,6 @@ def main(argv: list[str] | None = None) -> int:
             kb = SimKeyboard(source, app.engine, app.stop_event.set)
         app.hooks.append(kb)
         closers.append(kb.close)
-
-    if cfg.source.kind == "muse" and cfg.muse.manage_stream:
-        from .supervisor import MuseStreamSupervisor
-
-        app.supervisor = MuseStreamSupervisor(cfg.muse, on_restart=source.reset, on_error=app.on_stream_error)
 
     def stop(signum, _frame):
         log.info("received signal %d", signum)

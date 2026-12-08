@@ -35,19 +35,14 @@ height). The screen yaws come from `[targets]` in the config, or pass
 
 ## Recording (about 6 minutes per person)
 
-1. Choose how to reach the headset (`--source`; the default is `source.kind`
-   in the config). Both go through the engine's own sources, so the recording
-   holds exactly what the engine would see:
-   - `muse` (LSL): start the stream first, either with `nc-engine` (with
-     `source.kind = "muse"`, so it launches muselsl, and `nc-monitor` alongside
-     to watch) or with `muselsl stream --acc --gyro --lsltime --disable-eeg`;
-   - `muse_direct` (in-process, as the museum will run it): stop `nc-engine`
-     first, because a Muse accepts one Bluetooth connection. The headset must
-     be in `[headsets] registry`; pass `--headset A` if there are several.
-     When asked, pick the headset up to confirm it, as on the status page.
+1. Stop `nc-engine`: the recorder connects to the headset in-process, through
+   the engine's own source (as the museum runs it), and a Muse accepts one
+   Bluetooth connection. The headset must be in `[headsets] registry`; pass
+   `--headset A` if there are several. When asked, pick the headset up to
+   confirm it, as on the status page.
 2. Put the headset on its stand, switched on.
-3. `python bench/imu/record.py --participant P01` (add `--source muse_direct
-   --headset A` for the in-process source), then follow the spoken prompts
+3. `python bench/imu/record.py --participant P01` (add `--headset A` if there
+   are several), then follow the spoken prompts
    (macOS `say`; `--no-voice` to turn them off):
    1. **stand** (2 min): the headset stays still on its stand;
    2. **put on**: put it on, look at the middle of the middle screen, keep still;
@@ -126,15 +121,14 @@ up to 400 °/s raise the yaw error at prompts from 0.7° to 5° (median) and fro
 1.6° to 16° (95th percentile), the same for both backends. `nc-engine` logs one
 line per burst ("gyro at full scale…").
 
-### Duplicate timestamps (LSL)
+### Duplicate timestamps (older LSL recordings)
 
-`muselsl stream` gives the 3 samples of each Muse IMU packet the same
+`muselsl stream` gave the 3 samples of each Muse IMU packet the same
 timestamp, and the engine drops samples whose time does not increase. The
-engine's LSL source now spreads them back over 1/52 s steps (as the in-process
-source does), so recordings made with `record.py` have none. Replay still
-spreads any it finds, the same way, for older recordings; `--no-retime` replays
-them as they are, which is what the engine saw over LSL before that fix (1
-sample in 3).
+in-process source spreads them over 1/52 s steps, so recordings made with
+`record.py` have none. Older recordings made over LSL (a source the engine no
+longer has) can hold them: replay spreads any it finds, the same way;
+`--no-retime` replays them as they are (1 sample in 3 kept).
 
 ## Without a headset
 

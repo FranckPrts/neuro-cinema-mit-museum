@@ -28,39 +28,9 @@ class ConfigError(ValueError):
 
 @dataclass
 class SourceConfig:
-    # "muse" reads the headset through LSL; "sim" runs a virtual head (no hardware);
     # "muse_direct" connects to the headset in-process (battery, staff headset swaps);
-    # "none" runs without a headset (the engine only relays the camera).
-    kind: str = "muse"
-
-
-@dataclass
-class MuseConfig:
-    # Launch and supervise `muselsl stream` ourselves. Set false if something
-    # else (BlueMuse, a manual muselsl) already publishes the LSL streams.
-    manage_stream: bool = True
-    # Headset identity. Empty = first Muse found. On macOS this is the
-    # CoreBluetooth UUID shown by `muselsl list`, not a MAC address.
-    address: str = ""
-    name: str = ""
-    backend: str = "auto"
-    # Layer A only needs the IMU; EEG stays off to keep the BLE link light.
-    stream_eeg: bool = False
-    extra_args: list[str] = field(default_factory=list)
-    # LSL stream selection.
-    stream_name: str = "Muse"
-    source_id: str = ""
-    # Recovery timings.
-    startup_grace_s: float = 45.0
-    stale_after_s: float = 2.0
-    resolve_wait_s: float = 1.0
-    backoff_initial_s: float = 2.0
-    backoff_max_s: float = 60.0
-    escalate_after_failures: int = 5
-    # Optional command run every `escalate_after_failures` consecutive
-    # failures, e.g. to restart Bluetooth. Argument list, no shell.
-    escalation_command: list[str] = field(default_factory=list)
-    pidfile: str = "run/muselsl.pid"
+    # "sim" runs a virtual head (no hardware); "none" runs without a headset.
+    kind: str = "muse_direct"
 
 
 @dataclass
@@ -501,7 +471,6 @@ class LoggingConfig:
 @dataclass
 class Config:
     source: SourceConfig = field(default_factory=SourceConfig)
-    muse: MuseConfig = field(default_factory=MuseConfig)
     headsets: HeadsetsConfig = field(default_factory=HeadsetsConfig)
     status_page: StatusPageConfig = field(default_factory=StatusPageConfig)
     notify: NotifyConfig = field(default_factory=NotifyConfig)
@@ -517,9 +486,12 @@ class Config:
     logging: LoggingConfig = field(default_factory=LoggingConfig)
 
     def validate(self) -> None:
-        if self.source.kind not in ("muse", "sim", "muse_direct", "none"):
+        if self.source.kind == "muse":
+            raise ConfigError("source.kind 'muse' (headset via muselsl + LSL) was removed; "
+                              "use 'muse_direct' with headsets.registry")
+        if self.source.kind not in ("muse_direct", "sim", "none"):
             raise ConfigError(
-                f"source.kind must be 'muse', 'sim', 'muse_direct' or 'none', got {self.source.kind!r}")
+                f"source.kind must be 'muse_direct', 'sim' or 'none', got {self.source.kind!r}")
         self.headsets.entries()
         if self.headsets.connect_attempts < 1:
             raise ConfigError("headsets.connect_attempts must be at least 1")
@@ -653,6 +625,8 @@ def _coerce(current: Any, value: Any, name: str) -> Any:
 
 # Keys that existed once: a clearer error than "unknown" for an old local.toml.
 _REMOVED_KEYS = {
+    "muse": "the [muse] section belonged to the muselsl + LSL source, which was removed; "
+            "headsets are set in [headsets] registry (source.kind = 'muse_direct')",
     "interaction.selected_hold_s": "the selected state is gone (a selection is an event now); "
                                    "use interaction.nod_cooldown_s",
 }

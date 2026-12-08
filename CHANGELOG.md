@@ -6,6 +6,30 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.15.0] - 2026-12-08
+### Removed
+- The `muse` headset source: `muselsl stream` run and restarted by the engine,
+  read over LSL (`sources/lsl.py`, `supervisor.py`, `musestream.py` and their
+  tests), the `--unmanaged` option and its VS Code tasks. Headsets now only
+  connect in-process (`muse_direct`). The `psutil` and `pylsl` dependencies go
+  with it (muselsl still pulls in pylsl, so liblsl is still needed).
+- `bench/imu/record.py --source`: recordings always use the in-process
+  connection.
+### Changed
+- `source.kind` defaults to `muse_direct` (was `muse`).
+- README: running, first session, failures and file map describe the
+  in-process link only; new "Parked and decided" section (camera bench parked,
+  phone relay decided against, LSL removed). Camera bench README marked parked.
+### OSC / config
+- `/nc/status/stream` and `/nc/status/error` are no longer sent: receivers
+  listening for them (e.g. a "call staff" on `stream_unrecoverable`) should use
+  `/nc/headset` (phase `reconnecting`, alert `offline`) instead.
+- `/nc/cmd/restart_stream` now reconnects the current headset (it restarted
+  muselsl).
+- `source.kind = "muse"` or a `[muse]` section in a config file now stops the
+  engine with an error naming the replacement: set `[headsets] registry` and
+  `source.kind = "muse_direct"` (the new default).
+
 ## [0.14.1] - 2026-12-08
 ### Fixed
 - LSL source: the clock sync is measured when the inlets open, not on the

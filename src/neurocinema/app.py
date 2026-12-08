@@ -32,7 +32,6 @@ from .osc import OscCommandServer
 from .oscwatch import CMD, OscWatch
 from .setups import SelectionSetup
 from .sources.base import ImuSource
-from .supervisor import MuseStreamSupervisor
 
 log = logging.getLogger(__name__)
 
@@ -124,7 +123,6 @@ class App:
         source: ImuSource,
         out: Output,
         commands: OscCommandServer | None = None,
-        supervisor: MuseStreamSupervisor | None = None,
         hooks: list[Callable[[float], None]] | None = None,
         setups: dict[str, SelectionSetup] | None = None,
         camera: CameraRelay | None = None,
@@ -134,7 +132,6 @@ class App:
         self.source = source
         self.out = out
         self.commands = commands
-        self.supervisor = supervisor
         self.camera = camera
         self.watch = watch  # the /osc page: status page presses show as their /cmd address
         self.hooks = hooks or []
@@ -178,8 +175,6 @@ class App:
         self.out.send(f"{self.p}/event", "engine_started", __version__)
         if self.commands:
             self.commands.start()
-        if self.supervisor:
-            self.supervisor.start()
         period = 1.0 / LOOP_HZ
         try:
             while not self.stop_event.is_set():
@@ -202,8 +197,6 @@ class App:
             self._step_heart(now, connected)
         if self.eeg:
             self._step_eeg(now, connected)
-        if self.supervisor:
-            self.supervisor.tick(connected)
         if self.commands:
             for name, args in self.commands.drain():
                 self.handle_command(name, args, now)
@@ -461,11 +454,8 @@ class App:
 
     def handle_command(self, name: str, args: tuple, now: float) -> None:
         log.info("command %s %s", name, " ".join(map(str, args)))
-        if name == "restart_stream":
-            if self.supervisor:
-                self.supervisor.restart("command")
-            else:
-                self.source.reset()
+        if name == "restart_stream":  # muse_direct: reconnect the current headset
+            self.source.reset()
         else:
             self.engine.command(name, args, now)
             if name == "snapshot":
@@ -492,12 +482,6 @@ class App:
                 round(self.source.rate_hz(), 1),
                 -1.0 if motion is None else round(motion, 2),
             )
-            if self.supervisor:
-                self.out.send(
-                    f"{self.p}/status/stream",
-                    self.supervisor.state.value,
-                    self.supervisor.failures,
-                )
             if self._heart_reading is not None and not self._muted:
                 h = self._heart_reading
                 self.out.send(
@@ -528,17 +512,8 @@ class App:
             snap.get("alert", ""),
         )
 
-    def on_stream_error(self, code: str, message: str) -> None:
-        if code == "ok":
-            log.info("stream healthy again")
-        else:
-            log.error("%s: %s", code, message)
-        self.out.send(f"{self.p}/status/error", code, message)
-
     def shutdown(self) -> None:
         log.info("shutting down")
-        if self.supervisor:
-            self.supervisor.stop()
         if self.commands:
             self.commands.close()
         if self.camera:

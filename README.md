@@ -10,8 +10,8 @@ TouchDesigner over OSC. It recovers from dropouts and crashes by
 itself.
 
 ```
-Muse 2 ──BLE──► muselsl (child process, supervised)
-                   │ LSL: ACC + GYRO, 52 Hz
+Muse 2 ──BLE (in-process, muselsl's Muse class)──► ACC + GYRO 52 Hz, PPG, EEG
+                   │
                    ▼
                nc-engine ── fusion ─ gestures ─ targets ─ state machine
                    │  ▲  ▲
@@ -75,11 +75,8 @@ pip install -e ".[muse,dev]"
 pytest                             # about 15 s
 ```
 
-Known failure, on every OS (not a Windows problem):
-`tests/test_lsl_source.py::test_discovers_reads_and_recovers_after_outlet_restart`
-is timing-dependent and can fail; the rest should pass.
-
-If `pylsl` cannot find the LSL library, install it (macOS:
+muselsl imports `pylsl` even though the engine does not use LSL, so the LSL
+library must be installed: if `pylsl` cannot find it, install it (macOS:
 `brew install labstreaminglayer/tap/lsl`).
 
 ## Running
@@ -110,9 +107,8 @@ battery, heart rate, and the same keys): `nc-engine --sim-headsets`, see
 nc-engine
 ```
 
-This launches `muselsl stream` itself, finds the LSL streams and restarts
-everything as needed. Use `--unmanaged` if something else (BlueMuse, a manual
-`muselsl stream --acc --gyro --lsltime`) already publishes the streams.
+The engine connects to the headsets in `[headsets] registry` itself and
+reconnects as needed; see [Headset manager](#headset-manager-proof-of-concept).
 
 **Camera only** (no headset; the engine just relays the camera):
 
@@ -210,8 +206,9 @@ and still play.
 
 ## First session with the real headset
 
-1. `muselsl list` and put the headset's address in `config/local.toml`
-   (`[muse] address = "..."`). On macOS this is a CoreBluetooth UUID, not a MAC.
+1. `muselsl list` and put the headset's name in `config/local.toml`
+   (`[headsets] registry = ["A=Muse-41D2"]`, see
+   [Headset manager](#headset-manager-proof-of-concept)).
 2. Run `nc-engine` and `nc-monitor`. Put the headset on (`in_hands`), look at
    the centre of the middle screen, press **Calibrate now** on the status page
    (or send `/nc/cmd/recalibrate`) and keep still until `calibrated`.
@@ -430,8 +427,9 @@ again; restarting it automatically (launchd) is a separate task.
 
 ## Headset manager (proof of concept)
 
-`source.kind = "muse_direct"` connects to the headset inside the engine
-(muselsl's `Muse` class, no `muselsl stream`, no LSL), so the engine can read
+`source.kind = "muse_direct"` (the default, and the only headset source)
+connects to the headset inside the engine (muselsl's `Muse` class, no
+`muselsl stream`, no LSL), so the engine can read
 the battery and switch headsets without a restart. The status page then also
 shows the headsets, their battery and the swap buttons.
 
@@ -475,8 +473,9 @@ left), offline (no headset in use for 60 s). Settings are in `[headsets]`.
 Not verified on hardware yet: muselsl's battery reading (raw / 512) against
 the Muse app, how often the Muse sends battery telemetry (the engine asks once
 after 60 s if none arrived), and bleak running on a background thread on macOS.
-The existing `muse` source (supervised `muselsl stream`) is unchanged and stays
-the default.
+The older `muse` source (a supervised `muselsl stream` read over LSL) was
+removed on 2026-12-07; `source.kind = "muse"` or a `[muse]` section in a
+config file now stops the engine with an error saying so.
 
 ## EEG (Layer C)
 
@@ -733,8 +732,6 @@ Not verified on hardware yet:
 - the quality and blink thresholds on our headsets;
 - how often packets are lost.
 
-EEG over the LSL path (`source.kind = "muse"`) is not supported.
-
 ## Interaction
 
 | State | Meaning | Leaves when |
@@ -834,8 +831,6 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 |---|---|---|
 | `/nc/engineHeartbeat` | uptime_s (float) | 1 Hz, always. No heartbeat for ~3 s means the engine is down. The engine's, not the wearer's heart rate (that is `/nc/heart`); was `/nc/heartbeat` before v0.13.0. |
 | `/nc/status` | connected (0/1), packet_age_ms (int, -1 = never), rate_hz (float), motion_dps (float, -1 = unknown) | 2 Hz |
-| `/nc/status/stream` | state (`stopped` `starting` `streaming` `backoff`), consecutive_failures (int) | 2 Hz, headset mode |
-| `/nc/status/error` | code (`stream_unrecoverable` / `ok`), message | after repeated stream failures; `ok` once recovered |
 | `/nc/headset` | label (string, `""` = none), battery_percent (float, -1 = unknown), minutes_left (float, -1 = unknown), phase (`no_headset` `connecting` `confirming` `active` `reconnecting`), alert (`ok` `swap_soon` `offline`) | 2 Hz, `muse_direct` only |
 | `/nc/heart` | bpm (float, -1 = unknown), quality (0..1, of the last estimate), age_s (float, seconds since bpm was measured, -1 = unknown), moving (int, 1 = head moving, estimates paused) | 2 Hz, `muse_direct` with `heart_rate.enabled`; while `/nc/worn` is 0 or -1: `-1 0 -1 0` once, then nothing ([not worn](#not-worn-nc-worn)) |
 | `/nc/eeg/tp9` `/nc/eeg/af7` `/nc/eeg/af8` `/nc/eeg/tp10` (`/nc/eeg/aux` with `eeg.aux`) | µV (float), band-passed 1–45 Hz unless `eeg.raw_filter = "none"` | 64 Hz each (`eeg.raw_decimate` = 4; 2 or 1: 128 or 256 Hz), in bursts at the loop rate, while a headset is in use; while `/nc/worn` is 0 or -1: 0.0 once, then nothing (a flat line in TouchDesigner, [not worn](#not-worn-nc-worn)). `muse_direct` with `eeg.enabled` and `eeg.send_raw`. See [EEG](#eeg-layer-c). |
@@ -906,7 +901,7 @@ TouchDesigner → engine (default `127.0.0.1:7001`):
 | `/nc/cmd/reset` | zero yaw now (the visitor faces the middle screen); from `idle` or `in_hands` only while a calibration is held |
 | `/nc/cmd/idle` | back to attract mode |
 | `/nc/cmd/phase` `choosing\|watching` | allow or block selections |
-| `/nc/cmd/restart_stream` | restart muselsl (not counted as a failure) |
+| `/nc/cmd/restart_stream` | reconnect the current headset |
 | `/nc/cmd/ping` [args] | replies `/nc/pong` [args] |
 | `/nc/cmd/snapshot` | re-send state, phase, target and selection now (and the camera's) |
 | `/nc/cmd/setup` [name] | switch selection setup (sends `/nc/state/target -1 -1`, then re-classifies; yaw and calibration are kept). Unknown name: a warning, no change. No name: re-read `config/selection_setups.toml` and re-apply the active setup |
@@ -959,10 +954,9 @@ always belongs to a wall.
 
 | Failure | What happens |
 |---|---|
-| Headset drops out / out of range | samples stop → `disconnected` → muselsl is restarted with backoff (2, 4, 8 … 60 s) → on return mid-session, `in_hands` until TouchDesigner recalibrates |
-| muselsl crashes or stalls | same; its output is in the engine log as `muselsl:` lines |
-| Repeated failures (5) | `/nc/status/error stream_unrecoverable` (show "call staff"), optional `muse.escalation_command` (e.g. restart Bluetooth), retries continue |
-| Engine crashes | muselsl notices its parent is gone and exits, freeing the headset; on restart, a leftover muselsl in `run/muselsl.pid` is stopped |
+| Headset drops out / out of range | no samples for `headsets.stale_after_s` (2 s) → `disconnected`, `/nc/headset` phase `reconnecting` → the same headset is retried every `headsets.reconnect_interval_s` (5 s) → on return mid-session, `in_hands` until TouchDesigner recalibrates |
+| No headset in use for 60 s | status page and `/nc/headset` alert `offline` (staff notification if `[notify]` is on) |
+| Engine crashes | the Bluetooth link closes with the process; on restart the engine reconnects to the registry's headsets |
 | Headset taken off | as quiet as on its stand (gyro std < 1.6x its stand noise) for 10 s → `idle`; picking it up → `in_hands` |
 | Headset knocked or straightened on its stand | → `in_hands`, then back to `idle` after 10 s as quiet as the stand. Calibrating on pickup: the calibration settles as quiet as the stand → rejected, back to `idle`, so the stand pose is never taken for "straight ahead" (needs the stand noise, saved per headset) |
 
@@ -989,7 +983,7 @@ sensor data is ever written to disk.
       put-down check and stand noise, per headset)
 - [ ] Calibrations log `from idle`: the headset rests on its stand, switched
       on, at least 10 s before the next visitor
-- [ ] Recovery: headset switched off and on, out of range and back, muselsl killed, engine killed
+- [ ] Recovery: headset switched off and on, out of range and back, engine killed
 
 ## Versioning
 
@@ -1029,8 +1023,7 @@ A bump touches only `__init__.py` and `CHANGELOG.md`.
 | `src/neurocinema/engine.py` | the state machine and OSC messages |
 | `src/neurocinema/app.py` | main loop, status, commands |
 | `src/neurocinema/logthrottle.py` | keeps a repeating fault from filling the log |
-| `src/neurocinema/supervisor.py`, `musestream.py` | running and restarting muselsl |
-| `src/neurocinema/sources/` | LSL (headset) and simulator inputs |
+| `src/neurocinema/sources/` | simulator and no-headset inputs |
 | `src/neurocinema/ble.py`, `headsets.py` | in-process headset link, registry, swaps, battery, PPG and EEG streams (`muse_direct`) |
 | `src/neurocinema/heartrate.py` | heart rate from the PPG (`/nc/heart`) |
 | `src/neurocinema/eeg.py` | EEG: band-pass, spectrum and band powers, quality verdict, blinks (`/nc/eeg/*`), the /eeg page's feed |
@@ -1041,6 +1034,22 @@ A bump touches only `__init__.py` and `CHANGELOG.md`.
 | `bench/imu/` | IMU-only recording and replay, to compare orientation backends on real data |
 | `bench/eeg/` | raw EEG bench recording (staff only) and replay through `eeg.py`, to tune the quality thresholds |
 | `config/installation.toml` | every setting, documented (mirrors the code defaults) |
+
+## Parked and decided
+
+- **Camera bench** (`bench/camera`, `/nc/cam/*`): parked as of 2026-12. It is
+  not part of the museum setup, which is headset + viewer + monitor. The code
+  stays and still works (`nc-engine` relays it when it sends to
+  `camera.listen_port`; `--no-camera` turns that off), but it is not developed
+  or tested further for now.
+- **Phone as a Bluetooth-to-WiFi relay** (Muse SDK app or Mind Monitor on a
+  phone): decided against (research 2026-11-12). The headset stays on the direct
+  in-process link (`muse_direct`). A Mind Monitor OSC input could be added later
+  as a fallback or a range test. If range or Mac Bluetooth becomes a real
+  problem in the room, the relay to build is a small Linux computer near the
+  stand running this code, not a phone.
+- **muselsl + LSL source** (`source.kind = "muse"`): removed on 2026-12-07 in
+  favour of `muse_direct`.
 
 ## Not done yet
 

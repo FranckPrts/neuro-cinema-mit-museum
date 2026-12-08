@@ -44,8 +44,6 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
     OUT: [
         ("/engineHeartbeat", ["uptime_s"], "1 Hz, always; engine alive (not the heart rate)"),
         ("/status", ["connected", "packet_age_ms", "rate_hz", "motion_dps"], "2 Hz"),
-        ("/status/stream", ["state", "failures"], "2 Hz, LSL headset mode"),
-        ("/status/error", ["code", "message"], "after repeated stream failures"),
         ("/headset", ["label", "battery_pct", "minutes_left", "phase", "alert"], "2 Hz, muse_direct"),
         ("/worn", ["worn", "reason"],
          "on change + every second: -1 no data, 0 on its stand, 1 on a head, 2 in hands"),
@@ -104,7 +102,7 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
         ("/cmd/reset", [], "zero yaw"),
         ("/cmd/idle", [], "back to attract mode"),
         ("/cmd/phase", ["phase"], "choosing | watching"),
-        ("/cmd/restart_stream", [], "restart muselsl"),
+        ("/cmd/restart_stream", [], "reconnect the current headset"),
         ("/cmd/ping", [], "replies /pong"),
         ("/cmd/snapshot", [], "re-send state, phase, target, selected"),
         ("/cmd/setup", ["name"], "switch selection setup"),
@@ -150,12 +148,6 @@ def health(suffix: str, args: tuple) -> dict | None:
             issues.append((BAD, "headset not connected", 0))
         if _num(at(1)) == -1:
             issues.append((WARN, "no packet ever received", 1))
-    elif suffix == "/status/stream":
-        if at(0) is not None and at(0) != "streaming":
-            issues.append((WARN, f"stream {at(0)}", 0))
-    elif suffix == "/status/error":
-        if at(0) not in (None, "ok"):
-            issues.append((BAD, str(at(0)), 0))
     elif suffix == "/headset":
         phase, alert = at(3), at(4)
         if phase == "no_headset":

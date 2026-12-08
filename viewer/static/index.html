@@ -652,8 +652,6 @@ function onMessage(a, v) {
     case "calib/room": onCalibRoom(v); break;
     case "setup": onSetup(v); break;
     case "cam/calib": onCamCalib(v.map(Number)); break;
-    case "status/error":
-      if (v[0] !== "ok") logLine(`ERROR ${v.join(" ")}`, "err"); break;
     case "eeg/quality": {
       // TP9 AF7 AF8 TP10: 0 off, 1 bad, 2 ok, 3 good, -1 no headset / switched off on /eeg.
       const names = ["TP9", "AF7", "AF8", "TP10"], words = { 3: "good", 2: "ok", 1: "bad", 0: "off" };

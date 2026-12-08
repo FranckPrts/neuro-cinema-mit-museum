@@ -23,7 +23,7 @@ EEG_BANDS = ("delta", "theta", "alpha", "beta", "gamma")
 EEG_SIGNALS = ("eeg/tp9", "eeg/af7", "eeg/af8", "eeg/tp10", "eeg/aux")
 QUALITY = {0: "off", 1: "bad", 2: "ok", 3: "good", -1: "--"}
 CONTINUOUS = ("pose", "aimTile", "aimUv", "progress/calibration", "progress/dwell", "progress/putdown",
-              "progress/recentre", "status", "status/stream", "engineHeartbeat", "heart",
+              "progress/recentre", "status", "engineHeartbeat", "heart",
               *(f"eeg/{b}" for b in EEG_BANDS))
 # Re-sent by the engine (every second or so); only print them when they change.
 SNAPSHOT = ("state", "phase", "auto_calibrate", "worn", "state/target", "state/selected", "setup", "headset",
@@ -139,9 +139,6 @@ class Monitor:
         if "heart" in self.live and not unworn:
             bpm = float(self.live["heart"][0])
             parts.append("heart " + ("--" if bpm < 0 else f"{bpm:.0f} bpm"))
-        if "status/stream" in self.live:
-            st, fails = self.live["status/stream"]
-            parts.append(f"muselsl {st} ({fails} fail)")
         if any(f"eeg/{b}" in self.live for b in EEG_BANDS) and not unworn:
             vals = [float(self.live.get(f"eeg/{b}", (-1.0,))[0]) for b in EEG_BANDS]
             parts.append("eeg " + " ".join(f"{b[0]} {'--' if v < 0 else f'{v:.2f}'}"

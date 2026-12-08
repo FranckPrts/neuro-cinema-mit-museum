@@ -122,7 +122,7 @@ def run_engine(cfg: Config, session: Session, samples) -> Trace:
     eng = Engine(cfg, out)
     out.engine = eng
     headset = session.meta.get("headset") or "recorded"
-    stale = cfg.muse.stale_after_s
+    stale = cfg.headsets.stale_after_s
     ts, yaws, pitches, states, targets = [], [], [], [], []
     last_t = None
     for s in samples:
