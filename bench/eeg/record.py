@@ -7,6 +7,7 @@ nc-engine itself never records EEG.
     python bench/eeg/record.py --participant P01 --headset E
     python bench/eeg/record.py --participant P01 --headset E --quick --no-voice   # 2-minute dry run
     python bench/eeg/record.py --participant T1 --fake-headset --quick             # no Muse needed
+    python bench/eeg/record.py --participant S01 --headset E --stand-check         # streams off a head
 
 Connects in-process exactly as nc-engine does (`muse_direct`, same preset, same
 arrival timestamps), so STOP nc-engine first: a Muse accepts one Bluetooth
@@ -32,7 +33,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 
 import protocol  # noqa: E402
-from session import EegWriter, EventWriter, ImuWriter, write_meta  # noqa: E402
+from session import EegWriter, EventWriter, ImuWriter, PpgWriter, write_meta  # noqa: E402
 
 from neurocinema.config import ConfigError, load_config  # noqa: E402
 from neurocinema.eeg import CHANNELS, VERDICT_WORDS, EegProcessor  # noqa: E402
@@ -51,6 +52,9 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--no-voice", action="store_true", help="do not speak the prompts (macOS `say`)")
     p.add_argument("--wait-s", type=float, default=120.0, help="give up if the headset is not confirmed in time")
     p.add_argument("--fake-headset", action="store_true", help="a simulated headset, to try the recorder")
+    p.add_argument("--stand-check", action="store_true",
+                   help="the stand check protocol: stand, in hands, on head, stand (what EEG and /heart "
+                        "carry off a head); then analyse.py prints the stream report")
     return p.parse_args(argv)
 
 
@@ -105,7 +109,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     cfg.source.kind = "muse_direct"
     cfg.eeg.enabled = True  # PPG stays as configured: it picks the headset preset, as in the museum
-    steps = protocol.build(quick=args.quick)
+    kind = "stand" if args.stand_check else "tuning"
+    steps = protocol.build(quick=args.quick, kind=kind)
+    if args.stand_check and not cfg.heart_rate.enabled:
+        print("note: heart_rate.enabled is false in this config, so the headset sends no PPG and the "
+              "stand check cannot measure /heart", file=sys.stderr)
 
     opened = open_headset(cfg, args.headset, args.fake_headset)
     if isinstance(opened, int):
@@ -132,6 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     eeg = EegWriter(folder / "eeg.csv")
     imu = ImuWriter(folder / "imu.csv")
     events = EventWriter(folder / "events.csv")
+    ppg = PpgWriter(folder / "ppg.csv") if cfg.heart_rate.enabled else None
     voice = Voice(not args.no_voice)
     cfg.eeg.aux = False  # the recording keeps the four electrodes
     live = EegProcessor(cfg.eeg)  # the engine's own verdicts, shown while recording
@@ -143,8 +152,10 @@ def main(argv: list[str] | None = None) -> int:
         "headset": label, "headset_name": dict(cfg.headsets.entries()).get(label),
         "ppg_on": cfg.heart_rate.enabled, "preset": "p50" if cfg.heart_rate.enabled else "default (p21)",
         "simulated": args.fake_headset,
-        "protocol": {"version": 1, "quick": args.quick, "phases": [s.name for s in steps if s.kind == "phase"]},
+        "protocol": {"version": 1, "kind": kind, "quick": args.quick,
+                     "phases": [s.name for s in steps if s.kind == "phase"]},
         "eeg_config": asdict(cfg.eeg),
+        "heart_rate_config": asdict(cfg.heart_rate),
         "config_files": [str(p) for p in paths],
         "tool": "bench/eeg/record.py",
     }
@@ -164,7 +175,9 @@ def main(argv: list[str] | None = None) -> int:
                 eeg.chunk(c.t, c.data, c.lost_before)
                 live.add([c])
                 blinks += len(live.blinks())
-            manager.poll_ppg()  # not recorded
+            for r in manager.poll_ppg():
+                if ppg is not None:
+                    ppg.reading(r)
             now = manager.now()
             while idx < len(steps) and now - t0 >= steps[idx].t:
                 st = steps[idx]
@@ -192,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
                 next_flush = now + 1.0
                 eeg.flush()
                 imu.flush()
+                if ppg is not None:
+                    ppg.flush()
             time.sleep(0.01)
     except KeyboardInterrupt:
         aborted = True
@@ -200,11 +215,14 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         eeg.close()
         imu.close()
+        if ppg is not None:
+            ppg.close()
         events.close()
         manager.close()
 
     meta.update({"aborted": aborted, "duration_s": round(manager.now() - t0, 1),
-                 "eeg_chunks": eeg.chunks, "eeg_lost_chunks": eeg.lost, "imu_samples": imu.rows})
+                 "eeg_chunks": eeg.chunks, "eeg_lost_chunks": eeg.lost, "imu_samples": imu.rows,
+                 "ppg_samples": ppg.rows if ppg is not None else 0})
     write_meta(folder / "meta.json", meta)
     print(f"\n\nSaved {folder}: {eeg.chunks} EEG chunks ({eeg.lost} lost), {imu.rows} IMU samples")
     print(f"  analyse:  python bench/eeg/analyse.py {folder}")

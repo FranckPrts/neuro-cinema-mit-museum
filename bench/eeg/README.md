@@ -82,6 +82,65 @@ When the values look right on a few people and headsets, put them in
 `[eeg.quality]` in `config/installation.toml` (for everyone) or `config/local.toml`
 (this machine), and restart the engine.
 
+## Stand check: what the streams carry off a head
+
+Since 0.17.0, EEG (raw signal, per-electrode bands, head average, blinks) and
+`/nc/heart` stream whatever `/nc/worn` says, and TouchDesigner gates on
+`/nc/worn`. The stand check measures what a headset on its stand (and in
+someone's hands) actually sends, against the same headset on a head.
+
+1. Stop `nc-engine`. Make sure `heart_rate.enabled = true` (the installation
+   default: preset p50, which has PPG on). Without it there is no `/nc/heart` to measure.
+2. Put the headset on its stand, switched on, then run:
+
+   ```bash
+   python bench/eeg/record.py --participant S01 --headset E --stand-check
+   ```
+
+   Lift it to confirm it when asked, then **put it back on the stand and don't
+   touch it**. Follow the voice (about 6 minutes):
+
+   | Phase | Seconds | What to do |
+   |---|---|---|
+   | stand | 120 | on its stand, untouched (the museum's idle headset) |
+   | in_hands | 60 | hold it, turn it over slowly, touch the sensors; don't put it on |
+   | put_on | 30 | put it on and settle it (skipped in the analysis) |
+   | on_head | 90 | still, eyes open, middle screen, blink normally: the comparison |
+   | stand_after | 60 | back on its stand, untouched |
+
+   `--quick` (about 2 minutes) is a dry run, not a measurement.
+3. Analyse. A stand-check session always prints the stream report:
+
+   ```bash
+   python bench/eeg/analyse.py bench/eeg/recordings/S01_<date-time>
+   ```
+
+The stream report replays the session through the whole engine (`App`: state,
+`/nc/worn`, heart rate, EEG), as the installation runs it. Muting is off, so
+everything streams. `auto_calibrate` is off, and `/cmd/recalibrate` is sent,
+as TouchDesigner would send it, when `put_on` ends. It reads the headset's
+stand noise floor from `run/stand-noise.json` (through a copy; it never writes
+the file): that floor is how the engine sees a put-down, so `/nc/worn` can go
+back to 0. If the headset has no floor yet, the report warns. Run `nc-engine`
+once with that headset on its stand, then analyse again. Per phase, and then per
+`/nc/worn` value (what a receiver that gates on `/nc/worn` gets), it shows:
+
+- `/worn`: share of time at each value, and why;
+- raw signal sent (`/nc/eeg/tp9` …): min, 1st and 99th percentile, max, RMS in µV;
+- quality (`/nc/eeg/quality`): good / ok / bad / off / waiting per electrode;
+- bands per electrode (`/nc/eeg/bands/<electrode>`): how often -1, the median
+  of each band otherwise, and their sum (1 means real-looking shares, even
+  from a floating electrode);
+- head average (`/nc/eeg/bands`): how often -1 (no ok or good electrode);
+- blinks per minute (`/nc/eeg/blink`): any off a head are false;
+- `/nc/heart`: how often -1, and the bpm sent otherwise. Off a head it
+  separates bpm **measured** there (false) from a head's last bpm still
+  **held** after the put-down (`heart_rate.hold_s`).
+
+It ends with a few lines comparing the off-head phases with `on_head`.
+`--streams` adds the same report to a tuning session (it has stand and
+off phases, but no in-hands phase, and older sessions have no PPG).
+
 ## Tips for useful sessions
 
 - Record **each headset** once, and **two or three people** with different
@@ -92,4 +151,4 @@ When the values look right on a few people and headsets, put them in
   not names.
 - Wetting the ear pads a little is a fair test of how much is contact.
 
-Tests: `python -m pytest bench/eeg`.
+Tests: `python -m pytest bench/eeg` (the stand check runs on a simulated session).

@@ -3,6 +3,7 @@
     python bench/eeg/analyse.py bench/eeg/recordings/P01_20261202-091500
     python bench/eeg/analyse.py SESSION --set quality.ok_from_uv=20 --set quality.bad_from_uv=30
     python bench/eeg/analyse.py SESSION --json out.json
+    python bench/eeg/analyse.py SESSION --streams          # what EEG and /heart carry off a head
 
 For each protocol phase (protocol.py) and electrode it prints what the engine
 would have shown (share of time good / ok / bad / off) and the number it
@@ -14,6 +15,12 @@ worn phases read "good", checked against the stand. The suggestion is replayed
 too, so you see what it would change. Settings come from the session's config
 (meta.json) unless --set overrides them. One session is one head: retune with
 several people before changing config/installation.toml.
+
+`--streams` (always on for a stand-check session, `record.py --stand-check`)
+adds the stream report (streams.py): the session replayed through the whole
+engine, with per phase and per /nc/worn value the raw signal's range and RMS,
+quality, per-electrode bands and head average (how often -1), blinks per
+minute and /nc/heart (how often -1, and any bpm sent off a head).
 """
 
 from __future__ import annotations
@@ -47,7 +54,8 @@ from neurocinema.eeg import (  # noqa: E402
 )
 
 UPDATE_HZ = 4.0
-STILL = ("open", "closed", "watch")
+STILL = ("open", "closed", "watch", "on_head")
+ROOT = HERE.parents[1]
 # The suggestion: the still worn phases' 95th-percentile pooled SD, times this...
 SD_MARGIN = 1.2
 # ...never below the BrainWaves defaults (one calm session must not shut out
@@ -264,6 +272,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                    help="override an [eeg] setting, e.g. quality.ok_from_uv=20 (repeatable)")
     p.add_argument("--json", type=Path, help="also write the numbers as JSON")
+    p.add_argument("--streams", action="store_true",
+                   help="also replay through the whole engine: /worn, raw, bands, head average, blinks, "
+                        "heart per phase (always on for a stand-check session)")
+    p.add_argument("-c", "--config", type=Path, action="append",
+                   help="engine config for --streams (default config/installation.toml, then config/local.toml); "
+                        "the session's own [eeg] and [heart_rate] settings still apply")
     args = p.parse_args(argv)
 
     session = load_session(args.session)
@@ -290,10 +304,22 @@ def main(argv: list[str] | None = None) -> int:
     new_stats = phase_stats(session, replay(session, new), new)
     print()
     print(report(new_stats, new, "with the suggestion"))
+    streams_numbers = None
+    if args.streams or (meta.get("protocol") or {}).get("kind") == "stand":
+        import streams
+
+        from neurocinema.config import load_config
+
+        paths = args.config or [q for q in (ROOT / "config/installation.toml", ROOT / "config/local.toml")
+                                if q.exists()]
+        text, streams_numbers = streams.run(session, load_config(paths), cfg)
+        print()
+        print(text)
     if args.json:
         args.json.write_text(json.dumps({
             "config": asdict(cfg), "suggested": asdict(new), "notes": notes,
             "phases": [asdict(s) for s in stats], "phases_suggested": [asdict(s) for s in new_stats],
+            "streams": streams_numbers,
         }, indent=2, default=float))
     return 0
 

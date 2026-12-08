@@ -8,7 +8,14 @@
 Each variant runs the full engine (fusion, targets, state machine) on the
 recorded samples, with a stub output, exactly as nc-engine would have. The
 engine has no head gestures since 0.16.0: the protocol's nod and shake prompts
-are replayed as plain head movement, and only aim is scored. Default variants:
+are replayed as plain head movement, and only aim is scored.
+
+Calibration happens as at the installation: the replay sends /cmd/recalibrate
+(what TouchDesigner or the status page would send) `--calibrate-after` seconds
+after the "put on" prompt (default 5 s, when the headset is on and the head is
+still), and the calibration ends after the engine's 2 s of stillness.
+`interaction.auto_calibrate` is forced off, so a config/local.toml set to
+calibrate on pickup does not change the result. Default variants:
 
   baseline       complementary filter without the idle bias (before step 1)
   complementary  the complementary filter (the engine's default until 2026-11-10)
@@ -51,6 +58,7 @@ DEFAULT_VARIANTS: dict[str, dict] = {
     "vqf-stillness": {"imu": {"backend": "vqf", "vqf_bias_from": "stillness"}},
 }
 TRACKING = ("active",)
+CALIBRATE_AFTER_S = 5.0  # /cmd/recalibrate this long after the "put_on" phase starts
 
 
 # --- variants --------------------------------------------------------------------------
@@ -78,6 +86,8 @@ def parse_variant(spec: str) -> tuple[str, dict]:
 
 def make_config(base_paths: list[Path], overrides: dict) -> Config:
     cfg = load_config(base_paths)
+    # The replay plays TouchDesigner: it sends /cmd/recalibrate itself. A variant may still set it.
+    cfg.interaction.auto_calibrate = False
     _merge(cfg, overrides, "")
     cfg.validate()
     return cfg
@@ -116,7 +126,12 @@ class Trace:
     calibrations: list[tuple[float, str, float]]
 
 
-def run_engine(cfg: Config, session: Session, samples) -> Trace:
+def recalibrate_times(session: Session, after_s: float = CALIBRATE_AFTER_S) -> list[float]:
+    """When the replay sends /cmd/recalibrate: `after_s` into each "put_on" phase."""
+    return sorted(e.t + after_s for e in session.events if e.kind == "phase" and e.name == "put_on")
+
+
+def run_engine(cfg: Config, session: Session, samples, calibrate_after_s: float = CALIBRATE_AFTER_S) -> Trace:
     out = Collector()
     eng = Engine(cfg, out)
     out.engine = eng
@@ -124,7 +139,11 @@ def run_engine(cfg: Config, session: Session, samples) -> Trace:
     stale = cfg.headsets.stale_after_s
     ts, yaws, pitches, states, targets = [], [], [], [], []
     last_t = None
+    commands = recalibrate_times(session, calibrate_after_s)
     for s in samples:
+        while commands and commands[0] <= s.t:  # TouchDesigner's /cmd/recalibrate
+            out.now = commands.pop(0)
+            eng.command("recalibrate", (), out.now)
         if last_t is not None and s.t - last_t > stale and eng.connected:
             out.now = last_t + stale
             eng.on_connection(False, out.now)
@@ -159,6 +178,16 @@ class PromptResult:
     yaw: float | None = None
     pitch: float | None = None
     target: tuple[str, str] | None = None
+
+    @property
+    def on_target(self) -> bool:
+        """The engine's target is the prompted one. With full-height columns
+        (areas = "full", the default) the target has no area (row "none"), so
+        only the column counts; with a top/bottom split the area must match too."""
+        if self.target is None:
+            return False
+        column, row = self.target
+        return column == self.column and row in (self.row, "none")
 
     @property
     def yaw_err(self) -> float | None:
@@ -226,7 +255,7 @@ def _abs(vals) -> np.ndarray:
 def summarize(results: list[Result]) -> dict:
     face = [p for r in results for p in r.face]
     yaw, pitch = _abs(p.yaw_err for p in face), _abs(p.pitch_err for p in face)
-    hits = [p.target == (p.column, p.row) for p in face if p.yaw is not None]
+    hits = [p.on_target for p in face if p.yaw is not None]
     check = _abs(p.yaw_err for r in results for p in r.check)
     cal = [r.calibrated_after_s for r in results if r.calibrated_after_s is not None]
 
@@ -285,7 +314,7 @@ def markdown_table(rows: list[tuple[str, dict]]) -> str:
 
 def paired_hits(results: dict[str, list[Result]], a: str, b: str) -> tuple[int, int]:
     """Face prompts on target with `a` only, and with `b` only (same prompts)."""
-    hits = {name: {(r.session, round(p.t, 3)): p.target == (p.column, p.row)
+    hits = {name: {(r.session, round(p.t, 3)): p.on_target
                    for r in results[name] for p in r.face if p.yaw is not None} for name in (a, b)}
     common = hits[a].keys() & hits[b].keys()
     return (sum(hits[a][k] and not hits[b][k] for k in common),
@@ -430,7 +459,8 @@ def write_prompts(path: Path, results: list[Result]) -> None:
 
 
 def replay(sessions: list[Session], variants: list[tuple[str, dict]], base_paths: list[Path],
-           do_retime: bool = True, window: tuple[float, float] = (2.5, 4.5)) -> dict[str, list[Result]]:
+           do_retime: bool = True, window: tuple[float, float] = (2.5, 4.5),
+           calibrate_after_s: float = CALIBRATE_AFTER_S) -> dict[str, list[Result]]:
     out: dict[str, list[Result]] = {name: [] for name, _ in variants}
     for session in sessions:
         samples = session.samples
@@ -438,7 +468,7 @@ def replay(sessions: list[Session], variants: list[tuple[str, dict]], base_paths
             samples, _ = retime(samples)
         for name, overrides in variants:
             cfg = make_config(base_paths, overrides)
-            trace = run_engine(cfg, session, samples)
+            trace = run_engine(cfg, session, samples, calibrate_after_s)
             out[name].append(evaluate(name, session, trace, window))
     return out
 
@@ -452,6 +482,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-retime", action="store_true",
                    help="keep duplicate timestamps (the engine then drops 2 of 3 samples, as it did over LSL before the source re-timed them)")
     p.add_argument("--window", default="2.5,4.5", help="seconds after a prompt to measure yaw/pitch")
+    p.add_argument("--calibrate-after", type=float, default=CALIBRATE_AFTER_S,
+                   help="seconds after the put_on phase starts to send /cmd/recalibrate (default %(default)g)")
     p.add_argument("--prompts", type=Path, help="write one CSV row per prompt and variant")
     p.add_argument("--per-session", action="store_true", help="also print a table per session")
     p.add_argument("--report", type=Path, help="write a Markdown results note (e.g. docs/imu-backend-results.md)")
@@ -478,7 +510,8 @@ def main(argv: list[str] | None = None) -> int:
             _, squeezed = retime(s.samples)
             if any(squeezed.values()):
                 print(f"  retimed: samples in packet bursts {squeezed}")
-    results = replay(sessions, variants, base, do_retime=not args.no_retime, window=(w0, w1))
+    results = replay(sessions, variants, base, do_retime=not args.no_retime, window=(w0, w1),
+                     calibrate_after_s=args.calibrate_after)
     if args.per_session and len(sessions) > 1:
         for s in sessions:
             print_table(s.folder.name, [(n, summarize([r for r in rs if r.session == s.folder.name]))

@@ -5,6 +5,8 @@
                  `chunk` numbers the 12-sample chunks; `lost_before` (on a chunk's
                  first row) counts whole chunks lost just before it
     imu.csv      t,kind,x,y,z      ("acc" g | "gyro" deg/s), to see head movement
+    ppg.csv      t,ambient,infrared,red   the forehead PPG (64 Hz) when the headset
+                 preset has it on (heart_rate.enabled); recorded since 0.17.1
     events.csv   t,kind,name,text  kind "phase" or "prompt" (protocol.py), or
                  "status" (stream_lost / stream_back)
     meta.json    participant code, headset, config, clocks, counts
@@ -21,7 +23,7 @@ from __future__ import annotations
 
 import csv
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -31,6 +33,7 @@ from neurocinema.ble import EEG_CHANNELS, EEG_CHUNK, EEG_RATE_HZ
 EEG_FIELDS = ("t", "chunk", "lost_before", *EEG_CHANNELS)
 IMU_FIELDS = ("t", "kind", "x", "y", "z")
 EVENT_FIELDS = ("t", "kind", "name", "text")
+PPG_FIELDS = ("t", "ambient", "infrared", "red")
 
 
 class _Csv:
@@ -61,7 +64,7 @@ class EegWriter(_Csv):
         n = data.shape[1]
         for i in range(n):
             t = t_last - (n - 1 - i) / EEG_RATE_HZ
-            self.row((repr(t), self.chunks, lost_before if i == 0 else 0,
+            self.row((repr(float(t)), self.chunks, lost_before if i == 0 else 0,
                       *(repr(float(v)) for v in data[:, i])))
         self.chunks += 1
         self.lost += lost_before
@@ -72,7 +75,15 @@ class ImuWriter(_Csv):
         super().__init__(path, IMU_FIELDS)
 
     def sample(self, s) -> None:
-        self.row((repr(s.t), s.kind, repr(s.x), repr(s.y), repr(s.z)))
+        self.row((repr(float(s.t)), s.kind, repr(float(s.x)), repr(float(s.y)), repr(float(s.z))))
+
+
+class PpgWriter(_Csv):
+    def __init__(self, path: Path):
+        super().__init__(path, PPG_FIELDS)
+
+    def reading(self, r) -> None:
+        self.row((repr(float(r.t)), repr(float(r.ambient)), repr(float(r.infrared)), repr(float(r.red))))
 
 
 class EventWriter(_Csv):
@@ -113,6 +124,8 @@ class Session:
     events: list[Event]
     gyro: np.ndarray  # (n, 4): t, x, y, z
     meta: dict
+    imu: list = field(default_factory=list)  # ImuSample, acc and gyro, in time order
+    ppg: np.ndarray | None = None  # (n, 4): t, ambient, infrared, red; None = not recorded
 
     def phases(self) -> list[tuple[str, float, float]]:
         """(name, start, end) of each protocol phase, in order."""
@@ -158,6 +171,20 @@ def read_gyro(path: Path) -> np.ndarray:
     return np.array(rows, dtype=float).reshape(-1, 4)
 
 
+def read_imu(path: Path) -> list:
+    from neurocinema.samples import ImuSample
+
+    with open(path, newline="") as f:
+        return [ImuSample(float(r["t"]), r["kind"], float(r["x"]), float(r["y"]), float(r["z"]))
+                for r in csv.DictReader(f)]
+
+
+def read_ppg(path: Path) -> np.ndarray:
+    with open(path, newline="") as f:
+        rows = [tuple(float(r[k]) for k in PPG_FIELDS) for r in csv.DictReader(f)]
+    return np.array(rows, dtype=float).reshape(-1, 4)
+
+
 def load_session(folder: Path) -> Session:
     folder = Path(folder)
     if folder.is_file():
@@ -165,9 +192,12 @@ def load_session(folder: Path) -> Session:
     meta_path = folder / "meta.json"
     meta = json.loads(meta_path.read_text()) if meta_path.exists() else {}
     imu = folder / "imu.csv"
+    ppg = folder / "ppg.csv"
     return Session(folder, read_eeg(folder / "eeg.csv"), read_events(folder / "events.csv"),
-                   read_gyro(imu) if imu.exists() else np.zeros((0, 4)), meta)
+                   read_gyro(imu) if imu.exists() else np.zeros((0, 4)), meta,
+                   imu=read_imu(imu) if imu.exists() else [],
+                   ppg=read_ppg(ppg) if ppg.exists() else None)
 
 
-__all__ = ["EEG_CHUNK", "Chunk", "EegWriter", "Event", "EventWriter", "ImuWriter", "Session",
+__all__ = ["EEG_CHUNK", "Chunk", "EegWriter", "Event", "EventWriter", "ImuWriter", "PpgWriter", "Session",
            "load_session", "write_meta"]

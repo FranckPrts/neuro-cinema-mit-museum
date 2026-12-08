@@ -80,6 +80,24 @@ def test_duplicates_without_retime_lose_samples(quick_session):
     assert err["spread"] < err["kept"]
 
 
+def test_full_height_columns_hit_on_the_column_alone():
+    p = replay.PromptResult(0.0, "face", "left", "top", -40.0, 15.0, target=("left", "none"))
+    assert p.on_target  # areas = "full": the target has no top/bottom
+    p.target = ("left", "bottom")
+    assert not p.on_target  # a top/bottom split: the area must match
+    p.target = ("middle", "none")
+    assert not p.on_target
+
+
+def test_replay_sends_the_recalibrate_itself(quick_session):
+    session = load_session(quick_session)
+    (t_put_on,) = [e.t for e in session.events if e.kind == "phase" and e.name == "put_on"]
+    assert replay.recalibrate_times(session) == [t_put_on + replay.CALIBRATE_AFTER_S]
+    # auto_calibrate on (as config/local.toml may set it) is ignored: the replay plays TouchDesigner
+    cfg = replay.make_config([replay.ROOT / "config/installation.toml"], {"imu": {}})
+    assert cfg.interaction.auto_calibrate is False
+
+
 def test_sign_test_needs_a_clear_majority():
     assert replay.sign_test_p(2, 2) == 0.5
     assert replay.sign_test_p(6, 6) < 0.05 < replay.sign_test_p(5, 5)

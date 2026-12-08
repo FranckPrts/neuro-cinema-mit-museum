@@ -6,6 +6,39 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.17.2] - 2026-12-08
+### Fixed
+- IMU bench replay (`bench/imu/replay.py`): the engine never calibrated, so
+  nothing was scored. It calibrates only when asked since 0.16.0
+  (`auto_calibrate` off in `config/installation.toml`), and replay sent no
+  command. Replay now sends `/cmd/recalibrate`, as TouchDesigner would, 5 s
+  after "put on" (`--calibrate-after`). It always turns `auto_calibrate` off,
+  so `config/local.toml` doesn't change the result.
+- IMU bench target score: with full-height columns (`areas = "full"`, the
+  default) the engine's target has no top/bottom, so no prompt was ever on
+  target. Only the column has to match now (the area too with a top/bottom
+  split). The 3 failing `bench/imu` tests pass.
+### Added
+- EEG bench stand check (`record.py --stand-check`, about 6 min: stand, in
+  hands, on head, stand). It records the PPG (`ppg.csv`) and the
+  `[heart_rate]` settings too. `analyse.py --streams` (always on for a stand
+  check) replays the session through the whole engine. Per phase and per
+  `/nc/worn` value it reports the raw signal's range and RMS, quality,
+  per-electrode bands and head average (how often -1), blinks per minute and
+  `/nc/heart` (how often -1, and any bpm measured off a head). The replay
+  reads the stand noise floor from a copy of `run/stand-noise.json`, looked
+  up by Bluetooth name, so `/nc/worn` goes back to 0 on the stand as it does
+  in nc-engine. First run on headset E (S01, 2026-12-08).
+- Page shortcuts everywhere: the top bar of the status (`/`), `/osc`, `/eeg`
+  and `/diagram` pages gets a "Viewer ↗" tab (the 3D viewer,
+  `http://127.0.0.1:8080`, so it opens on the engine computer only). The
+  viewer's "engine pages" row gets `diagram ↗`, and all four of its links are
+  buttons now.
+### Changed
+- Status page top bar: wider (860 px) for the extra tab. The headline next to
+  "Neurocinema" is hidden below 1100 px, since the banner repeats it. The name
+  no longer gets squeezed under the version.
+
 ## [0.17.1] - 2026-12-08
 ### Added
 - "Start Neurocinema" double-click launchers for staff (`.command` on macOS,

@@ -14,7 +14,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import analyse  # noqa: E402
 import protocol  # noqa: E402
-from session import EegWriter, EventWriter, ImuWriter, load_session, write_meta  # noqa: E402
+from session import (  # noqa: E402
+    EegWriter,
+    EventWriter,
+    ImuWriter,
+    PpgWriter,
+    load_session,
+    write_meta,
+)
 
 from neurocinema.ble import EEG_CHUNK, EEG_RATE_HZ  # noqa: E402
 from neurocinema.config import EegConfig  # noqa: E402
@@ -30,7 +37,16 @@ def test_protocol_covers_every_condition_in_order():
     prompts = [s.name for s in protocol.build() if s.kind == "prompt"]
     assert prompts.count("blink") == 7
     assert prompts.count("clench") == prompts.count("relax") == 3  # every clench is followed by a relax
-    assert set(protocol.WORN) | set(protocol.NOT_WORN) | {"put_on"} == {p[0] for p in protocol.PHASES}
+    for phases in protocol.PROTOCOLS.values():
+        assert {p[0] for p in phases} <= set(protocol.WORN) | set(protocol.NOT_WORN) | set(protocol.SKIPPED) | {"in_hands"}
+
+
+def test_stand_check_protocol():
+    for quick, expected in ((False, 360.0), (True, 115.0)):
+        steps = protocol.build(quick=quick, kind="stand")
+        assert [s.name for s in steps if s.kind == "phase"] == [
+            "stand", "in_hands", "put_on", "on_head", "stand_after", "end"]
+        assert protocol.duration_s(steps) == expected
 
 
 def synthetic_session(folder: Path, seed: int = 0) -> None:
@@ -129,3 +145,161 @@ def test_main_prints_a_report(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "== suggestion" in out and "alpha eyes closed / open" in out and "== blinks" in out
     assert (tmp_path / "out.json").exists()
+
+
+# --- the stand check (streams.py) ------------------------------------------------------------------
+
+
+def synthetic_stand_check(folder: Path, seed: int = 1) -> None:
+    """A quick stand-check session: IMU from the engine's virtual head, EEG with floating
+    electrodes off the head and EEG-like signal on it, PPG with a 72 bpm pulse on the head only."""
+    from scipy.signal import lfilter
+
+    from neurocinema.samples import ImuSample
+    from neurocinema.sim.head import VirtualHead
+
+    rng = np.random.default_rng(seed)
+    steps = [s for s in protocol.build(quick=True, kind="stand")]
+    marks = {s.name: s.t for s in steps if s.kind == "phase"}
+    end = marks["end"]
+    t0 = 5000.0
+    eeg, events = EegWriter(folder / "eeg.csv"), EventWriter(folder / "events.csv")
+    imu, ppg = ImuWriter(folder / "imu.csv"), PpgWriter(folder / "ppg.csv")
+    for s in steps:
+        if s.kind == "phase":
+            events.event(t0 + s.t, "phase", s.name, s.text)
+
+    def phase_at(rel: float) -> str:
+        return max((n for n in marks if marks[n] <= rel), key=lambda n: marks[n])
+
+    # IMU, 52 Hz: on the stand, turned over in the hands, still on the head, back on the stand.
+    head = VirtualHead(seed=seed, worn=False)
+    next_look = 0.0
+    for k in range(int(end * 52)):
+        rel = k / 52
+        name = phase_at(rel)
+        if name == "in_hands" and not head.worn:
+            head.set_worn(True, t0 + rel)
+        if name == "in_hands" and rel >= next_look:
+            head.look(yaw=rng.uniform(-80, 80), pitch=rng.uniform(-50, 50))
+            next_look = rel + 0.8
+        if name == "put_on" and rel >= next_look:
+            head.look(yaw=0.0, pitch=0.0)
+            next_look = end
+        if name == "stand_after" and head.worn and rel >= marks["stand_after"] + 2:
+            head.set_worn(False, t0 + rel)
+        acc, gyro = head.step(t0 + rel)
+        imu.sample(ImuSample(t0 + rel, "acc", *map(float, acc)))
+        imu.sample(ImuSample(t0 + rel, "gyro", *map(float, gyro)))
+
+    # EEG, 256 Hz in 12-sample chunks.
+    n = int(end * EEG_RATE_HZ) // EEG_CHUNK * EEG_CHUNK
+    t = np.arange(n) / EEG_RATE_HZ
+    worn = np.array([phase_at(x) in ("put_on", "on_head") for x in t])
+    floating = lfilter([1.0], [1.0, -0.99], rng.normal(0, 60, (4, n)), axis=1)
+    floating = np.clip(floating, -1000, 999.5)
+    floating[0] = 999.5 - rng.uniform(0, 0.3, n)  # TP9 railed
+    brain = (15 * np.sin(2 * np.pi * 2 * t) + 10 * np.sin(2 * np.pi * 10 * t) + 5 * np.sin(2 * np.pi * 20 * t)
+             + rng.normal(0, 4, (4, n)))
+    x = np.where(worn, brain, floating)
+    for i in range(0, n, EEG_CHUNK):
+        eeg.chunk(t0 + t[i + EEG_CHUNK - 1], x[:, i:i + EEG_CHUNK], 0)
+
+    # PPG, 64 Hz: a pulse on the head, light leaking around otherwise.
+    class R:
+        def __init__(self, t, a, ir, red):
+            self.t, self.ambient, self.infrared, self.red = t, a, ir, red
+
+    for k in range(int(end * 64)):
+        rel = k / 64
+        on = phase_at(rel) in ("put_on", "on_head")
+        ir = 2e5 + (300 * np.sin(2 * np.pi * 1.2 * rel) if on else 0.0) + rng.normal(0, 40 if on else 400)
+        ppg.reading(R(t0 + rel, 1e4 + rng.normal(0, 50), ir, 1.5e5 + rng.normal(0, 50)))
+    for w in (eeg, events, imu, ppg):
+        w.close()
+    write_meta(folder / "meta.json", {"eeg_config": asdict(EegConfig()), "headset": "T", "headset_name": "Muse-TEST",
+                                      "protocol": {"version": 1, "kind": "stand", "quick": True}})
+
+
+@pytest.fixture(scope="module")
+def stand_check(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("stand")
+    synthetic_stand_check(folder)
+    s = load_session(folder)
+    import streams
+
+    from neurocinema.config import Config
+
+    cfg = streams.stream_config(Config(), s, analyse.session_config(s, []))
+    rep = streams.replay(s, cfg)
+    return s, rep
+
+
+def test_stand_check_round_trips(stand_check):
+    s, _ = stand_check
+    assert s.ppg is not None and s.ppg.shape[1] == 4 and len(s.ppg) > 60 * 64
+    assert {x.kind for x in s.imu} == {"acc", "gyro"}
+
+
+def test_streams_on_the_stand_and_on_a_head(stand_check):
+    import streams
+
+    s, rep = stand_check
+    assert len(rep.calibrate_at) == 1  # /cmd/recalibrate as put_on ends
+    by = {p.label: p for p in streams.phase_stats(s, rep)}
+    assert "put_on" not in by
+    stand, hands, on = by["stand"], by["in_hands"], by["on_head"]
+    # /worn tells them apart.
+    assert stand.worn.get("stand", 0) > 0.9
+    assert hands.worn.get("hands", 0) > 0.9
+    assert on.worn.get("head", 0) > 0.9
+    # On the stand: floating electrodes still give per-electrode bands that sum to 1...
+    assert stand.bands_unknown["AF8"] < 0.2 and stand.bands_sum["AF8"] == pytest.approx(1.0, abs=0.01)
+    # ...but no electrode reads ok or good, so the head average is -1.
+    assert stand.head_unknown > 0.9
+    assert stand.raw["AF8"]["rms"] > 3 * on.raw["AF8"]["rms"]  # floating: wide noise
+    assert stand.quality["AF8"].get("good", 0) == 0.0
+    # Heart: unknown off the head, 72 bpm on it.
+    assert stand.heart_unknown > 0.9 and hands.heart_unknown > 0.9
+    assert not stand.bpm and not hands.bpm  # no false bpm in the simulation
+    after = by["stand_after"]
+    if after.bpm:  # the head's last bpm, held for a while after the put-down: not measured off the head
+        assert after.bpm["fresh"] == 0
+    assert on.head_unknown < 0.1
+    assert on.bpm and on.bpm["median"] == pytest.approx(72, abs=3)
+    groups = {g.label: g for g in streams.worn_stats(s, rep)}
+    assert "worn 0 (stand)" in groups and "worn 1 (head)" in groups
+
+
+def test_analyse_prints_the_stream_report(tmp_path, capsys):
+    synthetic_stand_check(tmp_path)
+    assert analyse.main([str(tmp_path), "-c", str(Path(__file__).resolve().parents[2] / "config/installation.toml"),
+                         "--json", str(tmp_path / "out.json")]) == 0
+    out = capsys.readouterr().out
+    for section in ("== streams per phase", "== streams per /worn value", "raw signal sent", "head average",
+                    "blinks and heart", "== off a head"):
+        assert section in out
+    import json
+
+    assert json.loads((tmp_path / "out.json").read_text())["streams"]["phases"]
+
+
+def test_streams_read_the_stand_floor_and_never_write_it(tmp_path):
+    import json
+
+    import streams
+
+    from neurocinema.config import Config
+
+    folder = tmp_path / "s"
+    folder.mkdir()
+    synthetic_stand_check(folder)
+    s = load_session(folder)
+    noise = tmp_path / "stand-noise.json"
+    noise.write_text(json.dumps({"Muse-TEST": {"dps": 0.26, "at": "2026-12-08T14:50:06", "learned_s": 18}}))
+    before = noise.read_text()
+    base = Config()
+    base.interaction.stand_noise_file = str(noise)
+    rep = streams.replay(s, streams.stream_config(base, s, analyse.session_config(s, [])))
+    assert rep.headset == "Muse-TEST" and rep.stand_floor_dps == pytest.approx(0.26)
+    assert noise.read_text() == before  # the replay wrote to its own copy

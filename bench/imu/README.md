@@ -76,13 +76,26 @@ Each variant runs the whole engine (fusion, targets, state machine) on the
 recording. Since 0.16.0 the engine has no gestures: the protocol's nod and
 shake prompts replay as plain head movement, and only aim is scored. The default variants are `baseline` (no idle
 bias, as before), `complementary` (the default until 2026-11-10; `vqf` since), `vqf` and `vqf-stillness`.
+
+The replay calibrates the way the installation does. Since 0.16.0 the engine
+calibrates only when asked (`interaction.auto_calibrate = false` in
+`config/installation.toml`). So replay sends `/cmd/recalibrate`, as
+TouchDesigner or the status page would, 5 s after the "put on" prompt
+(`--calibrate-after S` to change it). By then the headset is on and the head
+is still. The engine then needs its 2 s of stillness. Replay always turns
+`auto_calibrate` off, even when `config/local.toml` turns it on, so results
+don't depend on the machine.
+
 The table shows:
 
 - `calib s`, `bias`: time from "put on" to calibration, and where the bias came
   from (`worn` 2 s mean, `idle` stand mean, `vqf`);
 - `yaw_med`, `yaw_p95`, `pitch_med`, `pitch_p95`: absolute error at the
   "targets" prompts in degrees, measured 2.5–4.5 s after each prompt;
-- `target`: share of those prompts where the engine's target was the one asked for;
+- `target`: share of those prompts where the engine's target was the one asked for.
+  With full-height columns (`areas = "full"`, the default) the target has no
+  top/bottom, so only the column has to match; with a top/bottom split the
+  area has to match too;
 - `check_yaw`: yaw error facing the middle after a minute of free looking.
 
 It first prints, per session, the sample rates, duplicate timestamps and gaps,
