@@ -3,7 +3,8 @@
     GET  /             the page
     GET  /osc          every OSC address in and out, with its last value
     GET  /api/osc      the same as JSON
-    GET  /diagram      the engine's state diagram, current state highlighted live (read-only)
+    GET  /diagram      the engine's state diagram, current state highlighted live; its command
+                       tags send POST /api/engine/<command> after a confirm on the page
     GET  /eeg          EEG: live traces, quality, spectrum, bands, blinks (eeg.enabled, muse_direct)
     GET  /api/eeg?since=<seq>&session=<n>&state=<k>   new samples since seq, and the
                        latest EEG state (null when it is still state k)

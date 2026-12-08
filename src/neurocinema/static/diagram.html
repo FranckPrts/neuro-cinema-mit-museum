@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Neurocinema states</title>
 <style>
-  /* The engine's state diagram, read-only, with the current state highlighted live.
+  /* The engine's state diagram, with the current state highlighted live. Clicking a
+     purple command tag sends that command, after a confirm step on the page.
      Box ids (state-<value>) follow neurocinema.engine.State: tests/test_statuspage.py
      fails when a state is added or removed and this drawing is not updated. */
   :root {
@@ -64,6 +65,26 @@
   #note { margin: 8px 0 0; font-weight: 600; color: var(--bad); }
   #note:empty { display: none; }
   #note.warn { color: var(--warn); }
+  /* Command tags are buttons: click (or Enter), then confirm in the box that opens. */
+  .td[data-cmd] { cursor: pointer; outline: none; }
+  .td[data-cmd]:hover rect, .td[data-cmd]:focus-visible rect, .td[data-cmd].asking rect { stroke-width: 2.5; }
+  .td[data-cmd]:focus-visible rect, .td[data-cmd].asking rect { stroke: var(--accent); }
+  #ask { position: absolute; z-index: 20; width: 300px; max-width: calc(100vw - 16px); padding: 12px;
+         background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: 12px;
+         box-shadow: 0 6px 24px rgba(0, 0, 0, .18); }
+  #ask[hidden] { display: none; }
+  #ask p { margin: 0 0 8px; }
+  #ask code { font: 12px ui-monospace, Menlo, monospace; color: var(--td); }
+  #ask .small { color: var(--quiet); font-size: 13px; }
+  #ask .row { display: flex; gap: 8px; }
+  #ask button { flex: 1; font: inherit; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line);
+                background: var(--card); color: var(--ink); cursor: pointer; }
+  #ask button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  #ask button:disabled { opacity: .45; cursor: default; }
+  #ask-result:empty { display: none; }
+  #ask-result { margin: 8px 0 0 !important; font-weight: 600; }
+  #ask-result.bad { color: var(--bad); }
+  #ask-result.ok { color: var(--ok); }
   /* Top bar shared with the status page (/): plain CSS and links, no script, no requests. */
   .topbar { position: sticky; top: 0; z-index: 10; background: var(--card); border-bottom: 1px solid var(--line); }
   .topbar nav { padding: 8px 16px; display: flex; align-items: center; gap: 4px 14px;
@@ -210,11 +231,21 @@
   <p id="line">Waiting for the engine…</p>
   <p id="note"></p>
 </main>
+<div id="ask" role="dialog" aria-labelledby="ask-title" hidden>
+  <p><b id="ask-title"></b> <code id="ask-osc"></code></p>
+  <p id="ask-what" class="small"></p>
+  <div class="row">
+    <button id="ask-send" class="primary">Send</button>
+    <button id="ask-cancel">Cancel</button>
+  </div>
+  <p id="ask-result"></p>
+</div>
 <script>
 "use strict";
-// Read-only: polls GET /api/engine (current state) and GET /api/osc (progress
-// values and the count of each incoming /cmd/* message, from TouchDesigner or a
-// status page button). Nothing on this page sends a command.
+// Polls GET /api/engine (current state) and GET /api/osc (progress values and
+// the count of each incoming /cmd/* message, from TouchDesigner or a status page
+// button). Clicking a command tag opens a confirm box; Send POSTs
+// /api/engine/<command>, the same as the status page's buttons.
 const EVERY_MS = 250;
 const FLASH_MS = 1500;
 const PROGRESS_STALE_S = 1.0;    // older than this: the engine stopped sending, show 0
@@ -333,6 +364,104 @@ function showLine(e) {
   lineEl.innerHTML = parts.join('<span class="sep">·</span>');
 }
 
+// Click to send: the same commands, names and "when" rules as the status page's buttons.
+const TRACKING = ["active", "resetting"];
+const COMMANDS = {
+  recalibrate: { title: "Calibrate now", what: "The visitor looks at the middle screen and keeps still for 2 s.",
+                 when: e => e.connected, whenNot: "Needs a connected headset." },
+  handover: { title: "Hand over", what: "Ends the visitor's session: the headset changes hands (In hands).",
+              when: e => TRACKING.includes(e.state), whenNot: "Only during a visit (Active or Resetting)." },
+  idle: { title: "Headset is on its stand", what: "Back to Idle (attract mode).",
+          when: e => e.connected && e.state !== "idle", whenNot: "Needs a connected headset that is not already Idle." },
+  reset: { title: "Re-centre", what: "The direction the visitor faces now becomes the middle screen.",
+           when: e => TRACKING.includes(e.state), whenNot: "Only during a visit (Active or Resetting)." },
+};
+const ASK_OPEN_MS = 10000;  // the box closes by itself if nobody answers
+const ask = document.getElementById("ask");
+const askSend = document.getElementById("ask-send");
+const askResult = document.getElementById("ask-result");
+let lastEngine = null;  // the latest /api/engine answer, null while the engine is not answering
+let asking = null;      // { cmd, tag, timer }
+
+function askAvailable() {
+  if (!asking) return;
+  const c = COMMANDS[asking.cmd];
+  const ok = lastEngine !== null && c.when(lastEngine);
+  if (!asking.sending) askSend.disabled = !ok;
+  document.getElementById("ask-what").textContent =
+    lastEngine === null ? "The engine is not responding." : ok ? c.what : c.whenNot;
+}
+
+function openAsk(tag) {
+  closeAsk();
+  const cmd = tag.dataset.cmd;
+  const c = COMMANDS[cmd];
+  if (!c) return;
+  asking = { cmd, tag, timer: setTimeout(closeAsk, ASK_OPEN_MS) };
+  tag.classList.add("asking");
+  document.getElementById("ask-title").textContent = c.title;
+  document.getElementById("ask-osc").textContent = "/cmd/" + cmd;
+  askResult.textContent = "";
+  askResult.className = "";
+  askAvailable();
+  ask.hidden = false;
+  const r = tag.getBoundingClientRect();
+  const left = Math.min(r.left + window.scrollX, window.scrollX + document.documentElement.clientWidth - ask.offsetWidth - 8);
+  ask.style.left = Math.max(8, left) + "px";
+  ask.style.top = (r.bottom + window.scrollY + 8) + "px";
+  (askSend.disabled ? document.getElementById("ask-cancel") : askSend).focus();
+}
+
+function closeAsk() {
+  if (!asking) return;
+  clearTimeout(asking.timer);
+  asking.tag.classList.remove("asking");
+  const tag = asking.tag;
+  asking = null;
+  ask.hidden = true;
+  if (ask.contains(document.activeElement)) tag.focus();
+}
+
+async function sendAsk() {
+  if (!asking || askSend.disabled) return;
+  const a = asking;
+  a.sending = true;
+  askSend.disabled = true;
+  clearTimeout(a.timer);
+  try {
+    const res = await fetch("/api/engine/" + a.cmd, { method: "POST", headers: { "Content-Type": "application/json" },
+                                                       body: "{}" });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "HTTP " + res.status);
+    if (asking !== a) return;
+    askResult.className = "ok";
+    askResult.textContent = "Sent.";
+    a.timer = setTimeout(closeAsk, 900);
+  } catch (err) {
+    if (asking !== a) return;
+    a.sending = false;
+    askResult.className = "bad";
+    askResult.textContent = "Not sent: " + err.message;
+    askAvailable();
+    a.timer = setTimeout(closeAsk, ASK_OPEN_MS);
+  }
+}
+
+svg.querySelectorAll(".td[data-cmd]").forEach(tag => {
+  const c = COMMANDS[tag.dataset.cmd];
+  if (!c) return;
+  tag.setAttribute("role", "button");
+  tag.setAttribute("tabindex", "0");
+  tag.setAttribute("aria-label", `${c.title} (/cmd/${tag.dataset.cmd}): asks before sending`);
+  tag.addEventListener("click", ev => { ev.stopPropagation(); openAsk(tag); });
+  tag.addEventListener("keydown", ev => {
+    if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); openAsk(tag); }
+  });
+});
+askSend.addEventListener("click", sendAsk);
+document.getElementById("ask-cancel").addEventListener("click", closeAsk);
+document.addEventListener("keydown", ev => { if (ev.key === "Escape") closeAsk(); });
+document.addEventListener("click", ev => { if (asking && !ask.contains(ev.target)) closeAsk(); });
+
 let oscOk = true;
 async function tick() {
   try {
@@ -340,6 +469,8 @@ async function tick() {
     let progress = {};
     oscOk = osc.status === "fulfilled";
     if (oscOk) progress = readOsc(osc.value);
+    lastEngine = eng.status === "fulfilled" && eng.value.state ? eng.value : null;
+    askAvailable();
     if (eng.status !== "fulfilled") {
       showState(null);
       showProgress({}, null);

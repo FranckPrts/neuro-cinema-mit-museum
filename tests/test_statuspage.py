@@ -245,6 +245,24 @@ def test_diagram_has_a_box_for_every_engine_state():
         assert f'data-cmd="{name}"' in html
 
 
+def test_diagram_command_tags_send_page_commands_after_a_page_confirm():
+    """Each clickable tag is a command the status page accepts, and the page asks
+    in its own box (no browser confirm() dialog) before it POSTs."""
+    import re
+    from importlib.resources import files
+
+    from neurocinema.app import PAGE_COMMANDS
+
+    html = files("neurocinema").joinpath("static", "diagram.html").read_text()
+    tags = set(re.findall(r'data-cmd="([a-z_]+)"', html))
+    assert tags and tags <= set(PAGE_COMMANDS)
+    script = html[html.index("<script>"):]
+    for name in tags:
+        assert re.search(rf"\b{name}: \{{ title:", script), name  # a confirm text for each tag
+    assert '"/api/engine/" + a.cmd' in script and 'id="ask-send"' in html
+    assert "confirm(" not in script and "alert(" not in script
+
+
 def _post_code(url, body):
     req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
     try:

@@ -303,7 +303,9 @@ SD).
 
 **State diagram**: http://127.0.0.1:8081/diagram draws the engine's states with
 the current one highlighted, the progress tags filling and command tags flashing
-as TouchDesigner (or a status page button) sends them. Read-only.
+as TouchDesigner (or a status page button) sends them. Clicking a purple command
+tag sends that command, after a confirm in a box on the page (the same as the
+status page's buttons).
 
 ## Staff alerts (ntfy)
 

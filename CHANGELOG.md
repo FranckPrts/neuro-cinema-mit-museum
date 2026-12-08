@@ -6,6 +6,14 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.15.1] - 2026-12-08
+### Added
+- `/diagram`: the purple command tags (recalibrate, handover, idle, reset) can
+  be clicked. A box on the page names the command and what it does, and sends
+  it only on Send (Cancel, Escape or a click elsewhere closes it; it closes by
+  itself after 10 s). Same commands and the same "when" rules as the status
+  page's buttons (Send is greyed out with the reason otherwise).
+
 ## [0.15.0] - 2026-12-08
 ### Removed
 - The `muse` headset source: `muselsl stream` run and restarted by the engine,
