@@ -80,7 +80,8 @@
   .card a { color: var(--color-paper); text-decoration: underline; text-decoration-color: var(--color-dim);
     text-underline-offset: 3px; }
   .card a:hover { text-decoration-color: var(--color-paper); }
-  .card a.pagebtn { text-decoration: none; background: var(--color-surface-hover); border-radius: 4px; padding: 0 6px; margin-right: 4px; }
+  .card a.pagebtn { text-decoration: none; background: var(--color-surface-hover); border-radius: 4px; padding: 0 6px; white-space: nowrap; }
+  #pagelinks .links { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
   .card select { font: inherit; color: var(--color-paper); background: var(--color-surface-hover);
     border: 0; border-radius: 4px; padding: 1px 4px; max-width: 170px; }
   .card .row button { font: inherit; color: var(--color-dim); background: none; border: 0; padding: 0 0 0 6px; cursor: pointer; }
@@ -134,7 +135,7 @@
       <div class="row"><span class="k">engine</span><span id="link" class="bad">waiting for OSC</span></div>
       <div class="row"><span class="k">phase</span><span id="phase">-</span></div>
       <div class="row"><span class="k">version</span><span id="version" title="viewer version; the engine's arrives with its engine_started event">-</span></div>
-      <div class="row" id="pagelinks" hidden><span class="k">engine pages</span><span><a id="link-status" class="pagebtn" target="_blank" rel="noopener" title="the engine's status page (staff)">status ↗</a> <a id="link-eeg" target="_blank" rel="noopener">eeg</a> · <a id="link-osc" target="_blank" rel="noopener" title="every OSC stream in and out">osc</a></span></div>
+      <div class="row" id="pagelinks" hidden><span class="k">engine pages</span><span class="links"><a id="link-status" class="pagebtn" target="_blank" rel="noopener" title="the engine's status page (staff)">status ↗</a><a id="link-osc" class="pagebtn" target="_blank" rel="noopener" title="every OSC address in and out, with its last value">osc ↗</a><a id="link-eeg" class="pagebtn" target="_blank" rel="noopener" title="live traces, signal quality, spectrum and blinks">eeg ↗</a><a id="link-diagram" class="pagebtn" target="_blank" rel="noopener" title="the engine's state diagram, current state highlighted">diagram ↗</a></span></div>
     </div>
   </section>
   <section class="card" id="card-headset">
@@ -296,6 +297,7 @@ for (const card of document.querySelectorAll(".card")) {
     document.getElementById("link-status").href = `${base}/`;
     document.getElementById("link-eeg").href = `${base}/eeg`;
     document.getElementById("link-osc").href = `${base}/osc`;
+    document.getElementById("link-diagram").href = `${base}/diagram`;
     document.getElementById("pagelinks").hidden = false;
   }
 }

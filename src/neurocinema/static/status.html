@@ -98,10 +98,12 @@
   #headsets, #e-facts, #unknown, .topbar { overflow-anchor: none; }
   /* Sticky top bar: plain CSS, no blur or animation, updated by the existing 1 s refresh only. */
   .topbar { position: sticky; top: 0; z-index: 10; background: var(--card); border-bottom: 1px solid var(--line); }
-  .topbar nav { max-width: 760px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 4px 14px;
+  .topbar nav { max-width: 860px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 4px 14px;
                 white-space: nowrap; overflow-x: auto; font-size: 15px; }
-  .topbar .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; min-width: 0; flex: 0 1 auto; }
-  .topbar #tb-head { font-weight: 400; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; }
+  /* The brand keeps its width; the headline beside it is cut short, and the bar scrolls sideways when it is too narrow. */
+  .topbar .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; flex: none; }
+  .topbar #tb-head { font-weight: 400; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+  @media (max-width: 1100px) { .topbar #tb-head { display: none; } }
   .topbar .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); flex: none; }
   .topbar .dot.ok { background: var(--ok); }
   .topbar .dot.swap_soon { background: var(--warn); }
@@ -146,6 +148,7 @@
        title="New tab: live traces, signal quality, spectrum and blinks">EEG ↗</a>
     <a href="/diagram" target="_blank" rel="noopener" class="tab"
        title="New tab: the engine's state diagram, current state highlighted">Diagram ↗</a>
+    <a href="http://127.0.0.1:8080/" target="_blank" rel="noopener" class="tab" title="New tab: the 3D viewer (nc-viewer, port 8080). Opens on the engine computer only">Viewer ↗</a>
   </nav>
 </header>
 <main id="top">

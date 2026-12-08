@@ -6,6 +6,19 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.17.4] - 2026-12-08
+### Added
+- Page shortcuts everywhere: the top bar of the status (`/`), `/osc`, `/eeg`
+  and `/diagram` pages gets a "Viewer ↗" tab (the 3D viewer,
+  `http://127.0.0.1:8080`, so it opens on the engine computer only). The
+  viewer's "engine pages" row gets `diagram ↗`, and all four of its links are
+  buttons now. (The 0.17.2 entry listed this by mistake; the code is in this
+  version.)
+### Changed
+- Status page top bar: wider (860 px) for the extra tab. The headline next to
+  "Neurocinema" is hidden below 1100 px, since the banner repeats it. The name
+  no longer gets squeezed under the version.
+
 ## [0.17.3] - 2026-12-08
 ### Changed
 - The engine now notices a put-down: `interaction.idle_floor_factor` 1.6 -> 2.0
@@ -64,15 +77,6 @@ afterwards, from the git history.
   reads the stand noise floor from a copy of `run/stand-noise.json`, looked
   up by Bluetooth name, so `/nc/worn` goes back to 0 on the stand as it does
   in nc-engine. First run on headset E (S01, 2026-12-08).
-- Page shortcuts everywhere: the top bar of the status (`/`), `/osc`, `/eeg`
-  and `/diagram` pages gets a "Viewer ↗" tab (the 3D viewer,
-  `http://127.0.0.1:8080`, so it opens on the engine computer only). The
-  viewer's "engine pages" row gets `diagram ↗`, and all four of its links are
-  buttons now.
-### Changed
-- Status page top bar: wider (860 px) for the extra tab. The headline next to
-  "Neurocinema" is hidden below 1100 px, since the banner repeats it. The name
-  no longer gets squeezed under the version.
 
 ## [0.17.1] - 2026-12-08
 ### Added
