@@ -253,9 +253,10 @@ and shows on the OSC monitor under that address (the page names it on hover):
   uncalibrated, until the next calibration.
 - **Headset is on its stand**: the engine goes idle. It notices by itself when
   the headset is as quiet as a stand for 10 s: gyro standard deviation over
-  2 s below 1.6x that headset's own noise on the stand (learned while idle,
-  10 s minimum; headsets differ several-fold, about 0.08 to 0.3 °/s, and a
-  head stays above 2x). Each headset's stand noise is saved in
+  2 s below 2x that headset's own noise on the stand (learned while idle,
+  10 s minimum; headsets differ several-fold, about 0.08 to 0.3 °/s, and the
+  same headset's stand noise can double from one put-down to the next; the
+  line never goes above 0.45 °/s, below a still head). Each headset's stand noise is saved in
   `run/stand-noise.json` (by Bluetooth name) and reused after a restart, so a
   headset only needs to sit idle on its stand for 10 s once; it is relearned
   each time it idles there. Until then a session does not end by itself: use
@@ -589,10 +590,15 @@ from hands in `in_hands`, and never end a session.
 address streams whatever `/nc/worn` says**, and receivers gate on it:
 
 - **The raw signal, bands, head average and blinks are only meaningful while
-  `/nc/worn` is 1** (or 2 with `/nc/eeg/quality` ok or good). On the stand
-  (0) they are noise, and **the per-electrode bands look like real data**
-  (relative values that sum to 1): gate on `/nc/worn` and `/nc/eeg/quality`.
-  The head average is usually -1 on the stand (no electrode ok or good).
+  `/nc/worn` is 1: gate on `/nc/worn` alone.** `/nc/eeg/quality` cannot tell
+  a stand from a head: on the stand an electrode can read ok or even good
+  (bench stand check, measured on headset E, 2026-12-08). On the stand (0) they are noise,
+  and **the per-electrode bands look like real data** (relative values that
+  sum to 1). The head average is often not -1 there either (-1 only about
+  40% of the time).
+- **`/nc/heart`**: bpm -1 = unknown. Off a head it stayed -1 (no false bpm
+  in the stand check), but it is also -1 about half the time on a head: a
+  bpm of 0 or more means a head, -1 means nothing either way.
 - **When `/nc/worn` goes to -1** (no data), no samples arrive, so the signal
   sends **0.0 once** per address, rather than leaving TouchDesigner frozen on
   the last real value; then the signal has nothing to send, and the bands and
@@ -856,12 +862,12 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 | `/nc/engineHeartbeat` | uptime_s (float) | 1 Hz, always. No heartbeat for ~3 s means the engine is down. The engine's, not the wearer's heart rate (that is `/nc/heart`); was `/nc/heartbeat` before v0.13.0. |
 | `/nc/status` | connected (0/1), packet_age_ms (int, -1 = never), rate_hz (float), motion_dps (float, -1 = unknown) | 2 Hz |
 | `/nc/headset` | label (string, `""` = none), battery_percent (float, -1 = unknown), minutes_left (float, -1 = unknown), phase (`no_headset` `connecting` `confirming` `active` `reconnecting`), alert (`ok` `swap_soon` `offline`) | 2 Hz, `muse_direct` only |
-| `/nc/heart` | bpm (float, -1 = unknown), quality (0..1, of the last estimate), age_s (float, seconds since bpm was measured, -1 = unknown), moving (int, 1 = head moving, estimates paused) | 2 Hz, `muse_direct` with `heart_rate.enabled`, whatever `/nc/worn` says; `/nc/worn` → -1: `-1 0 -1 0` from then on (pulse history cleared). With `osc.mute_when_not_worn`: while `/nc/worn` is 0 or -1, `-1 0 -1 0` once, then nothing ([not worn](#not-worn-nc-worn)) |
+| `/nc/heart` | bpm (float, -1 = unknown), quality (0..1, of the last estimate), age_s (float, seconds since bpm was measured, -1 = unknown), moving (int, 1 = head moving, estimates paused) | 2 Hz, `muse_direct` with `heart_rate.enabled`, whatever `/nc/worn` says; `/nc/worn` → -1: `-1 0 -1 0` from then on (pulse history cleared). Off a head bpm stays -1 (no false bpm measured), but it is also -1 about half the time on a head. With `osc.mute_when_not_worn`: while `/nc/worn` is 0 or -1, `-1 0 -1 0` once, then nothing ([not worn](#not-worn-nc-worn)) |
 | `/nc/eeg/tp9` `/nc/eeg/af7` `/nc/eeg/af8` `/nc/eeg/tp10` (`/nc/eeg/aux` with `eeg.aux`) | µV (float), band-passed 1–45 Hz unless `eeg.raw_filter = "none"` | 64 Hz each (`eeg.raw_decimate` = 4; 2 or 1: 128 or 256 Hz), in bursts at the loop rate, while a headset is in use; on the stand (`/nc/worn` 0) it is noise: gate on `/nc/worn`; when `/nc/worn` goes to -1: 0.0 once, then nothing (a flat line in TouchDesigner). With `osc.mute_when_not_worn`: while `/nc/worn` is 0 or -1, 0.0 once, then nothing ([not worn](#not-worn-nc-worn)). `muse_direct` with `eeg.enabled` and `eeg.send_raw`. See [EEG](#eeg-layer-c). |
 | `/nc/eeg/quality` | tp9, af7, af8, tp10 (int each): 0 off, 1 bad, 2 ok, 3 good; all -1 = no headset; one -1 = switched off on /eeg | 4 Hz (`eeg.update_hz`), also while not worn |
-| `/nc/eeg/bands/<electrode>` (tp9, af7, af8, tp10) | delta, theta, alpha, beta, gamma (float 0..1, relative; -1 = unknown) | 4 Hz; on the stand they look like real data (sum to 1): gate on `/nc/worn` and `/nc/eeg/quality`. With `osc.mute_when_not_worn`: while `/nc/worn` is 0 or -1, -1 once, then nothing ([not worn](#not-worn-nc-worn)) |
-| `/nc/eeg/bands/<electrode>/db` | the same five, absolute power in dB (10·log10 µV²; -1 = unknown) | 4 Hz; on the stand: noise, gate on `/nc/worn` and `/nc/eeg/quality`. With `osc.mute_when_not_worn`: while `/nc/worn` is 0 or -1, -1 once, then nothing ([not worn](#not-worn-nc-worn)) |
-| `/nc/eeg/bands` | the five relative powers, head average over the ok and good electrodes (-1 = unknown, or no electrode ok or good) | 4 Hz; usually -1 on the stand. With `osc.mute_when_not_worn`: while `/nc/worn` is 0 or -1, -1 once, then nothing ([not worn](#not-worn-nc-worn)) |
+| `/nc/eeg/bands/<electrode>` (tp9, af7, af8, tp10) | delta, theta, alpha, beta, gamma (float 0..1, relative; -1 = unknown) | 4 Hz; on the stand they look like real data (sum to 1): gate on `/nc/worn` (not on `/nc/eeg/quality`, which reads ok or good on the stand too). With `osc.mute_when_not_worn`: while `/nc/worn` is 0 or -1, -1 once, then nothing ([not worn](#not-worn-nc-worn)) |
+| `/nc/eeg/bands/<electrode>/db` | the same five, absolute power in dB (10·log10 µV²; -1 = unknown) | 4 Hz; on the stand: noise, gate on `/nc/worn` (not on `/nc/eeg/quality`). With `osc.mute_when_not_worn`: while `/nc/worn` is 0 or -1, -1 once, then nothing ([not worn](#not-worn-nc-worn)) |
+| `/nc/eeg/bands` | the five relative powers, head average over the ok and good electrodes (-1 = unknown, or no electrode ok or good) | 4 Hz; often not -1 on the stand (stand noise, -1 only about 40% of the time): gate on `/nc/worn`. With `osc.mute_when_not_worn`: while `/nc/worn` is 0 or -1, -1 once, then nothing ([not worn](#not-worn-nc-worn)) |
 | `/nc/eeg/delta` `/nc/eeg/theta` `/nc/eeg/alpha` `/nc/eeg/beta` `/nc/eeg/gamma` | the head average again, one value per address (one CHOP channel per band) | 4 Hz; as `/nc/eeg/bands`. Delta and gamma mostly carry eye and muscle activity on a Muse. |
 | `/nc/eeg/blink` | amplitude_uv (float, raw peak-to-peak) | once per detected blink, `eeg.blink.enabled`; only meaningful while `/nc/worn` is 1 (handling can fake one); none while muted (`osc.mute_when_not_worn`) |
 | `/nc/eeg/status` | streaming (0/1), rate_hz (float, samples per second per electrode), packet_age_ms (int, -1 = never), good_count (int, electrodes ok or good), moving (0/1, head turning faster than `eeg.motion_dps`), label (string, `""` = none) | 2 Hz, also while not worn |
@@ -893,7 +899,7 @@ split (`.0` top, `.1` bottom): `"1"`, `"2.1"`. `"-1"` = none.
 | `/nc/progress/putdown` | 0.0 to 1.0 | 30 Hz, always: as still as the stand for `idle_still_s` → `idle`, from `active` or `in_hands` (drops to 0 when the headset moves) |
 | `/nc/phase` | `choosing` / `watching` | on change, and every second. Only gates the camera relay's selections now |
 | `/nc/auto_calibrate` | 0 = calibration waits for `/nc/cmd/recalibrate` (TouchDesigner), 1 = calibrates by itself on pickup | on change, and every second |
-| `/nc/worn` | worn (int: `-1` no data, `0` on its stand, `1` on a head, `2` in hands), reason (string) | on change, every second, and on `/cmd/snapshot`. While 0 or -1 the EEG signal sends 0.0 once and the bands and `/nc/heart` -1 once, then they stop: the flat line means "not worn". See [Not worn](#not-worn-nc-worn) |
+| `/nc/worn` | worn (int: `-1` no data, `0` on its stand, `1` on a head, `2` in hands), reason (string) | on change, every second, and on `/cmd/snapshot`. EEG and `/nc/heart` stream whatever it says (since v0.17.0): gate on 1 alone. When it goes to -1 the EEG signal sends 0.0 once. With `osc.mute_when_not_worn`: while 0 or -1, 0.0 / -1 once, then nothing. See [Not worn](#not-worn-nc-worn) |
 | `/nc/event` | name [args] | `engine_started <version>` (version string e.g. `0.12.3`, since 0.12.3; older engines send no arg), `engine_stopped`, `calibrated`, `calibration_slow`, `reset`, `setup <name>` (`nod`, `shake`, `selected`, `nod_ignored` were removed in 0.16.0) |
 | `/nc/calib/imu` | backend, bias_source (`idle` `worn` `vqf` `none`), bias_dps (float), since_s (float, -1 = not calibrated), yaw_corrected_deg (float: yaw zeroed by `/cmd/reset` since calibration; large = drift), clipped (int: gyro samples at full scale since calibration) | on calibration, `/cmd/snapshot`, and every 5 s |
 | `/nc/calib/room` | from_room (0/1), room_hash (string), left, middle, right screen centre yaws, then column bounds lo, left\|middle, middle\|right, hi (degrees) | same |
@@ -979,7 +985,7 @@ always belongs to a wall.
 | Headset drops out / out of range | no samples for `headsets.stale_after_s` (2 s) → `disconnected`, `/nc/headset` phase `reconnecting` → the same headset is retried every `headsets.reconnect_interval_s` (5 s) → on return mid-session, `in_hands` until TouchDesigner recalibrates |
 | No headset in use for 60 s | status page and `/nc/headset` alert `offline` (staff notification if `[notify]` is on) |
 | Engine crashes | the Bluetooth link closes with the process; on restart the engine reconnects to the registry's headsets |
-| Headset taken off | as quiet as on its stand (gyro std < 1.6x its stand noise) for 10 s → `idle`; picking it up → `in_hands` |
+| Headset taken off | as quiet as on its stand (gyro std < 2x its stand noise, at most 0.45 °/s) for 10 s → `idle`; picking it up → `in_hands` |
 | Headset knocked or straightened on its stand | → `in_hands`, then back to `idle` after 10 s as quiet as the stand. Calibrating on pickup: the calibration settles as quiet as the stand → rejected, back to `idle`, so the stand pose is never taken for "straight ahead" (needs the stand noise, saved per headset) |
 
 Restarting the engine itself after a crash, starting at login and nightly

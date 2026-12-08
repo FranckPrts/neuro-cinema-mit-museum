@@ -6,6 +6,41 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.17.3] - 2026-12-08
+### Changed
+- The engine now notices a put-down: `interaction.idle_floor_factor` 1.6 -> 2.0
+  in `config/installation.toml`. In the S01 stand check, gyro spread after the
+  put-down settled at 0.20-0.27 deg/s, just above the 1.6x line (0.21 deg/s,
+  from a stand floor relearned at 0.13). The engine stayed `active` and
+  `/nc/worn` stayed 1 with the headset on its stand. Replaying S01
+  (`bench/eeg/recordings/S01_20261208-151320`) at several factors:
+  - 1.6: `/nc/worn` never goes back to 0 after the put-down;
+  - 2.0: line 0.28 deg/s, `/nc/worn` 0 from 25.4 s after the put-down
+    (about 15 s of handling, then `idle_still_s`);
+  - 2.5: line 0.36 deg/s, 24.6 s.
+
+  At all three, the stand phase reads `/nc/worn` 0 for about 90%, and the head
+  stays `active`. Remaining risk: with a high saved floor (0.259 deg/s seen on
+  this headset), 2.0 reaches the 0.45 deg/s cap, near the stillest head seen
+  (0.39). Watch for a still visitor dropping to `idle`.
+- Docs: what to gate on, from the first stand check on a real headset
+  (`bench/eeg`, session S01, headset E, 2026-12-08). Gate the EEG and heart
+  rate on `/nc/worn` = 1 alone. `/nc/eeg/quality` cannot tell a stand from a
+  head: on the stand AF8 read ok half the time, and after the put-down AF7
+  read good (6.7 uV, quieter than on the head). The head average was -1 only
+  about 40% of the time on the stand, not "usually". `/nc/heart` sent no
+  bpm off a head, but was -1 about half the time on the head too. README
+  ("Not worn", OSC reference) and the "Engine | OSC io" sheet (osc-contract
+  tab, cells C9, D20, D25-D28) updated, with the local copies in `docs/`.
+### OSC / config
+- `interaction.idle_floor_factor` 1.6 -> 2.0, the default and in
+  `config/installation.toml`. A
+  headset put back on its stand now goes `idle` (`/nc/worn` 0) about 25 s
+  later, where before it could stay `active` (`/nc/worn` 1).
+- No address, argument or value changes. Receivers: stop treating
+  `/nc/eeg/quality` ok or good as "worn", and don't expect the head average
+  to be -1 on the stand. Gate on `/nc/worn` = 1.
+
 ## [0.17.2] - 2026-12-08
 ### Fixed
 - IMU bench replay (`bench/imu/replay.py`): the engine never calibrated, so
