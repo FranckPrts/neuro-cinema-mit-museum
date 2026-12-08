@@ -12,7 +12,8 @@
     GET  /api/engine   the engine's state, calibration and "put down" numbers (JSON)
     POST /api/engine/<command>  {"args": [...]} (optional): the engine command
                        /cmd/<command> args, exactly as TouchDesigner would send it:
-         recalibrate     calibrate now (visitor looks at the middle screen)
+         recalibrate     calibrate now (visitor looks at the middle screen); from
+                         active this ends the visitor's session
          handover        end the visitor's session: the headset changes hands (in_hands)
          idle            the headset is off (on its stand)
          reset           re-centre yaw (visitor faces the middle)

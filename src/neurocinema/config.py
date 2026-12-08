@@ -247,8 +247,8 @@ class NotifyConfig:
 class ImuConfig:
     # Orientation backend: "vqf" (https://vqf.readthedocs.io) or
     # "complementary" (the filter below, the default until 2026-11-10). VQF
-    # only replaces how "up" and the gyro bias are estimated; yaw, gestures
-    # and targets are shared.
+    # only replaces how "up" and the gyro bias are estimated; yaw and
+    # targets are shared.
     backend: str = "vqf"
     # Sensor axis pointing out of the forehead. Verify on the real headset.
     forward_axis: str = "x"
@@ -363,47 +363,9 @@ class TargetsConfig:
 
 
 @dataclass
-class OscillationConfig:
-    """A nod or shake: alternating lobes of angular velocity on one axis."""
-
-    enter_dps: float = 30.0
-    exit_dps: float = 12.0
-    peak_dps: float = 60.0
-    min_lobes: int = 2
-    max_gap_s: float = 0.35
-    max_lobe_s: float = 0.6
-    # Primary-axis motion must exceed the other axis by this factor.
-    dominance: float = 1.5
-    cooldown_s: float = 0.8
-    # Direction the first lobe must have: -1 negative, 1 positive, 0 either.
-    first_sign: int = 0
-
-
-@dataclass
-class GesturesConfig:
-    # A "yes" nod starts downwards; this also keeps a quick upward glance
-    # followed by a dip from being read as a nod.
-    nod: OscillationConfig = field(default_factory=lambda: OscillationConfig(
-        enter_dps=30.0, exit_dps=12.0, peak_dps=55.0, min_lobes=2, first_sign=-1,
-    ))
-    shake: OscillationConfig = field(default_factory=lambda: OscillationConfig(
-        enter_dps=35.0, exit_dps=15.0, peak_dps=70.0, min_lobes=3,
-    ))
-
-
-@dataclass
 class InteractionConfig:
-    # A nod only selects after looking at the target this long (also the
-    # time for /dwell to reach 1.0).
+    # /progress/dwell reaches 1.0 after facing the target this long.
     min_dwell_s: float = 0.4
-    # After a nod selects, further nods are ignored (/event nod_ignored
-    # cooldown) and the target is held for this long, so a double nod selects once.
-    nod_cooldown_s: float = 2.0
-    # On selection, pull yaw this fraction of the way to the screen centre.
-    reanchor_gain: float = 0.5
-    # After a shake: wait for stillness this long (or the timeout), then zero yaw.
-    reset_settle_s: float = 0.3
-    reset_timeout_s: float = 3.0
     # IDLE (headset not worn, interaction over): as quiet as a stand for
     # `idle_still_s`. Optionally also when tilted more than `idle_tilt_deg`
     # from the calibration pose for `idle_tilt_s` (0 = off, the default: a
@@ -479,7 +441,6 @@ class Config:
     imu: ImuConfig = field(default_factory=ImuConfig)
     calibration: CalibrationConfig = field(default_factory=CalibrationConfig)
     targets: TargetsConfig = field(default_factory=TargetsConfig)
-    gestures: GesturesConfig = field(default_factory=GesturesConfig)
     interaction: InteractionConfig = field(default_factory=InteractionConfig)
     osc: OscConfig = field(default_factory=OscConfig)
     camera: CameraConfig = field(default_factory=CameraConfig)
@@ -557,18 +518,10 @@ class Config:
                               f"got {self.targets.areas!r}")
         if self.interaction.start_phase not in ("choosing", "watching"):
             raise ConfigError("interaction.start_phase must be 'choosing' or 'watching'")
-        if self.interaction.nod_cooldown_s < 0:
-            raise ConfigError("interaction.nod_cooldown_s must not be negative")
+        if self.interaction.min_dwell_s <= 0:
+            raise ConfigError("interaction.min_dwell_s must be positive")
         for dest in self.osc.destinations:
             parse_host_port(dest)
-        for name in ("nod", "shake"):
-            g: OscillationConfig = getattr(self.gestures, name)
-            if not g.exit_dps < g.enter_dps <= g.peak_dps:
-                raise ConfigError(f"gestures.{name}: expected exit_dps < enter_dps <= peak_dps")
-            if g.min_lobes < 2:
-                raise ConfigError(f"gestures.{name}.min_lobes must be at least 2")
-            if g.first_sign not in (-1, 0, 1):
-                raise ConfigError(f"gestures.{name}.first_sign must be -1, 0 or 1")
         if self.camera.enabled and self.camera.listen_port in (
                 self.osc.listen_port, *(parse_host_port(d)[1] for d in self.osc.destinations)):
             raise ConfigError(f"camera.listen_port {self.camera.listen_port} is already used by [osc]")
@@ -627,8 +580,17 @@ def _coerce(current: Any, value: Any, name: str) -> Any:
 _REMOVED_KEYS = {
     "muse": "the [muse] section belonged to the muselsl + LSL source, which was removed; "
             "headsets are set in [headsets] registry (source.kind = 'muse_direct')",
-    "interaction.selected_hold_s": "the selected state is gone (a selection is an event now); "
-                                   "use interaction.nod_cooldown_s",
+    "interaction.selected_hold_s": "the selected state is gone, and since 0.16.0 the engine "
+                                   "does not select at all (TouchDesigner does)",
+    "gestures": "nod and shake were removed in 0.16.0: the engine does not select (TouchDesigner "
+                "does, from /state/target and /progress/dwell); /cmd/reset zeroes yaw",
+    "interaction.nod_cooldown_s": "nods were removed in 0.16.0 (the engine does not select)",
+    "interaction.reanchor_gain": "selections were removed in 0.16.0, and with them the yaw pull "
+                                 "towards the selected screen",
+    "interaction.reset_settle_s": "the resetting state (after a shake) was removed in 0.16.0; "
+                                  "/cmd/reset zeroes yaw at once",
+    "interaction.reset_timeout_s": "the resetting state (after a shake) was removed in 0.16.0; "
+                                   "/cmd/reset zeroes yaw at once",
 }
 
 

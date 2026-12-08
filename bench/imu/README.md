@@ -72,21 +72,18 @@ python bench/imu/replay.py REC --variant complementary --variant vqf:vqf_tau_acc
 python bench/imu/replay.py bench/imu/recordings/P0* --report docs/imu-backend-results.md
 ```
 
-Each variant runs the whole engine (fusion, gestures, targets, state machine,
-re-anchoring) on the recording. The default variants are `baseline` (no idle
+Each variant runs the whole engine (fusion, targets, state machine) on the
+recording. Since 0.16.0 the engine has no gestures: the protocol's nod and
+shake prompts replay as plain head movement, and only aim is scored. The default variants are `baseline` (no idle
 bias, as before), `complementary` (the default until 2026-11-10; `vqf` since), `vqf` and `vqf-stillness`.
 The table shows:
 
 - `calib s`, `bias`: time from "put on" to calibration, and where the bias came
   from (`worn` 2 s mean, `idle` stand mean, `vqf`);
 - `yaw_med`, `yaw_p95`, `pitch_med`, `pitch_p95`: absolute error at the
-  "targets" prompts in degrees, measured 2.5–4.5 s after each prompt, before
-  any re-anchoring;
+  "targets" prompts in degrees, measured 2.5–4.5 s after each prompt;
 - `target`: share of those prompts where the engine's target was the one asked for;
-- `check_yaw`: yaw error facing the middle after a minute of free looking;
-- `nods`, `sel_ok`, `sel_wrong`, `shakes`: gestures detected when asked for, and
-  selections that landed on the right or wrong target;
-- `false n/s`: nods and shakes when none were asked for.
+- `check_yaw`: yaw error facing the middle after a minute of free looking.
 
 It first prints, per session, the sample rates, duplicate timestamps and gaps,
 and the gyro mean on the stand (the raw gyro bias). If any bias component is
@@ -103,8 +100,8 @@ reading the numbers as accuracy.
 tables (all sessions and per session), a per-session comparison of `vqf`
 against `complementary`, and each session's checks. It applies the plan's
 rule: switch the default to `vqf` only if it improves target accuracy (more
-prompts on target, no more wrong selections) without more gesture errors
-(missed plus false nods and shakes). The improvement must also be clear: on the
+prompts on target; the plan's "no more gesture errors" no longer applies since
+0.16.0). The improvement must also be clear: on the
 prompts where only one of the two was on target, VQF must win an exact sign
 test at p < 0.05, which takes about 6 prompts won and none lost, or 8 won to
 1 lost. With fewer, the note says to keep `complementary` and record more
@@ -115,8 +112,9 @@ committing it.
 
 The Muse gyro reads at most ±245 °/s per axis; faster motion reads as exactly
 245, and the yaw loses the rest. Replay lists, per session, how many gyro
-samples were at full scale and in which phase. In a shake it does not matter,
-because the shake resets yaw. In fast turns it does: in simulation, turns at
+samples were at full scale and in which phase. The yaw keeps that error until
+`/nc/cmd/reset` or the next calibration (before 0.16.0 a shake reset it). In
+fast turns it matters: in simulation, turns at
 up to 400 °/s raise the yaw error at prompts from 0.7° to 5° (median) and from
 1.6° to 16° (95th percentile), the same for both backends. `nc-engine` logs one
 line per burst ("gyro at full scale…").

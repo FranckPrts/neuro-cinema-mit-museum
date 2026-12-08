@@ -38,7 +38,7 @@ hold_s = 15.0                 # keep the last good estimate this long, then repo
 [eeg]
 # Only used with source.kind = "muse_direct". Muse 2 EEG on /nc/eeg/* while a headset is in use,
 # and the /eeg staff page. One set for every headset (all Muse 2): never per headset.
-# If the extra Bluetooth load hurts the IMU (gestures), set enabled = false.
+# If the extra Bluetooth load hurts the IMU (head tracking), set enabled = false.
 enabled = true                # subscribe to TP9, AF7, AF8, TP10 (256 Hz) for the whole connection
 aux = false                   # also send the right AUX input on /nc/eeg/aux
 send_raw = true               # each electrode's signal on /nc/eeg/tp9 ... (at 256 / raw_decimate Hz); false = none
@@ -181,34 +181,8 @@ max_pitch_deg = 40.0          # further above/below split_pitch_deg = no target
 setup = ""                    # `nc-engine --setup <name>` overrides it for one run
 setups_file = "config/selection_setups.toml"  # relative: current folder, then the repo root
 
-[gestures.nod]
-enter_dps = 30.0
-exit_dps = 12.0
-peak_dps = 55.0               # lower = softer nods count (and more false positives)
-min_lobes = 2
-max_gap_s = 0.35
-max_lobe_s = 0.6
-dominance = 1.5
-cooldown_s = 0.8
-first_sign = -1               # a nod starts downwards
-
-[gestures.shake]
-enter_dps = 35.0
-exit_dps = 15.0
-peak_dps = 70.0
-min_lobes = 3
-max_gap_s = 0.35
-max_lobe_s = 0.6
-dominance = 1.5
-cooldown_s = 0.8
-first_sign = 0
-
 [interaction]
-min_dwell_s = 0.4             # look at a target this long before a nod selects it
-nod_cooldown_s = 2.0          # after a selection, ignore nods and hold the target this long (a double nod selects once)
-reanchor_gain = 0.5           # on selection, pull yaw halfway to the screen centre
-reset_settle_s = 0.3
-reset_timeout_s = 3.0
+min_dwell_s = 0.4             # /nc/progress/dwell reaches 1 after facing a target this long
 idle_still_s = 10.0           # "not worn" (interaction over): as quiet as a stand for this long...
 idle_floor_factor = 1.6       # ...meaning gyro std over 2 s below this x the headset's own stand noise (status page)...
 idle_floor_min_s = 10.0       # ...learned while idle and still on the stand for at least this long...

@@ -1,4 +1,4 @@
-"""`nc-engine`: run the head-gesture engine."""
+"""`nc-engine`: run the head-tracking engine."""
 
 from __future__ import annotations
 

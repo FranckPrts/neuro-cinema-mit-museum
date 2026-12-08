@@ -19,11 +19,11 @@ def test_later_files_override(tmp_path):
     a = tmp_path / "a.toml"
     a.write_text("[targets]\nfrom_room = false\nleft_yaw_deg = -50\n")
     b = tmp_path / "b.toml"
-    b.write_text("[targets]\nleft_yaw_deg = -45.5\n[gestures.nod]\npeak_dps = 40\n")
+    b.write_text("[targets]\nleft_yaw_deg = -45.5\n[interaction]\nmin_dwell_s = 0.8\n")
     cfg = load_config([a, b])
     assert cfg.targets.left_yaw_deg == -45.5
-    assert cfg.gestures.nod.peak_dps == 40.0
-    assert cfg.gestures.shake.peak_dps == 70.0
+    assert cfg.targets.middle_yaw_deg == Config().targets.middle_yaw_deg  # a not overridden by b
+    assert cfg.interaction.min_dwell_s == 0.8
 
 
 @pytest.mark.parametrize("text", [
@@ -34,7 +34,7 @@ def test_later_files_override(tmp_path):
     "[targets]\nroom_file = 'nowhere.toml'\n",
     "[osc]\ndestinations = ['localhost']\n",
     "[interaction]\nmin_dwell_s = 'long'\n",
-    "[gestures.nod]\nfirst_sign = 2\n",
+    "[interaction]\nmin_dwell_s = 0\n",
     "[imu]\nbackend = 'kalman'\n",
     "[imu]\nvqf_bias_from = 'magic'\n",
     "[targets]\nareas = 'grid'\n",
@@ -154,21 +154,26 @@ def test_targets_follow_the_room_screen_edges():
     assert col(95) == "right" and col(106) is None  # side screens end at the back corners (100.6)
 
 
-def test_removed_selected_hold_s_says_what_replaced_it(tmp_path):
+@pytest.mark.parametrize("text, says", [
+    ("[interaction]\nselected_hold_s = 2.0\n", "does not select"),
+    ("[gestures.nod]\npeak_dps = 40\n", "nod and shake were removed"),
+    ("[gestures.shake]\npeak_dps = 70\n", "nod and shake were removed"),
+    ("[interaction]\nnod_cooldown_s = 2.0\n", "nods were removed"),
+    ("[interaction]\nreanchor_gain = 0.5\n", "yaw pull"),
+    ("[interaction]\nreset_settle_s = 0.3\n", "resetting state"),
+    ("[interaction]\nreset_timeout_s = 3.0\n", "resetting state"),
+])
+def test_removed_settings_say_what_happened(tmp_path, text, says):
     f = tmp_path / "local.toml"
-    f.write_text("[interaction]\nselected_hold_s = 2.0\n")
-    with pytest.raises(ConfigError, match="nod_cooldown_s"):
+    f.write_text(text)
+    with pytest.raises(ConfigError, match=says):
         load_config([f])
 
 
 def test_in_hands_settings_load(tmp_path):
     f = tmp_path / "local.toml"
-    f.write_text("[interaction]\nauto_calibrate = true\nnod_cooldown_s = 1.5\n")
-    cfg = load_config([f])
-    assert cfg.interaction.auto_calibrate and cfg.interaction.nod_cooldown_s == 1.5
-    f.write_text("[interaction]\nnod_cooldown_s = -1\n")
-    with pytest.raises(ConfigError, match="nod_cooldown_s"):
-        load_config([f])
+    f.write_text("[interaction]\nauto_calibrate = true\n")
+    assert load_config([f]).interaction.auto_calibrate
 
 
 def test_notify_is_off_by_default_and_validated(tmp_path):

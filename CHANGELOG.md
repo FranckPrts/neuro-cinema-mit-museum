@@ -6,6 +6,47 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.16.0] - 2026-12-08
+### Removed
+- The `resetting` state: the engine has five states now (`disconnected`,
+  `idle`, `in_hands`, `calibrating`, `active`).
+- Nod and shake detection (`gestures.py`): head movement no longer selects or
+  re-centres. Re-centring is `/nc/cmd/reset` only (the status page's
+  Re-centre, the reset tag on `/diagram`, `r` in the simulator; `n` and `h`
+  are gone).
+- Selection in the engine: no selected target, nod cooldown or yaw pull
+  towards the selected screen. TouchDesigner decides what was chosen from
+  `/nc/state/target` and `/nc/progress/dwell`.
+### Changed
+- `/nc/cmd/recalibrate` (and `/nc/cmd/start`) from `active` ends the visitor's
+  session, as a handover does: the target drops and the EEG and heart-rate
+  history is cleared. TouchDesigner can start the next visitor with a
+  calibration, without a handover first. A reconnect mid-visit still resumes
+  in `in_hands`.
+- `/nc/progress/dwell` no longer pauses after a selection: it rises over
+  `min_dwell_s` of facing the same target and stays at 1 until the target
+  changes.
+- `/diagram` and the status page: `resetting`, head shake and nod are gone;
+  new `recalibrate` arrow from Active to Calibrating, `reset` drawn as a loop
+  on Active. Viewer: no selection flash, no recentre bar.
+- `bench/imu/replay.py` scores aim only (the protocol's nod and shake prompts
+  replay as plain head movement).
+### OSC / config
+- `/nc/state`: `resetting` is no longer sent.
+- `/nc/state/target`: one argument, the surface (`"-1"` = none); the `age_s`
+  argument is gone. `/nc/cmd/setup` sends `/nc/state/target -1`.
+- `/nc/state/selected` and `/nc/progress/recentre` are no longer sent.
+- `/nc/event`: `nod`, `shake`, `selected` and `nod_ignored` are no longer sent
+  (`reset`, `calibrated`, `setup` ... are unchanged).
+- `/nc/calib/imu` yaw_corrected_deg now counts only `/nc/cmd/reset`.
+- `/nc/cmd/phase` and `/nc/phase` stay; they only gate the parked camera
+  relay's selections now. `/nc/cam/*` is unchanged.
+- Config: `[gestures.nod]`, `[gestures.shake]`, `interaction.nod_cooldown_s`,
+  `interaction.reanchor_gain`, `interaction.reset_settle_s` and
+  `interaction.reset_timeout_s` are removed; a config file that still sets
+  one stops the engine with an error saying why. `interaction.min_dwell_s`
+  stays (the dwell's full-scale time) and must be positive.
+
 ## [0.15.1] - 2026-12-08
 ### Added
 - `/diagram`: the purple command tags (recalibrate, handover, idle, reset) can

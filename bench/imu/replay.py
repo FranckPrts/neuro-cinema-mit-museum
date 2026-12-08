@@ -5,9 +5,10 @@
     python bench/imu/replay.py REC... --prompts prompts.csv          # one row per prompt
     python bench/imu/replay.py REC... --report docs/imu-backend-results.md   # results note
 
-Each variant runs the full engine (fusion, gestures, targets, state machine,
-re-anchoring) on the recorded samples, with a stub output, exactly as
-nc-engine would have. Default variants:
+Each variant runs the full engine (fusion, targets, state machine) on the
+recorded samples, with a stub output, exactly as nc-engine would have. The
+engine has no head gestures since 0.16.0: the protocol's nod and shake prompts
+are replayed as plain head movement, and only aim is scored. Default variants:
 
   baseline       complementary filter without the idle bias (before step 1)
   complementary  the complementary filter (the engine's default until 2026-11-10)
@@ -15,14 +16,12 @@ nc-engine would have. Default variants:
   vqf-stillness  VQF for "up", the complementary filter's bias logic
 
 A variant is NAME or NAME:key=value,key=value with [imu] keys (or dotted keys
-such as gestures.nod.peak_dps). Metrics, per variant:
+such as targets.yaw_hysteresis_deg). Metrics, per variant:
 
   yaw / pitch   |error| at "face" prompts (median over 2.5-4.5 s after the
-                prompt), before any re-anchoring: median and 95th percentile
+                prompt): median and 95th percentile
   target        share of face prompts where the engine's target was the prompted one
   check yaw     |yaw error| facing the middle after a minute of free looking
-  nods, shakes  detected in their prompt window / prompted; selections right / wrong
-  false         nods or shakes outside gesture prompts (targets and free phases)
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ import csv
 import math
 import sys
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -51,7 +50,7 @@ DEFAULT_VARIANTS: dict[str, dict] = {
     "vqf": {"imu": {"backend": "vqf"}},
     "vqf-stillness": {"imu": {"backend": "vqf", "vqf_bias_from": "stillness"}},
 }
-TRACKING = ("active", "selected", "resetting")
+TRACKING = ("active",)
 
 
 # --- variants --------------------------------------------------------------------------
@@ -160,7 +159,6 @@ class PromptResult:
     yaw: float | None = None
     pitch: float | None = None
     target: tuple[str, str] | None = None
-    gestures: list[str] = field(default_factory=list)  # nod / shake / selected:col:row / nod_ignored:reason
 
     @property
     def yaw_err(self) -> float | None:
@@ -179,10 +177,6 @@ class Result:
     bias_source: str
     face: list[PromptResult]  # targets phase
     check: list[PromptResult]  # after free looking
-    nods: list[PromptResult]
-    shakes: list[PromptResult]
-    false_nods: int
-    false_shakes: int
 
 
 def _phase_times(events: list[Event]) -> dict[str, float]:
@@ -192,7 +186,6 @@ def _phase_times(events: list[Event]) -> dict[str, float]:
 def evaluate(variant: str, session: Session, trace: Trace, window: tuple[float, float]) -> Result:
     phases = _phase_times(session.events)
     prompts = [e for e in session.events if e.kind == "prompt"]
-    every = float(session.meta.get("protocol", {}).get("prompt_every_s", 5.0))
     tracking = np.array([s in TRACKING for s in trace.state], dtype=bool)
 
     def at_prompt(e: Event) -> PromptResult:
@@ -205,30 +198,14 @@ def evaluate(variant: str, session: Session, trace: Trace, window: tuple[float, 
         i = int(np.searchsorted(trace.t, hi, side="right")) - 1
         if 0 <= i < len(trace.target):
             r.target = trace.target[i]
-        for t, name, args in trace.events:
-            if e.t <= t < e.t + every and name in ("nod", "shake", "selected", "nod_ignored"):
-                r.gestures.append(":".join([name, *map(str, args)]))
         return r
 
-    t_targets, t_gestures, t_free = phases.get("targets"), phases.get("gestures"), phases.get("free")
-    face, check, nods, shakes = [], [], [], []
+    t_free = phases.get("free")
+    face, check = [], []
     for e in prompts:
-        r = at_prompt(e)
         if e.name == "face":
+            r = at_prompt(e)
             (check if t_free is not None and e.t > t_free else face).append(r)
-        elif e.name == "nod":
-            nods.append(r)
-        elif e.name == "shake":
-            shakes.append(r)
-
-    # Gestures where none was asked for: targets phase, and free looking.
-    quiet = []
-    if t_targets is not None and t_gestures is not None:
-        quiet.append((t_targets, t_gestures))
-    if t_free is not None:
-        quiet.append((t_free, check[0].t if check else phases.get("off", float("inf"))))
-    false_nods = sum(1 for t, n, _ in trace.events if n == "nod" and any(a <= t < b for a, b in quiet))
-    false_shakes = sum(1 for t, n, _ in trace.events if n == "shake" and any(a <= t < b for a, b in quiet))
 
     cal_after, source = None, "-"
     t_put_on = phases.get("put_on")
@@ -236,8 +213,7 @@ def evaluate(variant: str, session: Session, trace: Trace, window: tuple[float, 
         if t_put_on is None or t >= t_put_on:
             cal_after, source = (t - t_put_on if t_put_on is not None else None), src
             break
-    return Result(variant, session.folder.name, cal_after, source, face, check, nods, shakes,
-                  false_nods, false_shakes)
+    return Result(variant, session.folder.name, cal_after, source, face, check)
 
 
 # --- reporting ---------------------------------------------------------------------------
@@ -251,10 +227,6 @@ def summarize(results: list[Result]) -> dict:
     face = [p for r in results for p in r.face]
     yaw, pitch = _abs(p.yaw_err for p in face), _abs(p.pitch_err for p in face)
     hits = [p.target == (p.column, p.row) for p in face if p.yaw is not None]
-    nods = [p for r in results for p in r.nods]
-    shakes = [p for r in results for p in r.shakes]
-    sel = [next((g for g in p.gestures if g.startswith("selected")), None) for p in nods]
-    want = [f"selected:{p.column}:{p.row}" for p in nods]
     check = _abs(p.yaw_err for r in results for p in r.check)
     cal = [r.calibrated_after_s for r in results if r.calibrated_after_s is not None]
 
@@ -268,18 +240,8 @@ def summarize(results: list[Result]) -> dict:
         "pitch_med": q(pitch, 50), "pitch_p95": q(pitch, 95),
         "target_ok": (sum(hits) / len(hits)) if hits else float("nan"),
         "check_yaw": float(np.median(check)) if len(check) else float("nan"),
-        "nods": f"{sum(any(g.startswith('nod') and not g.startswith('nod_ignored') for g in p.gestures) for p in nods)}/{len(nods)}",
-        "sel_ok": f"{sum(s == w for s, w in zip(sel, want))}/{len(nods)}",
-        "sel_wrong": sum(1 for s, w in zip(sel, want) if s is not None and s != w),
-        "shakes": f"{sum(any(g.startswith('shake') for g in p.gestures) for p in shakes)}/{len(shakes)}",
-        "false": f"{sum(r.false_nods for r in results)}/{sum(r.false_shakes for r in results)}",
         # raw counts (not printed) for the decision rule
-        "target_hits": sum(hits), "target_n": len(hits), "selections_wrong": sum(1 for s, w in zip(sel, want)
-                                                                                 if s is not None and s != w),
-        "gesture_errors": (sum(not any(g.startswith("nod") and not g.startswith("nod_ignored") for g in p.gestures)
-                               for p in nods)
-                           + sum(not any(g.startswith("shake") for g in p.gestures) for p in shakes)
-                           + sum(r.false_nods + r.false_shakes for r in results)),
+        "target_hits": sum(hits), "target_n": len(hits),
     }
 
 
@@ -287,10 +249,8 @@ COLUMNS = [
     ("variant", "{:<16}", 16), ("calib_s", "{:>7.1f}", 7), ("bias", "{:>6}", 6),
     ("yaw_med", "{:>7.1f}", 7), ("yaw_p95", "{:>7.1f}", 7), ("pitch_med", "{:>9.1f}", 9),
     ("pitch_p95", "{:>9.1f}", 9), ("target_ok", "{:>9.0%}", 9), ("check_yaw", "{:>9.1f}", 9),
-    ("nods", "{:>5}", 5), ("sel_ok", "{:>6}", 6), ("sel_wrong", "{:>9}", 9),
-    ("shakes", "{:>6}", 6), ("false", "{:>9}", 9),
 ]
-HEADERS = {"false": "false n/s", "calib_s": "calib s", "target_ok": "target"}
+HEADERS = {"calib_s": "calib s", "target_ok": "target"}
 
 
 def _cells(name: str, s: dict) -> list[str]:
@@ -343,25 +303,21 @@ def sign_test_p(k: int, n: int) -> float:
 def decide(results: dict[str, list[Result]], default: str = "complementary",
            candidate: str = "vqf", alpha: float = 0.05) -> tuple[bool, list[str]]:
     """The plan's rule: switch the default only if the candidate improves target
-    accuracy without more gesture errors. The improvement must also be clear: on
-    the prompts where only one of the two was on target, the candidate must win
+    accuracy. (It also asked for no more gesture errors; the engine has had no
+    gestures since 0.16.0.) The improvement must also be clear: on the prompts
+    where only one of the two was on target, the candidate must win
     significantly (exact sign test). Returns (switch, reasons)."""
     d, c = summarize(results[default]), summarize(results[candidate])
     reasons = []
-    better = (c["target_hits"] > d["target_hits"] and c["selections_wrong"] <= d["selections_wrong"]) or (
-        c["selections_wrong"] < d["selections_wrong"] and c["target_hits"] >= d["target_hits"])
-    reasons.append(f"target accuracy: {candidate} {c['target_hits']}/{c['target_n']} prompts on target, "
-                   f"{c['selections_wrong']} wrong selections; {default} {d['target_hits']}/{d['target_n']}, "
-                   f"{d['selections_wrong']} wrong -> {'better' if better else 'not better'}")
+    better = c["target_hits"] > d["target_hits"]
+    reasons.append(f"target accuracy: {candidate} {c['target_hits']}/{c['target_n']} prompts on target; "
+                   f"{default} {d['target_hits']}/{d['target_n']} -> {'better' if better else 'not better'}")
     only_c, only_d = paired_hits(results, candidate, default)
     p = sign_test_p(only_c, only_c + only_d)
     clear = better and only_c > only_d and p < alpha
     reasons.append(f"prompts on target with only one of them: {candidate} {only_c}, {default} {only_d} "
                    f"(sign test p = {p:.2g}) -> {'a clear difference' if clear else 'not a clear difference'}")
-    no_worse = c["gesture_errors"] <= d["gesture_errors"]
-    reasons.append(f"gesture errors (missed + false nods and shakes): {candidate} {c['gesture_errors']}, "
-                   f"{default} {d['gesture_errors']} -> {'not more' if no_worse else 'more'}")
-    return clear and no_worse, reasons
+    return clear, reasons
 
 
 def per_session_comparison(results: dict[str, list[Result]], default: str, candidate: str) -> list[str]:
@@ -373,10 +329,8 @@ def per_session_comparison(results: dict[str, list[Result]], default: str, candi
             continue
         sd, sc = summarize([rd]), summarize([rc])
         dt = sc["target_hits"] - sd["target_hits"]
-        dg = sc["gesture_errors"] - sd["gesture_errors"]
         dy = sc["yaw_p95"] - sd["yaw_p95"]
-        lines.append(f"| {rc.session} | {dt:+d} | {sc['selections_wrong'] - sd['selections_wrong']:+d} | "
-                     f"{dg:+d} | {dy:+.1f} |")
+        lines.append(f"| {rc.session} | {dt:+d} | {dy:+.1f} |")
     return lines
 
 
@@ -400,8 +354,7 @@ def write_report(path: Path, sessions: list[Session], results: dict[str, list[Re
     if "complementary" in results and "vqf" in results:
         switch, reasons = decide(results)
         out.append(f"**{'Switch the default to `vqf`' if switch else 'Keep `complementary` as the default'}** "
-                   "(rule from the plan: switch only if VQF clearly improves target accuracy without more "
-                   "gesture errors).")
+                   "(rule from the plan: switch only if VQF clearly improves target accuracy).")
         out += [""] + [f"- {r}" for r in reasons]
         out.append("- a clear difference needs about 6 or more prompts won by VQF and none lost "
                    "(or 8 won to 1 lost, ...): record more sessions if the result is close.")
@@ -409,15 +362,14 @@ def write_report(path: Path, sessions: list[Session], results: dict[str, list[Re
         out.append("Replay both `complementary` and `vqf` to apply the decision rule.")
 
     out += ["", "## All sessions", "", markdown_table([(n, summarize(rs)) for n, rs in results.items()]), ""]
-    out.append("Errors in degrees. yaw/pitch: |error| at face prompts before re-anchoring (median, 95th "
-               "percentile). target: prompts where the engine's target was the prompted one. check yaw: "
-               "facing the middle after a minute of free looking. nods/shakes: detected / prompted. sel_ok / "
-               "sel_wrong: selections on the right / a wrong target. false n/s: nods / shakes outside gesture prompts.")
+    out.append("Errors in degrees. yaw/pitch: |error| at face prompts (median, 95th percentile). target: "
+               "prompts where the engine's target was the prompted one. check yaw: facing the middle after "
+               "a minute of free looking.")
     if "complementary" in results and "vqf" in results and len(sessions) > 1:
         out += ["", "## Per session: vqf minus complementary", "",
-                "| session | on target | wrong selections | gesture errors | yaw p95 |", "|---|---:|---:|---:|---:|"]
+                "| session | on target | yaw p95 |", "|---|---:|---:|"]
         out += per_session_comparison(results, "complementary", "vqf")
-        out += ["", "On target: more is better. The other columns: less is better."]
+        out += ["", "On target: more is better. Yaw p95: less is better."]
     if len(sessions) > 1:
         for s in sessions:
             out += ["", f"### {s.folder.name}", "",
@@ -460,7 +412,7 @@ def stand_report(session: Session) -> str:
             per[name] = per.get(name, 0) + 1
         lines.append(f"  gyro at full scale (245 deg/s) on {len(clip)} samples: "
                      + ", ".join(f"{n} {k}" for n, k in per.items())
-                     + " (yaw loses the excess; harmless in a shake, which re-zeroes yaw)")
+                     + " (yaw loses the excess until /cmd/reset or the next calibration)")
     return "\n".join(lines)
 
 
@@ -468,13 +420,13 @@ def write_prompts(path: Path, results: list[Result]) -> None:
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["variant", "session", "prompt", "t", "column", "row", "yaw_true", "yaw", "pitch_true",
-                    "pitch", "target", "gestures"])
+                    "pitch", "target"])
         for r in results:
-            for p in [*r.face, *r.check, *r.nods, *r.shakes]:
+            for p in [*r.face, *r.check]:
                 w.writerow([r.variant, r.session, p.name, f"{p.t:.3f}", p.column, p.row, p.yaw_true,
                             None if p.yaw is None else round(p.yaw, 2), p.pitch_true,
                             None if p.pitch is None else round(p.pitch, 2),
-                            "" if p.target is None else "/".join(p.target), " ".join(p.gestures)])
+                            "" if p.target is None else "/".join(p.target)])
 
 
 def replay(sessions: list[Session], variants: list[tuple[str, dict]], base_paths: list[Path],

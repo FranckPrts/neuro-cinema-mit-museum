@@ -20,12 +20,11 @@ simulator keys:
   s                  next selection setup
   t b                look up / down (top / bottom half with targets.areas = "split")
   0                  look straight ahead (calibration pose)
-  n                  nod (confirm)
-  h                  head shake (reset)
   o                  take headset off / put it on (also: pick it up to confirm)
   c                  drop / restore the Bluetooth connection (out of range)
   k                  calibrate now (as TouchDesigner's /cmd/recalibrate)
   v                  hand over (as /cmd/handover: the session ends, in_hands)
+  r                  zero yaw (as /cmd/reset)
   ?                  this help
   q                  quit
 """
@@ -89,7 +88,7 @@ simulated headsets: choose one on the status page, then press o to pick it up
 
 # Keys that need a connected headset to act on.
 HEAD_KEYS = frozenset(("left", "right", "up", "down", "a", "d", "w", "x", "1", "2", "3",
-                       "t", "b", "0", "n", "h", "o"))
+                       "t", "b", "0", "o"))
 
 
 class SimKeyboard:
@@ -152,12 +151,6 @@ class SimKeyboard:
             h.look(pitch=-12)
         elif key == "0":
             h.look(yaw=0, pitch=0)
-        elif key == "n":
-            h.nod(now)
-            self._say("nod")
-        elif key == "h":
-            h.shake(now)
-            self._say("shake")
         elif key == "o":
             h.set_worn(not h.worn, now)
             self._say("headset on" if h.worn else "headset off")
@@ -169,8 +162,8 @@ class SimKeyboard:
             self.source.streaming = not self.source.streaming
             self._say("connection restored" if self.source.streaming else "connection dropped")
             return
-        elif key in ("k", "v"):
-            name = "recalibrate" if key == "k" else "handover"
+        elif key in ("k", "v", "r"):
+            name = {"k": "recalibrate", "v": "handover", "r": "reset"}[key]
             self.engine.command(name, (), now)
             self._say(f"{name}: {self.engine.state.value}")
             return
@@ -182,8 +175,7 @@ class SimKeyboard:
             return
         else:
             return
-        if key not in ("n", "h"):
-            self._say(f"looking at yaw {h.target_yaw:+.0f}, pitch {h.target_pitch:+.0f}")
+        self._say(f"looking at yaw {h.target_yaw:+.0f}, pitch {h.target_pitch:+.0f}")
 
     def close(self) -> None:
         self.reader.close()

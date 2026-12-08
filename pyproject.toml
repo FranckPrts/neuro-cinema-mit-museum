@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "neurocinema"
 dynamic = ["version"]  # from neurocinema.__version__ (src/neurocinema/__init__.py)
-description = "Head-gesture interface for the Neurocinema installation: Muse 2 IMU -> gestures -> OSC (TouchDesigner)"
+description = "Head-tracking interface for the Neurocinema installation: Muse 2 IMU -> head aim -> OSC (TouchDesigner)"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

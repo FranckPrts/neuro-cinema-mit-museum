@@ -169,30 +169,32 @@
     <text x="1008" y="199" text-anchor="end" class="sub">looking at the middle screen</text>
     <g class="tag" data-progress="calibration"><rect x="896" y="208" width="112" height="20" rx="10"/><text x="952" y="222" text-anchor="middle">calibration</text></g>
 
+    <!-- active -> calibrating (TouchDesigner starts the next visitor; ends the session) -->
+    <path class="arr cmd" data-cmd-arrow="recalibrate" d="M1085 316V136" marker-end="url(#ahc)"/>
+    <g class="td" data-cmd="recalibrate"><rect x="1031" y="200" width="108" height="20" rx="10"/><text x="1085" y="214" text-anchor="middle">recalibrate</text></g>
+    <text x="1085" y="240" text-anchor="middle" class="sub">new visitor:</text>
+    <text x="1085" y="256" text-anchor="middle" class="sub">ends the session</text>
+
     <!-- session -> idle (taken off) -->
-    <path class="arr" data-progress-arrow="putdown" data-from="active resetting" d="M520 292L352 138" marker-end="url(#ah)"/>
+    <path class="arr" data-progress-arrow="putdown" data-from="active" d="M520 292L352 138" marker-end="url(#ah)"/>
     <text x="505" y="322" text-anchor="end">taken off</text>
     <text x="505" y="341" text-anchor="end" class="sub">lying still for 10 s</text>
-    <g class="tag" data-progress="putdown" data-from="active resetting"><rect x="417" y="350" width="88" height="20" rx="10"/><text x="461" y="364" text-anchor="middle">putdown</text></g>
+    <g class="tag" data-progress="putdown" data-from="active"><rect x="417" y="350" width="88" height="20" rx="10"/><text x="461" y="364" text-anchor="middle">putdown</text></g>
 
     <!-- session -> in hands (handover) -->
     <path class="arr cmd" data-cmd-arrow="handover" d="M690 262V136" marker-end="url(#ahc)"/>
     <g class="td" data-cmd="handover"><rect x="702" y="200" width="88" height="20" rx="10"/><text x="746" y="214" text-anchor="middle">handover</text></g>
     <text x="702" y="240" class="sub">end of a chapter</text>
 
-    <!-- active <-> resetting -->
-    <path class="arr" d="M930 344H764" marker-end="url(#ah)"/>
-    <text x="845" y="334" text-anchor="middle">head shake</text>
-    <path class="arr" data-progress-arrow="recentre" data-cmd-arrow="reset" d="M760 372H926" marker-end="url(#ah)"/>
-    <text x="845" y="396" text-anchor="middle">head still again</text>
-    <g class="tag" data-progress="recentre"><rect x="801" y="406" width="88" height="20" rx="10"/><text x="845" y="420" text-anchor="middle">recentre</text></g>
-    <g class="td" data-cmd="reset"><rect x="801" y="434" width="88" height="20" rx="10"/><text x="845" y="448" text-anchor="middle">reset</text></g>
-    <text x="845" y="472" text-anchor="middle" class="sub">or re-centre at once</text>
+    <!-- reset: yaw zeroed, stays active -->
+    <path class="arr cmd" data-cmd-arrow="reset" d="M930 338C860 338 860 378 926 378" marker-end="url(#ahc)"/>
+    <g class="td" data-cmd="reset"><rect x="752" y="348" width="88" height="20" rx="10"/><text x="796" y="362" text-anchor="middle">reset</text></g>
+    <text x="796" y="392" text-anchor="middle" class="sub">re-centre, stays Active</text>
 
-    <!-- nod: event, stays active -->
+    <!-- aim and dwell: TouchDesigner decides what is chosen; stays active -->
     <path class="arr" data-progress-arrow="dwell" d="M985 392C985 470 1060 470 1060 398" marker-end="url(#ah)"/>
-    <text x="1022" y="484" text-anchor="middle">nod at a screen</text>
-    <text x="1022" y="502" text-anchor="middle" class="sub">"selected" event, stays Active</text>
+    <text x="1022" y="484" text-anchor="middle">facing a screen</text>
+    <text x="1022" y="502" text-anchor="middle" class="sub">aim + target sent, stays Active</text>
     <g class="tag" data-progress="dwell"><rect x="986" y="510" width="72" height="20" rx="10"/><text x="1022" y="524" text-anchor="middle">dwell</text></g>
 
     <!-- boxes: one group per engine.State value -->
@@ -215,11 +217,6 @@
       <rect class="box wait" x="930" y="60" width="180" height="72" rx="14"/>
       <text class="name" x="1020" y="92" text-anchor="middle">Calibrating</text>
       <text class="sub" x="1020" y="114" text-anchor="middle">"stand still, look ahead"</text>
-    </g>
-    <g class="state" id="state-resetting">
-      <rect class="box live" x="560" y="320" width="200" height="72" rx="14"/>
-      <text class="name" x="660" y="352" text-anchor="middle">Resetting</text>
-      <text class="sub" x="660" y="374" text-anchor="middle">re-centring direction</text>
     </g>
     <g class="state" id="state-active">
       <rect class="box live" x="930" y="320" width="180" height="72" rx="14"/>
@@ -326,7 +323,7 @@ let lastCmd = null;    // { name, age_s }
 function readOsc(osc) {
   const progress = {};
   for (const r of (osc.out && osc.out.rows) || []) {
-    const m = r.address.match(/\/progress\/(calibration|putdown|recentre|dwell)$/);
+    const m = r.address.match(/\/progress\/(calibration|putdown|dwell)$/);
     if (!m || r.address.includes("/cam/")) continue;
     const v = typeof r.args[0] === "number" ? r.args[0] : 0;
     progress[m[1]] = r.age_s !== null && r.age_s <= PROGRESS_STALE_S ? v : 0;
@@ -365,16 +362,16 @@ function showLine(e) {
 }
 
 // Click to send: the same commands, names and "when" rules as the status page's buttons.
-const TRACKING = ["active", "resetting"];
+const TRACKING = ["active"];
 const COMMANDS = {
-  recalibrate: { title: "Calibrate now", what: "The visitor looks at the middle screen and keeps still for 2 s.",
+  recalibrate: { title: "Calibrate now", what: "The visitor looks at the middle screen and keeps still for 2 s. From Active, this ends the visitor's session.",
                  when: e => e.connected, whenNot: "Needs a connected headset." },
   handover: { title: "Hand over", what: "Ends the visitor's session: the headset changes hands (In hands).",
-              when: e => TRACKING.includes(e.state), whenNot: "Only during a visit (Active or Resetting)." },
+              when: e => TRACKING.includes(e.state), whenNot: "Only during a visit (Active)." },
   idle: { title: "Headset is on its stand", what: "Back to Idle (attract mode).",
           when: e => e.connected && e.state !== "idle", whenNot: "Needs a connected headset that is not already Idle." },
   reset: { title: "Re-centre", what: "The direction the visitor faces now becomes the middle screen.",
-           when: e => TRACKING.includes(e.state), whenNot: "Only during a visit (Active or Resetting)." },
+           when: e => TRACKING.includes(e.state), whenNot: "Only during a visit (Active)." },
 };
 const ASK_OPEN_MS = 10000;  // the box closes by itself if nobody answers
 const ask = document.getElementById("ask");

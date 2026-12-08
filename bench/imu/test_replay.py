@@ -49,10 +49,10 @@ def test_retime_spreads_duplicate_timestamps():
 
 
 def test_variants_parse_overrides():
-    name, data = replay.parse_variant("vqf:vqf_tau_acc_s=2.0,gestures.nod.peak_dps=50")
-    assert name == "vqf:vqf_tau_acc_s=2.0,gestures.nod.peak_dps=50"
+    name, data = replay.parse_variant("vqf:vqf_tau_acc_s=2.0,targets.yaw_hysteresis_deg=4")
+    assert name == "vqf:vqf_tau_acc_s=2.0,targets.yaw_hysteresis_deg=4"
     assert data["imu"] == {"backend": "vqf", "vqf_tau_acc_s": 2.0}
-    assert data["gestures"] == {"nod": {"peak_dps": 50}}
+    assert data["targets"] == {"yaw_hysteresis_deg": 4}
 
 
 @pytest.mark.parametrize("variant", ["complementary", pytest.param(
@@ -66,7 +66,7 @@ def test_replay_of_a_simulated_session(quick_session, variant):
     assert r.bias_source in ("idle", "vqf")
     assert s["yaw_med"] < 3 and s["pitch_med"] < 2
     assert s["target_ok"] == 1.0
-    assert s["sel_ok"] == "3/3" and s["shakes"] == "1/1" and s["false"] == "0/0"
+    assert "sel_ok" not in s and "shakes" not in s  # no gestures since 0.16.0
 
 
 def test_duplicates_without_retime_lose_samples(quick_session):

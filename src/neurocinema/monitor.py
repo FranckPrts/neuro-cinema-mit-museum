@@ -23,10 +23,10 @@ EEG_BANDS = ("delta", "theta", "alpha", "beta", "gamma")
 EEG_SIGNALS = ("eeg/tp9", "eeg/af7", "eeg/af8", "eeg/tp10", "eeg/aux")
 QUALITY = {0: "off", 1: "bad", 2: "ok", 3: "good", -1: "--"}
 CONTINUOUS = ("pose", "aimTile", "aimUv", "progress/calibration", "progress/dwell", "progress/putdown",
-              "progress/recentre", "status", "engineHeartbeat", "heart",
+              "status", "engineHeartbeat", "heart",
               *(f"eeg/{b}" for b in EEG_BANDS))
 # Re-sent by the engine (every second or so); only print them when they change.
-SNAPSHOT = ("state", "phase", "auto_calibrate", "worn", "state/target", "state/selected", "setup", "headset",
+SNAPSHOT = ("state", "phase", "auto_calibrate", "worn", "state/target", "setup", "headset",
             "calib/imu", "calib/room")
 # /worn values.
 WORN_WORDS = {-1: "no data", 0: "not worn", 1: "on a head", 2: "in hands"}
@@ -84,8 +84,8 @@ class Monitor:
 
     def _change_key(self, name: str, args: tuple) -> tuple:
         """The part of a repeated message that makes it worth printing again."""
-        if name in ("state/target", "state/selected", "worn"):
-            return args[:1]  # not the age, or the worn reason
+        if name == "worn":
+            return args[:1]  # not the worn reason
         if name == "headset" and len(args) >= 5:
             return args[0], args[3], args[4]  # label, phase, alert; not battery or time left
         if name == "calib/imu" and len(args) >= 6:
@@ -126,7 +126,7 @@ class Monitor:
             u, v = self.live["aimUv"][:2]
             name = WALLS[int(tile)] if 0 <= int(tile) < len(WALLS) else "off"
             parts.append(f"{name} u {float(u):.2f} v {float(v):.2f}")
-        for prog in ("calibration", "dwell", "putdown", "recentre"):
+        for prog in ("calibration", "dwell", "putdown"):
             d = float(self.live.get(f"progress/{prog}", (0.0,))[0])
             if d > 0:
                 parts.append(f"{prog} " + "#" * int(d * 10) + "." * (10 - int(d * 10)))

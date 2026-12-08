@@ -18,7 +18,7 @@ def split() -> Config:
     return cfg
 
 
-def test_full_flow_selects_a_whole_column_by_default():
+def test_full_flow_aims_at_a_whole_column_by_default():
     rig = Rig()
     rig.start_session()
     assert rig.out.events("calibrated")
@@ -29,55 +29,38 @@ def test_full_flow_selects_a_whole_column_by_default():
     rig.head.look(pitch=-12)  # down the same screen: same target
     rig.run(1.0)
     assert rig.out.last("/state/target")[0] == "0"
-    assert rig.out.last("/progress/dwell") == (1.0,)
-
-    rig.head.nod(rig.t)
-    rig.run(1.0)
-    assert rig.state == State.ACTIVE  # a selection is an event, not a state
-    assert rig.out.last("/state/selected")[0] == "0"
-    assert rig.out.events("selected") == [("selected", "0")]
-    assert rig.engine.targets.current.surface_id == "0"
+    assert rig.out.last("/progress/dwell") == (1.0,)  # held at 1 while on the target
+    assert rig.out.last("/aimTile") == (0,)
+    assert rig.state == State.ACTIVE
+    assert not rig.out.last("/state/selected")  # the engine never selects
 
 
-def test_full_flow_select_left_top_with_the_split():
+def test_full_flow_aims_at_left_top_with_the_split():
     rig = Rig(split())
     rig.start_session()
     assert rig.out.events("calibrated")
 
     rig.head.look(yaw=-40, pitch=12)
     rig.run(1.5)
-    assert rig.out.last("/state/target")[0] == "0.0"
+    assert rig.out.last("/state/target") == ("0.0",)
     assert rig.out.last("/progress/dwell") == (1.0,)
 
-    rig.head.nod(rig.t)
-    rig.run(1.0)
-    assert rig.state == State.ACTIVE
-    assert rig.out.last("/state/selected")[0] == "0.0"
 
-    rig.run(2.5)
-    assert rig.state == State.ACTIVE
-
-
-def test_nod_selects_bottom_of_right_screen_without_flipping_row():
+def test_aims_at_the_bottom_of_the_right_screen_with_the_split():
     rig = Rig(split(), seed=1)
     rig.start_session()
     rig.head.look(yaw=40, pitch=-8)
     rig.run(1.5)
-    assert rig.out.last("/state/target")[0] == "2.1"
-    rig.head.nod(rig.t)
-    rig.run(1.0)
-    assert rig.out.last("/state/selected")[0] == "2.1"
+    assert rig.out.last("/state/target") == ("2.1",)
 
 
-def test_shake_resets_yaw_drift():
+def test_reset_command_clears_yaw_drift():
     rig = Rig(seed=2)
     rig.start_session()
     rig.engine.fusion.yaw_deg += 30  # simulate a large accumulated drift
     rig.run(1.0)
     assert rig.out.last("/state/target")[0] == "2"  # wrong: visitor faces middle
-    rig.head.shake(rig.t)
-    rig.run(3.0)
-    assert rig.out.events("shake")
+    rig.engine.command("reset", (), rig.t)
     assert rig.out.events("reset")
     assert rig.state == State.ACTIVE
     assert abs(rig.engine.fusion.yaw_deg) < 3
@@ -86,68 +69,39 @@ def test_shake_resets_yaw_drift():
     assert rig.out.last("/state/target")[0] == "1"
 
 
-def test_a_shake_faster_than_the_gyro_range_still_resets_yaw():
-    # The gyro clips at 245 deg/s, so a vigorous shake leaves ~10 deg of yaw
-    # error behind; the reset that follows the shake erases it.
+def test_head_movements_neither_select_nor_reset():
+    # Nods and shakes are plain head movement now: no gesture, no state change.
+    # A shake faster than the gyro range (245 deg/s) leaves yaw error behind,
+    # which only /cmd/reset or a calibration clears.
     rig = Rig(seed=7)
-    rig.start_session()
-    rig.head.shake(rig.t, amplitude_deg=28)
-    rig.run(3.0)
-    assert rig.engine.fusion.clipped_samples > 10
-    assert rig.out.events("reset")
-    assert abs(rig.engine.fusion.yaw_deg) < 3
-    rig.head.look(pitch=8)
-    rig.run(1.0)
-    assert rig.out.last("/state/target")[0] == "1"
-
-
-def test_selection_reanchors_yaw_towards_screen_centre():
-    rig = Rig(seed=3)
     rig.start_session()
     rig.head.look(yaw=-40, pitch=10)
     rig.run(1.5)
-    rig.engine.fusion.yaw_deg += 8  # drift
-    rig.run(0.5)
-    before = rig.engine.fusion.yaw_deg
     rig.head.nod(rig.t)
     rig.run(1.0)
-    after = rig.engine.fusion.yaw_deg
-    assert abs(after + 40) < abs(before + 40)
-
-
-def test_nod_too_soon_after_arriving_is_ignored():
-    cfg = Config()
-    cfg.interaction.min_dwell_s = 1.5
-    rig = Rig(cfg, seed=4)
-    rig.start_session()
-    rig.head.look(yaw=40, pitch=10)
-    rig.run(0.8)
-    rig.head.nod(rig.t)
-    rig.run(1.0)
-    assert rig.state == State.ACTIVE
-    assert ("nod_ignored", "dwell") in rig.out.events("nod_ignored")
-
-
-def test_nods_do_not_select_while_watching():
-    rig = Rig(seed=5)
-    rig.start_session()
-    rig.engine.command("phase", ("watching",), rig.t)
-    rig.head.look(yaw=0, pitch=10)
+    rig.head.look(yaw=0, pitch=8)
     rig.run(1.5)
-    rig.head.nod(rig.t)
-    rig.run(1.0)
+    rig.head.shake(rig.t, amplitude_deg=28)
+    rig.run(3.0)
+    assert rig.engine.fusion.clipped_samples > 10
     assert rig.state == State.ACTIVE
-    assert ("nod_ignored", "watching") in rig.out.events("nod_ignored")
+    assert not [n for n, *_ in rig.out.events() if n in ("nod", "shake", "selected", "nod_ignored", "reset")]
+    assert not rig.out.last("/state/selected")
+    states = [args[0] for _, a, args in rig.out.messages if a == "/nc/state"]
+    assert set(states) <= {"idle", "in_hands", "calibrating", "active"}
+    rig.engine.command("reset", (), rig.t)
+    rig.run(1.0)
+    assert rig.out.last("/state/target")[0] == "1"
 
 
-def test_looking_around_without_gestures_never_selects():
+def test_looking_around_never_selects():
     rig = Rig(seed=6)
     rig.start_session()
     for yaw, pitch in [(-40, 10), (0, -10), (40, 10), (40, -10), (0, 10), (-40, -10)] * 3:
         rig.head.look(yaw=yaw, pitch=pitch)
         rig.run(1.2)
     assert not rig.out.events("selected")
-    assert not rig.out.events("shake")
+    assert not rig.out.last("/state/selected")
 
 
 def test_dropout_mid_session_returns_in_hands_until_recalibrated():
@@ -199,21 +153,6 @@ def test_target_follows_a_turn_promptly():
     rig.head.look(yaw=40, pitch=10)
     rig.run(0.5)
     assert rig.out.last("/state/target")[0] == "2"
-
-
-def test_nod_right_after_looking_up_never_selects_the_previous_row():
-    cfg = split()
-    cfg.interaction.min_dwell_s = 0.3
-    rig = Rig(cfg, seed=12)
-    rig.start_session()
-    rig.head.look(yaw=0, pitch=-10)
-    rig.run(1.5)
-    assert rig.out.last("/state/target")[0] == "1.1"
-    rig.head.look(pitch=10)
-    rig.run(0.15)  # still moving up
-    rig.head.nod(rig.t)
-    rig.run(1.0)
-    assert ("selected", "1.1") not in rig.out.events("selected")
 
 
 def _on_the_stand_then_worn(rig: Rig, stand_s: float = 15.0) -> None:
@@ -290,15 +229,10 @@ def test_full_flow_with_the_vqf_backend():
     rig.head.look(yaw=-40, pitch=12)
     rig.run(1.5)
     assert rig.out.last("/state/target")[0] == "0"
-    rig.head.nod(rig.t)
-    rig.run(1.0)
-    assert rig.out.last("/state/selected")[0] == "0"
-    rig.run(2.5)
     rig.head.look(yaw=0, pitch=0)
     rig.run(1.5)
     rig.engine.fusion.yaw_deg += 30
-    rig.head.shake(rig.t)
-    rig.run(3.0)
+    rig.engine.command("reset", (), rig.t)
     assert rig.out.events("reset")
     assert abs(rig.engine.fusion.yaw_deg) < 3
 
@@ -314,8 +248,8 @@ def test_calibration_is_reported_for_the_viewer():
     rig.head.look(yaw=40, pitch=10)
     rig.run(1.5)
     rig.engine.fusion.yaw_deg += 6  # drift
-    rig.head.nod(rig.t)
-    rig.run(6.0)  # selection re-anchors; /calib/imu repeats every 5 s
+    rig.engine.command("reset", (), rig.t)
+    rig.run(6.0)  # the reset zeroes the drift; /calib/imu repeats every 5 s
     assert rig.out.last("/calib/imu")[4] > 1
     room = rig.out.last("/calib/room")
     assert room[0] == 1 and len(room) == 9  # Config() defaults: from_room, but no room file loaded
@@ -331,7 +265,7 @@ def test_setup_command_switches_columns_live():
     rig.out.messages.clear()
     rig.engine.command("setup", ("narrow-centre",), rig.t)
     sent = [(a, args) for _, a, args in rig.out.messages]
-    assert ("/nc/state/target", ("-1", -1.0)) in sent
+    assert ("/nc/state/target", ("-1",)) in sent
     assert ("/nc/setup", ("narrow-centre", -60, -12, -18, 18, 12, 60, -30, 0, 30, 0, 40, "full")) in sent
     assert rig.out.events("setup") == [("setup", "narrow-centre")]
     assert rig.engine.fusion.yaw_deg == yaw and rig.engine.fusion.calibrated == calibrated
@@ -394,7 +328,7 @@ def test_target_sent_once_per_tick_not_per_sample():
         e.tick(rig.t)
         return [args for _, a, args in rig.out.messages[n:] if a.endswith("/state/target")]
 
-    assert burst((-40, 12), (-40, -12)) == [("0.1", -1.0)]  # not left top first
+    assert burst((-40, 12), (-40, -12)) == [("0.1",)]  # not left top first
     assert burst((0, -12), (-40, -12)) == []                    # there and back: nothing
 
 
@@ -621,48 +555,28 @@ def test_split_back_on_restores_six_targets():
     assert rig.out.last("/setup")[-1] == "split"
 
 
-def test_state_target_and_selected_carry_the_age_since_a_selection():
+def test_state_target_carries_only_the_surface():
     rig = Rig(seed=31)
     rig.start_session()
-    assert rig.out.last("/state/selected") == ("-1", -1.0)  # nothing selected yet
     rig.head.look(yaw=-40, pitch=5)
     rig.run(1.5)
-    assert rig.out.last("/state/target") == ("0", -1.0)  # left, never selected
-    rig.head.nod(rig.t)
-    rig.run(1.0)
-    assert rig.out.last("/state/selected")[0] == "0"
-    rig.run(3.0)  # cooldown over; snapshots every second
-    surface, age = rig.out.last("/state/target")
-    assert surface == "0" and 2.5 < age < 4.5
-    assert rig.out.last("/state/selected")[0] == "0" and rig.out.last("/state/selected")[1] > 2.5
+    assert rig.out.last("/state/target") == ("0",)  # no age: the engine does not select
     rig.head.look(yaw=0)
     rig.run(1.0)
-    assert rig.out.last("/state/target") == ("1", -1.0)  # middle was never selected
-    assert rig.out.last("/state/selected")[0] == "0"  # still the last selection
-
-
-def test_a_new_visitor_starts_with_nothing_selected():
-    rig = Rig(seed=32)
-    rig.start_session()
-    rig.head.look(yaw=40, pitch=5)
-    rig.run(1.5)
-    rig.head.nod(rig.t)
-    rig.run(3.0)
-    assert rig.out.last("/state/selected")[0] == "2"
+    assert rig.out.last("/state/target") == ("1",)
     rig.engine.command("idle", (), rig.t)
-    assert rig.out.last("/state/selected") == ("-1", -1.0)
-    assert rig.out.last("/state/target") == ("-1", -1.0)
+    assert rig.out.last("/state/target") == ("-1",)
 
 
 def test_every_progress_is_sent_all_the_time():
     rig = Rig(seed=33)
     rig.run(0.5)  # disconnected or idle: all zero, still sent
-    names = ("calibration", "dwell", "putdown", "recentre")
+    names = ("calibration", "dwell", "putdown")
     assert all(rig.out.last(f"/progress/{n}") == (0.0,) for n in names)
     counts = {n: sum(a.endswith(f"/progress/{n}") for _, a, _ in rig.out.messages) for n in names}
     assert len(set(counts.values())) == 1 and counts["dwell"] > 5
     sent = {a.rsplit("/", 1)[-1] for _, a, _ in rig.out.messages if "/progress/" in a}
-    assert sent == set(names)  # no /progress/hold any more
+    assert sent == set(names)  # no /progress/hold or /progress/recentre any more
 
 
 def test_progress_follows_each_transition():
@@ -671,19 +585,17 @@ def test_progress_follows_each_transition():
     seen = [args[0] for _, a, args in rig.out.messages if a.endswith("/progress/calibration")]
     assert max(seen) > 0.9 and rig.out.last("/progress/calibration") == (0.0,)  # back to 0 once active
     rig.head.look(yaw=40, pitch=5)
-    rig.run(1.5)
-    rig.head.nod(rig.t)
-    rig.run(1.0)
-    assert rig.state == State.ACTIVE and rig.out.events("selected")
-    assert rig.out.last("/progress/dwell") == (0.0,)  # not during the nod cooldown
+    n = len(rig.out.messages)
     rig.run(2.0)
-    assert rig.out.last("/progress/dwell") == (1.0,)  # still facing it, cooldown over
-    rig.head.shake(rig.t)
-    rig.run(0.8)
-    if rig.state == State.RESETTING:
-        assert rig.out.last("/progress/recentre")[0] > 0
-    rig.run(3.0)
-    assert rig.out.last("/progress/recentre") == (0.0,)
+    dwell = [args[0] for _, a, args in rig.out.messages[n:] if a.endswith("/progress/dwell")]
+    assert any(0 < d < 1 for d in dwell)  # rises over min_dwell_s (0.4 s)...
+    assert rig.out.last("/progress/dwell") == (1.0,)  # ...and is held at 1 while facing it
+    rig.head.nod(rig.t)  # head movement on the same screen does not restart it
+    rig.run(1.0)
+    assert rig.out.last("/progress/dwell") == (1.0,)
+    rig.head.look(yaw=-40)
+    rig.run(0.3)
+    assert rig.out.last("/progress/dwell")[0] < 1  # a new target starts again
 
 
 def test_putdown_progress_rises_as_the_headset_lies_still():
@@ -876,39 +788,45 @@ def test_handover_from_active_ends_the_session():
     rig.start_session()
     rig.head.look(yaw=40, pitch=5)
     rig.run(1.5)
-    rig.head.nod(rig.t)
-    rig.run(3.0)
-    assert rig.out.last("/state/selected")[0] == "2"
+    ended = rig.engine.sessions_ended
     rig.engine.command("handover", (), rig.t)
     assert rig.state == State.IN_HANDS
+    assert rig.engine.sessions_ended == ended + 1
     assert rig.out.last("/state") == ("in_hands",)
-    assert rig.out.last("/state/selected") == ("-1", -1.0)  # the next visitor starts afresh
-    assert rig.out.last("/state/target") == ("-1", -1.0)
+    assert rig.out.last("/state/target") == ("-1",)
     n_pose = sum(a.endswith("/pose") for _, a, _ in rig.out.messages)
-    rig.head.nod(rig.t)  # nods and shakes do nothing in in_hands
-    rig.run(1.0)
-    rig.head.shake(rig.t)
+    rig.head.shake(rig.t)  # visitors handling it: no tracking in in_hands
     rig.run(2.0)
     assert rig.state == State.IN_HANDS
     assert sum(a.endswith("/pose") for _, a, _ in rig.out.messages) == n_pose  # not tracking
-    assert rig.out.events("selected") == [("selected", "2")]
     rig.calibrate()
     assert rig.state == State.ACTIVE
 
 
-def test_handover_from_resetting():
+def test_recalibrate_from_active_ends_the_session():
+    # TouchDesigner may start the next visitor with a calibration straight
+    # from active, without a handover first.
     rig = Rig(seed=42)
     rig.start_session()
-    rig.head.shake(rig.t)
-    for _ in range(40):
-        rig.run(0.05)
-        if rig.state == State.RESETTING:
-            break
-    assert rig.state == State.RESETTING
+    rig.head.look(yaw=40, pitch=5)
+    rig.run(1.5)
+    assert rig.out.last("/state/target") == ("2",)
+    ended = rig.engine.sessions_ended
+    rig.calibrate()  # the next visitor, already wearing it, looks ahead and keeps still
+    assert rig.engine.sessions_ended == ended + 1
+    assert ("/nc/state/target", ("-1",)) in [(a, args) for _, a, args in rig.out.messages]
+    assert rig.state == State.ACTIVE
+    assert rig.engine.sessions_ended == ended + 1  # calibrating -> active ends nothing
+
+
+def test_a_calibration_from_in_hands_does_not_end_another_session():
+    rig = Rig(seed=48)
+    rig.start_session()
+    ended = rig.engine.sessions_ended
     rig.engine.command("handover", (), rig.t)
-    assert rig.state == State.IN_HANDS
-    rig.run(4.0)
-    assert rig.state == State.IN_HANDS  # the reset timeout does not bring it back
+    rig.engine.command("recalibrate", (), rig.t)  # in_hands -> calibrating: same handover
+    assert rig.state == State.CALIBRATING
+    assert rig.engine.sessions_ended == ended + 1
 
 
 def test_handover_is_ignored_outside_a_session():
@@ -972,51 +890,17 @@ def test_auto_calibrate_calibrates_by_itself_through_in_hands():
     assert ("idle", "calibrating") not in zip(states, states[1:])
 
 
-def test_a_double_nod_selects_once():
-    rig = Rig(seed=45)
-    rig.start_session()
-    rig.head.look(yaw=-40, pitch=5)
-    rig.run(1.5)
-    rig.head.nod(rig.t)
-    rig.head.nod(rig.t + 1.0)  # second nod lands inside nod_cooldown_s
-    rig.run(2.0)
-    assert rig.state == State.ACTIVE
-    assert rig.out.events("selected") == [("selected", "0")]
-    assert ("nod_ignored", "cooldown") in rig.out.events("nod_ignored")
-    rig.run(1.0)  # cooldown over: a nod selects again
-    rig.head.nod(rig.t)
-    rig.run(1.0)
-    assert rig.out.events("selected") == [("selected", "0"), ("selected", "0")]
-
-
-def test_the_target_is_held_during_the_nod_cooldown():
-    rig = Rig(seed=46)
-    rig.start_session()
-    rig.head.look(yaw=-40, pitch=5)
-    rig.run(1.5)
-    rig.head.nod(rig.t)
-    rig.run(0.9)
-    assert rig.out.events("selected") == [("selected", "0")]
-    rig.head.look(yaw=40)  # turns away straight after selecting
-    rig.run(0.9)
-    assert rig.out.last("/state/target")[0] == "0"  # held
-    rig.run(1.5)
-    assert rig.out.last("/state/target")[0] == "2"  # follows again
-
-
-def test_state_is_never_selected():
+def test_there_is_no_selected_or_resetting_state():
     rig = Rig(seed=47)
     rig.start_session()
     rig.head.look(yaw=0, pitch=5)
     rig.run(1.5)
     rig.head.nod(rig.t)
+    rig.head.shake(rig.t + 1.0)
     rig.run(3.0)
-    assert rig.out.events("selected")
-    assert rig.out.last("/state/selected")[0] == "1"
     states = {args[0] for _, a, args in rig.out.messages if a.endswith("/nc/state")}
-    assert "selected" not in states
     assert states <= {s.value for s in State}
-    assert "selected" not in {s.value for s in State}
+    assert {s.value for s in State} == {"disconnected", "idle", "in_hands", "calibrating", "active"}
     assert not any(a.endswith("/progress/hold") for _, a, _ in rig.out.messages)
 
 

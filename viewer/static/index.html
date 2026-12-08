@@ -535,7 +535,7 @@ scene.add(camHit);
 // corner seen from inside, u = the wall's left-to-right direction.
 const WALL_NAMES = ["left", "front", "right", "back"];  // room.WALL_INDEX
 const COLS = ["left", "middle", "right"];
-// /state/target and /state/selected surface ID -> region key: "1" -> "middle",
+// /state/target and /cam/state/selected surface ID -> region key: "1" -> "middle",
 // "2.1" -> "right/bottom"; "-1" -> null.
 function surfaceKey(id) {
   const [c, a] = String(id).split(".");
@@ -582,11 +582,10 @@ const projection = new GazeProjection(scene, conf.room, new THREE.Vector3(VISITO
 
 // --- live state -----------------------------------------------------------
 // Engine /progress/* (0..1), each a pending state change, with what it leads to.
-const PROGRESS = [["calibration", "calibration"], ["dwell", "dwell"], ["putdown", "put down → idle"],
-  ["recentre", "recentre → active"]];
+const PROGRESS = [["calibration", "calibration"], ["dwell", "dwell"], ["putdown", "put down → idle"]];
 let barsSig = null;
 const S = { yaw: 0, pitch: 0, roll: 0, state: "-", target: null, dwell: 0, calibration: 0,
-  lastBeat: 0, lastMsg: 0, selected: null, selectedAt: -1e9, flashAt: -1e9, lastHeadset: -1e9, lastPose: -1e9,
+  lastBeat: 0, lastMsg: 0, flashAt: -1e9, lastHeadset: -1e9, lastPose: -1e9,
   gaze: null, lastGaze: -1e9 };
 // The camera bench (/nc/cam/*), and how often it agrees with the IMU.
 const C = { yaw: 0, pitch: 0, target: null, dwell: 0, state: "-", lastPose: -1e9, lastMsg: -1e9,
@@ -630,7 +629,6 @@ function onMessage(a, v) {
     case "progress/dwell": S.dwell = Number(v[0]); break;
     case "progress/calibration": S.calibration = Number(v[0]); break;
     case "progress/putdown": S.putdown = Number(v[0]); break;
-    case "progress/recentre": S.recentre = Number(v[0]); break;
     case "engineHeartbeat": S.lastBeat = performance.now(); break;
     case "state":
       if (v[0] !== S.state) logLine(`state ${v[0]}`);
@@ -643,7 +641,6 @@ function onMessage(a, v) {
     case "event":
       logLine(v.join(" "));
       if (["confirm", "recenter", "calibrated", "reset"].includes(v[0])) S.flashAt = performance.now();
-      if (v[0] === "selected") { S.selected = surfaceKey(v[1]); S.selectedAt = performance.now(); }
       if (v[0] === "engine_started" && v[1]) {  // older engines send no version
         $("version").textContent = v[1] === conf.version ? `v${v[1]}` : `engine v${v[1]} · viewer v${conf.version}`;
       }
@@ -895,21 +892,16 @@ function frame() {
   gaze.setLength(len, Math.min(0.25, len * 0.1), 0.08);
   hit.position.copy(VISITOR).addScaledVector(d, len);
 
-  const sinceSel = (now - S.selectedAt) / 1000;
+  // The engine does not select (0.16.0): the target brightens with the dwell.
   for (const [key, mesh] of Object.entries(regions)) {
     const col = new THREE.Color(COL_COLOR[key.split("/")[0]]);
     let op = 0.12;
     if (key === S.target) op = 0.35 + 0.45 * S.dwell;
-    if (key === S.selected && sinceSel < 2) {
-      const pulse = 0.5 + 0.5 * Math.cos(sinceSel * Math.PI * 4);
-      col.lerp(white, pulse * (1 - sinceSel / 2));
-      op = 0.9;
-    }
     mesh.material.color.copy(col);
     mesh.material.opacity = op;
   }
   projection.update({ yaw: S.yaw, pitch: S.pitch, time: now / 1000,
-    highlight: S.target ? S.dwell : 0, selected: sinceSel < 2 ? 1 - sinceSel / 2 : 0 });
+    highlight: S.target ? S.dwell : 0 });
   // In the visitor's view the hit sphere would sit on the reticle.
   hit.visible = gaze.visible = !firstPerson;
 

@@ -29,7 +29,7 @@ python viewer/nc_viewer.py --osc-port 7003
 ```
 
 **Cards.** Left, what is happening: **state** (the engine state: disconnected,
-idle, in_hands, calibrating, active or resetting; a progress bar per pending change, with room kept for two so the cards below move less,
+idle, in_hands, calibrating or active; a progress bar per pending change, with room kept for two so the cards below move less,
 the engine link and the phase), **headset** (label, battery and time left with
 `muse_direct`, yaw/pitch/roll while tracking; in its heading the `/nc/worn` word
 ("on its stand", or "in hands" in orange; nothing while it is on a head; on
@@ -40,8 +40,8 @@ bad, dark off or no headset; hover for the verdict) and a heart for the PPG
 from `/nc/heart` (green and beating at the heart rate with the bpm next to it,
 yellow while there is no estimate yet, dark when nothing arrives); and from `/nc/calib/imu` the gyro bias and where
 it came from (orange when it came from the 2 s worn mean instead of the stand),
-time since calibration, the yaw corrected since then (re-anchoring plus shake
-resets; orange above 12°, red above 30° = drift), gyro samples at full scale,
+time since calibration, the yaw corrected since then (yaw zeroed by
+`/nc/cmd/reset`; orange above 12°, red above 30° = drift), gyro samples at full scale,
 and links to the status page's `/eeg` and `/osc` pages), and **scene** (what
 the 3D view shows: target, aim, the gaze projection's hit, the camera
 comparison). Right, the set-up: **room** (the room in use, the selection
@@ -153,7 +153,7 @@ are at ±29.05° yaw.
 | `uTex` | sampler2D | screen content (screens only), uv (0,0) = bottom-left |
 | `uTime` | float | seconds |
 | `uHighlight` | float | `/nc/progress/dwell` while a target is faced, else 0 |
-| `uSelected` | float | 1 at `/nc/event selected`, fading to 0 over 2 s |
+| `uSelected` | float | selection flash; always 0 since 0.16.0 (the engine does not select) |
 | `uOrigin` | vec3 | world position of the room origin (the vertex shader subtracts it) |
 
 Screenshots: `screenshots/` (room view, visitor's view at a corner, back wall).

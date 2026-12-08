@@ -7,8 +7,8 @@ its own outputs in the engine's layout, under /nc/cam/:
 
   bench sends                     engine publishes
   /state name                     /state name
-  /target col row                 /state/target surface age_s   (as /nc/state/target)
-  /selected col row               /state/selected surface age_s (as /nc/state/selected)
+  /target col row                 /state/target surface age_s   (surface as /nc/state/target)
+  /selected col row               /state/selected surface age_s (the camera's own selection)
   /dwell x                        /progress/dwell x
   /pose yaw pitch roll            /pose (yaw wrapped to [-180, 180)), then /aimTile tile, /aimUv u v
   /event selected col row         /event selected surface
@@ -21,7 +21,7 @@ with these changes:
     first message and camera_lost after camera_stopped or stale_after_s of
     silence, then /nc/cam/state idle, /nc/cam/state/target -1 -1 and
     /nc/cam/progress/dwell 0, so no stale highlight stays on screen;
-  - while the phase is watching, selections are blocked as nods are: the
+  - while the phase is watching, selections are blocked: the
     bench's /selected is dropped, /event selected becomes
     /nc/cam/event selected_ignored watching, and /state selected is sent as
     active;
@@ -46,13 +46,41 @@ from collections.abc import Callable
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_server import BlockingOSCUDPServer
 
-from .engine import Output, Selections, aim_args
+from .engine import NO_SURFACE, Output, aim_args
 from .room import wrap_deg
 from .setups import COLUMNS
 from .targets import Target
 from .oscwatch import CAM, OscWatch
 
 log = logging.getLogger(__name__)
+
+
+class Selections:
+    """The surfaces the camera bench selected during the current visitor's
+    session, for the ages in /cam/state/target and /cam/state/selected.
+    Cleared for a new visitor. (The headset side does not select.)"""
+
+    def __init__(self) -> None:
+        self.clear()
+
+    def clear(self) -> None:
+        self._at: dict[str, float] = {}
+        self.last: str | None = None
+
+    def add(self, surface: str, t: float) -> None:
+        self._at[surface] = t
+        self.last = surface
+
+    def age(self, surface: str | None, now: float) -> float:
+        """Seconds since `surface` was last selected; -1 = never (or no surface)."""
+        t = self._at.get(surface) if surface is not None else None
+        return -1.0 if t is None else round(max(0.0, now - t), 1)
+
+    def target_args(self, surface: str | None, now: float) -> tuple[str, float]:
+        return (surface or NO_SURFACE), self.age(surface, now)
+
+    def selected_args(self, now: float) -> tuple[str, float]:
+        return self.target_args(self.last, now)
 
 # What the engine takes from the bench (after the prefix /nc/cam/).
 FORWARD = ("state", "target", "dwell", "selected", "pose", "event", "calib")

@@ -14,7 +14,6 @@ from neurocinema.engine import State
     (State.IDLE, True, True, 4, (WORN_OFF, "on its stand")),  # the state decides, not the sensors
     (State.CALIBRATING, True, None, None, (WORN_ON, "calibrating")),
     (State.ACTIVE, True, False, 0, (WORN_ON, "tracking")),
-    (State.RESETTING, True, None, None, (WORN_ON, "tracking")),
     (State.IN_HANDS, True, None, None, (WORN_IN_HANDS, "in hands")),
     (State.IN_HANDS, True, False, 1, (WORN_IN_HANDS, "in hands")),  # one electrode alone is not enough
     (State.IN_HANDS, True, True, 0, (WORN_ON, "pulse")),

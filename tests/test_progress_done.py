@@ -5,7 +5,7 @@ from helpers import RecordingOutput, Rig
 
 from neurocinema.camera import DWELL_DONE_S, CameraRelay
 from neurocinema.config import Config
-from neurocinema.engine import Engine, State
+from neurocinema.engine import State
 from neurocinema.sim.head import VirtualHead
 
 
@@ -28,24 +28,6 @@ def test_calibration_sends_1_then_0():
     assert_completes(series(rig, "calibration"))
 
 
-def test_recentre_after_a_shake_sends_1_then_0():
-    rig = Rig(seed=34)
-    rig.start_session()
-    rig.head.shake(rig.t)
-    rig.run(4.0)
-    assert rig.out.events("reset") and rig.state == State.ACTIVE
-    assert_completes(series(rig, "recentre"))
-
-
-def test_a_reset_command_completes_no_recentre():
-    rig = Rig(seed=34)
-    rig.start_session()
-    rig.engine.command("reset", (), rig.t)
-    rig.run(0.5)
-    assert rig.out.events("reset")
-    assert 1.0 not in series(rig, "recentre")
-
-
 def test_putdown_sends_1_then_0():
     cfg = Config()
     rig = Rig(cfg, head=VirtualHead(seed=8, worn=False, gyro_noise_dps=0.27))
@@ -59,18 +41,6 @@ def test_putdown_sends_1_then_0():
     rig.run(2.0 + cfg.imu.spread_window_s + cfg.interaction.idle_still_s + 1.0)
     assert rig.state == State.IDLE
     assert_completes(series(rig, "putdown"))
-
-
-@pytest.mark.skipif("hold" not in Engine.PROGRESS, reason="no selection hold in this engine")
-def test_selection_hold_sends_1_then_0():
-    rig = Rig(seed=34)
-    rig.start_session()
-    rig.head.look(yaw=40, pitch=5)
-    rig.run(1.5)
-    rig.head.nod(rig.t)
-    rig.run(3.0)
-    assert rig.out.events("selected") and rig.state == State.ACTIVE
-    assert_completes(series(rig, "hold"))
 
 
 # --- the camera relay ----------------------------------------------------------------------------

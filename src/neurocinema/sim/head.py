@@ -1,7 +1,7 @@
 """A virtual head wearing a virtual Muse: turns poses into raw IMU readings.
 
 Used by the simulator source and by the tests, so the whole pipeline (fusion,
-gestures, state machine) runs on realistic signals: gyro bias and noise,
+targets, state machine) runs on realistic signals: gyro bias and noise,
 gravity seen through a band that sits crooked on the head, small postural sway.
 
 World frame: x forward (towards the middle screen), y left, z up.
@@ -107,6 +107,8 @@ class VirtualHead:
         if pitch is not None:
             self.target_pitch = pitch
 
+    # Head movements for tests and benches (the engine no longer reads
+    # gestures): a quick pitch dip, and a fast left-right oscillation.
     def nod(self, t: float) -> None:
         self._gestures.append(("nod", t, 16.0))
 

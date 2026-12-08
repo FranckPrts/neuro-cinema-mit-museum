@@ -89,19 +89,3 @@ def test_since_only_changes_on_change():
     assert not tr.update(2.0, 1, 6)
     assert tr.since == 1.0
     assert tr.dwell(3.0) == 2.0
-
-
-def test_history_returns_target_at_a_past_time():
-    tr = tracker("split")
-    tr.update(1.0, -40, 10)
-    tr.update(2.0, 0, 10)
-    tr.update(3.0, 40, 10)
-    assert tr.at(2.5) == (Target("middle", "top"), 2.0)
-    assert tr.at(0.5) == (None, None)
-
-
-def test_hold_row_keeps_top_bottom_but_tracks_column():
-    tr = tracker("split")
-    tr.update(0.0, 0, 10)
-    tr.update(0.1, 40, -10, hold_row=True)
-    assert tr.current == Target("right", "top")

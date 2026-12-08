@@ -1,11 +1,13 @@
-# Neurocinema: head-gesture engine
+# Neurocinema: head-tracking engine
 
 Layer A of the Neurocinema installation. A visitor wearing a Muse 2 faces one of
-three screens (one full-height target per screen: left, middle, right) and
-**nods** to choose. Splitting each screen into a **top** and **bottom** half
-(six targets) is parked, one setting away (see [Selection areas](#selection-areas)).
-A **head shake** while facing the middle screen re-centres the system. The
-engine reads the headset's accelerometer + gyroscope and sends everything to
+three screens (one full-height target per screen: left, middle, right). The
+engine streams where they aim and how long they have faced a target;
+TouchDesigner decides what was chosen, and when to re-centre (`/nc/cmd/reset`)
+or calibrate for the next visitor (`/nc/cmd/recalibrate`). There are no head
+gestures (nod and shake were removed in 0.16.0). Splitting each screen into a
+**top** and **bottom** half (six targets) is parked, one setting away (see
+[Selection areas](#selection-areas)). The engine reads the headset's accelerometer + gyroscope and sends everything to
 TouchDesigner over OSC. It recovers from dropouts and crashes by
 itself.
 
@@ -13,7 +15,7 @@ itself.
 Muse 2 ──BLE (in-process, muselsl's Muse class)──► ACC + GYRO 52 Hz, PPG, EEG
                    │
                    ▼
-               nc-engine ── fusion ─ gestures ─ targets ─ state machine
+               nc-engine ── fusion ─ targets ─ state machine
                    │  ▲  ▲
                    │  │  └── OSC :7004 /nc/cam/* ── camera bench (optional, bench/camera)
          OSC :7000 ▼  │ OSC :7001
@@ -89,9 +91,9 @@ nc-engine --sim
 
 Keys: arrows to turn and look up/down, `1 2 3` face left/middle/right (the
 active selection setup's centres), `s` next selection setup, `t b`
-look up/down (top/bottom with the split on), `n` nod, `h` shake, `o` take the headset off/put it on, `c` drop
+look up/down (top/bottom with the split on), `o` take the headset off/put it on, `c` drop
 the connection, `k` calibrate now (as TouchDesigner's `/nc/cmd/recalibrate`),
-`v` hand over (`/nc/cmd/handover`), `q` quit. The virtual head starts idle:
+`v` hand over (`/nc/cmd/handover`), `r` re-centre (`/nc/cmd/reset`), `q` quit. The virtual head starts idle:
 move it (or press `o` twice) to pick it up (`in_hands`), then press `k` and
 keep still for 2 s. With the status page's calibration mode on "when the
 headset is picked up" (or `interaction.auto_calibrate = true`) picking it up
@@ -170,7 +172,7 @@ error at each screen). Everything reads the room `[targets] room` picks
 `nc-osc-record` saves what the engine sends on OSC; `nc-osc-play` sends it
 again later with the original timing, so TouchDesigner can be built and tested
 without a headset or a visitor. Only the engine's OSC output is recorded (pose,
-targets, gestures, state, events, `/nc/cam/...`): no sensor samples, and never
+targets, state, events, `/nc/cam/...`): no sensor samples, and never
 EEG: `/nc/eeg/...` is dropped on arrival, even with `--filter /nc/eeg`.
 
 1. Have the engine also send to 7005, in `config/local.toml` (then restart it):
@@ -183,7 +185,7 @@ EEG: `/nc/eeg/...` is dropped on arrival, even with `--filter /nc/eeg`.
 2. Record, Ctrl-C to stop (files go to `recordings/osc/`, which git ignores):
 
    ```bash
-   nc-osc-record --name nods-left-top
+   nc-osc-record --name aim-left-top
    ```
 
 3. Play back to TouchDesigner (stop `nc-engine` first, or both send to 7000):
@@ -229,8 +231,8 @@ and still play.
    screens' edges); every setup stays switchable while running. With the top/bottom split
    on (`areas = "split"`), set `split_pitch_deg` if the screens' divider is
    not at the calibration gaze height.
-5. Tune gestures with real visitors (see the checklist below). The
-   `nod_ignored` events and the `motion` value in `nc-monitor` help.
+5. Check aim with real visitors (see the checklist below). `/nc/state/target`,
+   `/nc/progress/dwell` and the `motion` value in `nc-monitor` help.
 
 ## Status page: calibrate, put down, re-centre
 
@@ -263,7 +265,7 @@ and shows on the OSC monitor under that address (the page names it on hover):
   While idle and still it learns the gyro bias ("On the stand": 5 s minimum,
   10 s better), and the next calibration starts from it.
 - **Re-centre**: the visitor faces the middle screen; this resets the
-  left/right drift, like a head shake.
+  left/right drift (`/nc/cmd/reset`).
 - **Calibration starts: when TouchDesigner says so / when the headset is
   picked up**: the calibration mode. "TouchDesigner" (the museum) waits for
   `/nc/cmd/recalibrate` after a pickup; "picked up" (no TouchDesigner, bench
@@ -573,7 +575,7 @@ say little about brain state. Those artifacts are deliberately not filtered out
 |---|---|---|
 | `-1` | `no data` | no headset data (`disconnected`) |
 | `0` | `on its stand` (or `waiting for its stand after a swap`) | `idle` |
-| `1` | `calibrating`, `tracking`, `pulse` or `eeg contact` | `calibrating`, `active`, `resetting`; or `in_hands` with a pulse found by the PPG or at least two electrodes ok or good |
+| `1` | `calibrating`, `tracking`, `pulse` or `eeg contact` | `calibrating`, `active`; or `in_hands` with a pulse found by the PPG or at least two electrodes ok or good |
 | `2` | `in hands` | `in_hands` without a pulse or EEG contact: picked up, maybe not on a head yet |
 
 The engine state decides; the pulse sensor and EEG contact only tell a head
@@ -682,7 +684,7 @@ validated standard.
 
 **Blinks** (`[eeg.blink]`), on AF7 and AF8. In their own words, an MNE-style
 1–10 Hz EOG heuristic, not a validated classifier. Reported only, not wired to
-any gesture.
+anything else.
 - **Thresholds**: each electrode's signal is filtered to 1–10 Hz (the blink
   trace) and above 20 Hz (the muscle trace). A threshold per electrode,
   max(6 × SD of the blink trace, 3 × SD of the raw signal) over the last 2 s, is
@@ -742,13 +744,17 @@ Not verified on hardware yet:
 | `idle` | headset not worn (attract mode) | strong motion (someone picks it up: `in_hands`), or `/cmd/start` / `/cmd/recalibrate` (`calibrating`) |
 | `in_hands` | off its stand and moving, nobody calibrated (visitors pass it on between chapters) | `/cmd/recalibrate` or `/cmd/start` (`calibrating`); lying on its stand for `idle_still_s`, 10 s (`idle`, with `/progress/putdown`) |
 | `calibrating` | "look at the middle screen and keep still" | 2 s of stillness (→ `active`). Only for a calibration the engine started by itself (calibrating on pickup): back to `idle` if that stillness was as quiet as the headset's stand (handled on the stand, then left there) |
-| `active` | tracking: `/state/target` and `/progress/dwell` update | shake (`resetting`), headset off (`idle`), `/cmd/handover` (`in_hands`). A nod that selects stays `active` |
-| `resetting` | shake seen; waiting for the head to settle | still for 0.3 s (or 3 s), yaw zeroed, `active`; `/cmd/handover` (`in_hands`), headset off (`idle`) |
+| `active` | tracking: `/aimTile`, `/aimUv`, `/state/target` and `/progress/dwell` update | headset off (`idle`), `/cmd/handover` (`in_hands`), `/cmd/recalibrate` or `/cmd/start` (`calibrating`, a new visitor). `/cmd/reset` zeroes yaw and stays `active` |
 
 - Calibration starts only when TouchDesigner says so (`/nc/cmd/recalibrate`
   or `/nc/cmd/start`), never because the headset moved: visitors hand it on
   between chapters. `/nc/cmd/handover` ends a visitor's session at once (e.g.
-  at the end of a chapter) and clears `/nc/state/selected`, as `idle` does.
+  at the end of a chapter), as `idle` does: the target drops and the app
+  clears its EEG and heart-rate history.
+- `/nc/cmd/recalibrate` (or `/nc/cmd/start`) from `active` also ends the
+  session: TouchDesigner may start the next visitor with a calibration straight
+  away, without a handover first. A reconnect in the middle of a visit still
+  resumes it in `in_hands`.
 - **Calibration mode** (`/nc/auto_calibrate`, 0 or 1): for running without
   TouchDesigner, `/nc/cmd/auto_calibrate 1` (or the status page's switch, or
   `interaction.auto_calibrate = true` at startup) makes `in_hands` go straight
@@ -759,17 +765,14 @@ Not verified on hardware yet:
   (`/nc/cmd/recalibrate`, `/nc/cmd/start`, Calibrate now) is never rejected
   that way: a very still head can be as quiet as a stand (headset E: 0.39 °/s
   worn against a 0.41 °/s line).
-- A selection is an event (`/nc/event selected <surface>`, `/nc/state/selected`),
-  not a state: the engine stays `active`. For `nod_cooldown_s` (2 s) after it,
-  further nods are ignored (`/nc/event nod_ignored cooldown`, so a double nod
-  selects once) and the target is held where it was.
-
-- A nod only selects after looking at the target for `min_dwell_s` (0.4 s), and
-  only in the `choosing` phase. TouchDesigner sets the phase from the film
-  timeline (`/nc/cmd/phase watching|choosing`).
-- The selected target is the one faced **when the nod began**.
-- Each selection pulls yaw halfway back to that screen's centre, so drift
-  rarely builds up. The shake is the visitor's manual fix.
+- The engine does not select (since 0.16.0: no nods, no shakes, no
+  `/nc/state/selected`). TouchDesigner decides what was chosen from
+  `/nc/state/target` and `/nc/progress/dwell`, which rises from 0 to 1 over
+  `min_dwell_s` (0.4 s) of facing the same target and stays at 1 until the
+  target changes.
+- Yaw is integrated from the gyro and drifts. Only `/nc/cmd/reset` (the visitor
+  faces the middle screen) and a calibration zero it, so TouchDesigner (or
+  staff, with Re-centre) chooses when.
 - Pitch is measured against gravity and does not drift. It only limits the
   targets (more than `max_pitch_deg`, 40°, above or below = no target),
   unless the top/bottom split is on (below).
@@ -781,7 +784,7 @@ Not verified on hardware yet:
   picks the one at startup, `nc-engine --setup <name>` overrides it, and
   `/nc/cmd/setup <name>` (or the viewer's dropdown, or `s` in the simulator)
   switches while running without recalibrating. The surface IDs in
-  `/nc/state/target` and `/nc/state/selected` are unchanged; only which angles
+  `/nc/state/target` are unchanged; only which angles
   map to which column changes.
 
 ### Selection areas
@@ -791,8 +794,7 @@ Not verified on hardware yet:
 - `"full"` (default): one full-height target per column. Surface IDs `"0"`
   `"1"` `"2"` (left, middle, right).
 - `"split"` (parked): top and bottom halves divided by pitch at
-  `split_pitch_deg`, with a `pitch_hysteresis_deg` dead band, and the row
-  held while a nod is under way: six targets, surface IDs `"0.0"` (left top)
+  `split_pitch_deg`, with a `pitch_hysteresis_deg` dead band: six targets, surface IDs `"0.0"` (left top)
   to `"2.1"` (right bottom).
 
 To turn the split back on, set it for every setup in `config/local.toml` (or
@@ -819,7 +821,7 @@ The default, `imu.backend = "vqf"`, uses [VQF](https://vqf.readthedocs.io),
 which estimates "up" and the gyro bias with an accelerometer filtered in a
 near-inertial frame and a Kalman bias estimate. `imu.backend = "complementary"`
 switches back to the complementary filter (the default until 2026-11-10). Only
-those two estimates differ: yaw, gestures, targets and re-centring are shared.
+those two estimates differ: yaw, targets and re-centring are shared.
 `bench/imu/` replays headset recordings through both to compare them. VQF can
 only follow a gyro bias up to `imu.vqf_bias_clip_dps`
 per axis (10 °/s; headset C has about 6 °/s on one axis). Above it pitch is
@@ -848,8 +850,8 @@ The engine's output comes in three groups, plus progress and health:
 - **aim**: `/nc/aimTile`, the screen the gaze is on, and `/nc/aimUv`,
   where it falls across the three screens taken as one strip;
 - **absolute**: `/nc/pose`, the head's yaw, pitch and roll;
-- **state**: `/nc/state`, `/nc/state/target`, `/nc/state/selected`: the
-  interaction state, the target aimed at and the last selection; `/nc/worn`,
+- **state**: `/nc/state`, `/nc/state/target`: the interaction state and the
+  target aimed at; `/nc/worn`,
   whether the headset is on a head (while it is not, EEG and heart rate go
   quiet: [Not worn](#not-worn-nc-worn));
 - **progress**: `/nc/progress/*`, how far each pending state change has got.
@@ -861,21 +863,19 @@ split (`.0` top, `.1` bottom): `"1"`, `"2.1"`. `"-1"` = none.
 
 | Address | Arguments | When |
 |---|---|---|
-| `/nc/aimTile` | tile (int: `0` left, `1` front = middle screen, `2` right, `-1` off the screens) | 30 Hz while tracking (with each `/nc/pose`, just before `/nc/aimUv`). See [aimTile, aimUv](#aimtile-aimuv) |
-| `/nc/aimUv` | u, v (floats; u 0..1 across all three screens as one strip, v 0..1 up a screen) | 30 Hz while tracking (with each `/nc/pose`). See [aimTile, aimUv](#aimtile-aimuv) |
-| `/nc/pose` | yaw, pitch, roll (degrees) | 30 Hz while tracking. + = right / up / right ear down. yaw is -180 to 180, 0 = middle screen |
-| `/nc/state` | `disconnected` `idle` `in_hands` `calibrating` `active` `resetting` | on change, and every second. A selection is not a state (see `/nc/event selected`) |
-| `/nc/state/target` | surface (string, `"-1"` = none), age_s (float: seconds since that surface was last selected, `-1` = not this session) | on change, after a selection, and every second. The target with hysteresis: what a nod would select |
-| `/nc/state/selected` | surface (string), age_s (float: seconds since). `"-1" -1` = nothing selected this session | on a selection, when a new visitor starts (`idle`, or `/cmd/handover`), and every second |
+| `/nc/aimTile` | tile (int: `0` left, `1` front = middle screen, `2` right, `-1` off the screens) | 30 Hz while `active` (with each `/nc/pose`, just before `/nc/aimUv`). See [aimTile, aimUv](#aimtile-aimuv) |
+| `/nc/aimUv` | u, v (floats; u 0..1 across all three screens as one strip, v 0..1 up a screen) | 30 Hz while `active` (with each `/nc/pose`). See [aimTile, aimUv](#aimtile-aimuv) |
+| `/nc/pose` | yaw, pitch, roll (degrees) | 30 Hz while `active`. + = right / up / right ear down. yaw is -180 to 180, 0 = middle screen |
+| `/nc/state` | `disconnected` `idle` `in_hands` `calibrating` `active` | on change, and every second (`resetting` was removed in 0.16.0) |
+| `/nc/state/target` | surface (string, `"-1"` = none) | on change, and every second. The target aimed at, with hysteresis. Since 0.16.0 no age argument, and no `/nc/state/selected`: the engine does not select |
 | `/nc/progress/calibration` | 0.0 to 1.0 | 30 Hz, always (0 unless `calibrating`): calibrating → active |
-| `/nc/progress/dwell` | 0.0 to 1.0 | 30 Hz, always (0 unless `active`, and during `nod_cooldown_s` after a selection): time facing the target; 1.0 = a nod would be accepted |
-| `/nc/progress/putdown` | 0.0 to 1.0 | 30 Hz, always: as still as the stand for `idle_still_s` → `idle`, from `active`, `resetting` or `in_hands` (drops to 0 when the headset moves) |
-| `/nc/progress/recentre` | 0.0 to 1.0 | 30 Hz, always (0 unless `resetting`): head settling after a shake |
-| `/nc/phase` | `choosing` / `watching` | on change, and every second |
+| `/nc/progress/dwell` | 0.0 to 1.0 | 30 Hz, always (0 unless `active`): time facing the current target / `min_dwell_s` (0.4 s), held at 1.0 until the target changes |
+| `/nc/progress/putdown` | 0.0 to 1.0 | 30 Hz, always: as still as the stand for `idle_still_s` → `idle`, from `active` or `in_hands` (drops to 0 when the headset moves) |
+| `/nc/phase` | `choosing` / `watching` | on change, and every second. Only gates the camera relay's selections now |
 | `/nc/auto_calibrate` | 0 = calibration waits for `/nc/cmd/recalibrate` (TouchDesigner), 1 = calibrates by itself on pickup | on change, and every second |
 | `/nc/worn` | worn (int: `-1` no data, `0` on its stand, `1` on a head, `2` in hands), reason (string) | on change, every second, and on `/cmd/snapshot`. While 0 or -1 the EEG signal sends 0.0 once and the bands and `/nc/heart` -1 once, then they stop: the flat line means "not worn". See [Not worn](#not-worn-nc-worn) |
-| `/nc/event` | name [args] | `engine_started <version>` (version string e.g. `0.12.3`, since 0.12.3; older engines send no arg), `engine_stopped`, `calibrated`, `calibration_slow`, `nod`, `shake`, `reset`, `selected <surface>`, `nod_ignored <watching\|no_target\|dwell\|cooldown>`, `setup <name>` |
-| `/nc/calib/imu` | backend, bias_source (`idle` `worn` `vqf` `none`), bias_dps (float), since_s (float, -1 = not calibrated), yaw_corrected_deg (float: re-anchoring + shake resets since calibration; large = drift), clipped (int: gyro samples at full scale since calibration) | on calibration, `/cmd/snapshot`, and every 5 s |
+| `/nc/event` | name [args] | `engine_started <version>` (version string e.g. `0.12.3`, since 0.12.3; older engines send no arg), `engine_stopped`, `calibrated`, `calibration_slow`, `reset`, `setup <name>` (`nod`, `shake`, `selected`, `nod_ignored` were removed in 0.16.0) |
+| `/nc/calib/imu` | backend, bias_source (`idle` `worn` `vqf` `none`), bias_dps (float), since_s (float, -1 = not calibrated), yaw_corrected_deg (float: yaw zeroed by `/cmd/reset` since calibration; large = drift), clipped (int: gyro samples at full scale since calibration) | on calibration, `/cmd/snapshot`, and every 5 s |
 | `/nc/calib/room` | from_room (0/1), room_hash (string), left, middle, right screen centre yaws, then column bounds lo, left\|middle, middle\|right, hi (degrees) | same |
 | `/nc/setup` | name, then yaw ranges left lo hi, middle lo hi, right lo hi, then column centres left middle right, split_pitch, max_pitch (degrees), then areas (`full` / `split`) | on a switch, every second, and with `/nc/calib/*` |
 
@@ -884,8 +884,8 @@ Camera, re-published by the engine on the same port (only while the camera bench
 | Address | Arguments | When |
 |---|---|---|
 | `/nc/cam/state` | `idle` `active` `selected` (`idle` when the camera is lost; `selected` is sent as `active` while watching) | on change, and every second |
-| `/nc/cam/state/target` | surface, age_s, as `/nc/state/target` (`.0`/`.1` areas only when the bench runs with `--halves`) | on change, and every second |
-| `/nc/cam/state/selected` | surface, age_s, as `/nc/state/selected` (cleared when the camera goes `idle`) | when a dwell selects (not while watching) |
+| `/nc/cam/state/target` | surface (as `/nc/state/target`; `.0`/`.1` areas only when the bench runs with `--halves`), age_s (seconds since the camera last selected it, -1 = not this session) | on change, and every second |
+| `/nc/cam/state/selected` | surface, age_s: the camera's last selection (`"-1" -1` = none; cleared when the camera goes `idle`) | when a dwell selects (not while watching) |
 | `/nc/cam/progress/dwell` | 0.0 to 1.0 | every camera frame while a target is highlighted; 1.0 for 0.1 s when the dwell selects, then 0; 0 when the target goes |
 | `/nc/cam/pose` | yaw, pitch, roll (degrees, yaw -180 to 180, roll = 0) | every camera frame while someone is aiming |
 | `/nc/cam/aimTile` | tile, as `/nc/aimTile` | after each `/nc/cam/pose` |
@@ -897,23 +897,23 @@ TouchDesigner → engine (default `127.0.0.1:7001`):
 
 | Address | Effect |
 |---|---|
-| `/nc/cmd/start`, `/nc/cmd/recalibrate` | start calibration now (from any state with data; the only way out of `in_hands` to `calibrating`) |
-| `/nc/cmd/handover` | end the visitor's session now (`active` or `resetting` → `in_hands`; clears `/nc/state/selected`); ignored in other states |
+| `/nc/cmd/start`, `/nc/cmd/recalibrate` | start calibration now (from any state with data; the only way out of `in_hands` to `calibrating`). From `active` it ends the visitor's session (a new visitor) |
+| `/nc/cmd/handover` | end the visitor's session now (`active` → `in_hands`); ignored in other states |
 | `/nc/cmd/auto_calibrate` `0\|1` | calibration mode: 0 = wait for `/nc/cmd/recalibrate` (default), 1 = calibrate by itself on pickup (no TouchDesigner). Until the engine restarts |
 | `/nc/cmd/reset` | zero yaw now (the visitor faces the middle screen); from `idle` or `in_hands` only while a calibration is held |
 | `/nc/cmd/idle` | back to attract mode |
-| `/nc/cmd/phase` `choosing\|watching` | allow or block selections |
+| `/nc/cmd/phase` `choosing\|watching` | allow or block the camera relay's selections |
 | `/nc/cmd/restart_stream` | reconnect the current headset |
 | `/nc/cmd/ping` [args] | replies `/nc/pong` [args] |
-| `/nc/cmd/snapshot` | re-send state, phase, target and selection now (and the camera's) |
-| `/nc/cmd/setup` [name] | switch selection setup (sends `/nc/state/target -1 -1`, then re-classifies; yaw and calibration are kept). Unknown name: a warning, no change. No name: re-read `config/selection_setups.toml` and re-apply the active setup |
+| `/nc/cmd/snapshot` | re-send state, phase, target and setup now (and the camera's) |
+| `/nc/cmd/setup` [name] | switch selection setup (sends `/nc/state/target -1`, then re-classifies; yaw and calibration are kept). Unknown name: a warning, no change. No name: re-read `config/selection_setups.toml` and re-apply the active setup |
 
 TouchDesigner tips: string messages (`/state`, `/state/target`,
-`/state/selected`, `/event`) need an **OSC In DAT**; numeric ones (`/aimTile`, `/aimUv`,
+`/event`) need an **OSC In DAT**; numeric ones (`/aimTile`, `/aimUv`,
 `/pose`, `/progress/*`, `/status`) work well in an **OSC In CHOP**. Every
 `/progress/*` is sent all the time (0 when not under way), so a CHOP channel
-never stays stuck at its last value. `/state`, `/state/target`,
-`/state/selected` and `/phase` repeat every second, so a TouchDesigner that
+never stays stuck at its last value. `/state`, `/state/target`
+and `/phase` repeat every second, so a TouchDesigner that
 starts after the engine catches up by itself.
 
 ### aimTile, aimUv
@@ -973,10 +973,10 @@ sensor data is ever written to disk.
 ## Field-test checklist
 
 - [ ] Axes correct (turn right → yaw +, look up → pitch +)
-- [ ] Faced-target accuracy after 5+ minutes without a shake (drift)
-- [ ] False selections while visitors talk, laugh and look around
-- [ ] Shake reset lands within a few degrees of 0
-- [ ] Time from putting the headset on to first selection
+- [ ] Faced-target accuracy after 5+ minutes without a re-centre (drift)
+- [ ] Target and dwell steady while visitors talk, laugh and look around
+- [ ] Re-centre (`/nc/cmd/reset`) lands within a few degrees of 0
+- [ ] Time from putting the headset on to a steady target
 - [ ] Tall and short visitors, glasses, long hair, loose fit
 - [ ] Each headset sat idle on its stand for 10 s once (status page: "Stand
       noise" shows a value, not "learning")
@@ -1018,7 +1018,6 @@ A bump touches only `__init__.py` and `CHANGELOG.md`.
 | `src/neurocinema/__init__.py`, `CHANGELOG.md` | the version (the only copy) and what changed in each |
 | `src/neurocinema/fusion.py` | gravity + gyro → yaw / pitch / roll, bias tracking, calibration |
 | `src/neurocinema/fusion_vqf.py` | optional VQF backend for "up" and the gyro bias (`imu.backend = "vqf"`) |
-| `src/neurocinema/gestures.py` | nod and shake detection |
 | `src/neurocinema/targets.py` | yaw/pitch → a target per column (or six, top/bottom, with `areas = "split"`), with hysteresis |
 | `src/neurocinema/setups.py`, `config/selection_setups.toml` | named selection setups: the yaw range of each column |
 | `src/neurocinema/room.py` | room and screens from `config/rooms/<room>.toml`: screen yaws for the targets, `/aimTile` and `/aimUv` (u across the screens as one strip), gaze hits for the viewer |

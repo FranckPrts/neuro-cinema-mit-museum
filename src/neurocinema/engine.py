@@ -3,10 +3,11 @@
     DISCONNECTED ──data──► IDLE ──motion──► IN_HANDS ──/cmd/recalibrate──► CALIBRATING ──2 s still──► ACTIVE
                                                   (or /cmd/start)
 
-    ACTIVE ──shake──► RESETTING ──still, or timeout──► ACTIVE
+    ACTIVE ──/cmd/recalibrate (or /cmd/start)──► CALIBRATING   (ends the visitor's session)
+    ACTIVE ──/cmd/reset──► ACTIVE (yaw zeroed)
     IN_HANDS ──on its stand for idle_still_s──► IDLE
-    ACTIVE, RESETTING ──/cmd/handover──► IN_HANDS
-    ACTIVE, RESETTING ──not worn (as still as the stand)──► IDLE
+    ACTIVE ──/cmd/handover──► IN_HANDS
+    ACTIVE ──not worn (as still as the stand)──► IDLE
     any state ──no data──► DISCONNECTED ──data, mid-session──► IN_HANDS
 
 IN_HANDS: off its stand and moving, but nobody calibrated. Visitors pass the
@@ -24,8 +25,12 @@ goes back to IDLE, so the stand pose is never taken for "straight ahead". A
 calibration someone asked for (/cmd/recalibrate, /cmd/start, the status page)
 is never rejected that way: a very still head can be as quiet as a stand.
 
-A nod that selects is an event, not a state: the engine stays ACTIVE, and
-further nods are ignored (and the target held) for `interaction.nod_cooldown_s`.
+The engine does not select: there are no head gestures. In ACTIVE it streams
+where the visitor is aiming (/aimTile, /aimUv, /state/target) and how long they
+have faced the target (/progress/dwell); TouchDesigner decides what was chosen.
+TouchDesigner also decides when a new visitor needs a calibration: a
+/cmd/recalibrate from ACTIVE ends the session, as a handover does, without
+going through IN_HANDS.
 
 After a headset swap (staff confirm it by lifting it) IDLE does not wake on
 motion until the headset has lain on its stand long enough to learn its bias
@@ -46,7 +51,6 @@ import numpy as np
 
 from .config import Config, ConfigError, TargetsConfig, repo_path, room_path
 from .fusion import CalibrationError, Calibrator, NoiseFloor, make_fusion
-from .gestures import Gesture, OscillationDetector
 from .room import RoomError, load_room, wall_aim, wrap_deg
 from .samples import ImuSample
 from .standnoise import StandNoiseStore
@@ -62,22 +66,19 @@ class State(StrEnum):
     IN_HANDS = "in_hands"
     CALIBRATING = "calibrating"
     ACTIVE = "active"
-    RESETTING = "resetting"
 
 
 class Phase(StrEnum):
-    # Set by TouchDesigner from the film timeline. Nods only select while
-    # choosing; EEG band powers (Layer C, app.py) are only sent while watching.
+    # Set by TouchDesigner from the film timeline. The camera relay only
+    # selects while choosing (camera.py).
     CHOOSING = "choosing"
     WATCHING = "watching"
 
 
-# States in which a visitor is wearing a calibrated headset.
-_TRACKING = (State.ACTIVE, State.RESETTING)
 # States that belong to a visitor's session (resumed, as IN_HANDS, after a short dropout).
-_SESSION = (State.IN_HANDS, State.CALIBRATING, *_TRACKING)
-# Entering these drops the target (/state/target -1 -1).
-_CLEARS_TARGET = (State.IN_HANDS, State.CALIBRATING, State.IDLE, State.DISCONNECTED, State.RESETTING)
+_SESSION = (State.IN_HANDS, State.CALIBRATING, State.ACTIVE)
+# Entering these drops the target (/state/target -1).
+_CLEARS_TARGET = (State.IN_HANDS, State.CALIBRATING, State.IDLE, State.DISCONNECTED)
 
 
 class Output(Protocol):
@@ -115,34 +116,7 @@ def _flag(value: object) -> bool | None:
     return None
 
 
-NO_SURFACE = "-1"  # /state/target and /state/selected with nothing there
-
-
-class Selections:
-    """The surfaces selected during the current visitor's session, for the
-    ages in /state/target and /state/selected. Cleared for a new visitor."""
-
-    def __init__(self) -> None:
-        self.clear()
-
-    def clear(self) -> None:
-        self._at: dict[str, float] = {}
-        self.last: str | None = None
-
-    def add(self, surface: str, t: float) -> None:
-        self._at[surface] = t
-        self.last = surface
-
-    def age(self, surface: str | None, now: float) -> float:
-        """Seconds since `surface` was last selected; -1 = never (or no surface)."""
-        t = self._at.get(surface) if surface is not None else None
-        return -1.0 if t is None else round(max(0.0, now - t), 1)
-
-    def target_args(self, surface: str | None, now: float) -> tuple[str, float]:
-        return (surface or NO_SURFACE), self.age(surface, now)
-
-    def selected_args(self, now: float) -> tuple[str, float]:
-        return self.target_args(self.last, now)
+NO_SURFACE = "-1"  # /state/target with nothing there
 
 
 class Engine:
@@ -156,8 +130,6 @@ class Engine:
         self.setup_name = startup_name(cfg.targets, self.setups)
         log.info("selection setup %s: %s", self.setup_name, self.setups[self.setup_name].describe())
         self.targets = TargetTracker(cfg.targets, self.setups[self.setup_name])
-        self.nod = OscillationDetector("nod", cfg.gestures.nod)
-        self.shake = OscillationDetector("shake", cfg.gestures.shake)
         self.calibrator = Calibrator(cfg.calibration.still_s)
         self.room = aim_room(cfg.targets)  # for /aimTile, /aimUv
         self.phase = Phase(cfg.interaction.start_phase)
@@ -176,7 +148,6 @@ class Engine:
         self._ble_names = dict(cfg.headsets.entries())  # registry label -> Bluetooth name
         self._next_floor_save = 0.0
         self._idle_tilt_since: float | None = None
-        self._reset_still_since: float | None = None
         # After a headset swap: when the wait for the stand began (None = not
         # waiting), the stand time seen since, and the last tick it counted from.
         self._swap_since: float | None = None
@@ -188,8 +159,7 @@ class Engine:
         # then row, and TouchDesigner must not see the in-between targets.
         self._sent_target: Target | None = None
         self._target_pending = False
-        self.selections = Selections()
-        self._now = 0.0  # latest sample or tick time, for the ages
+        self._now = 0.0  # latest sample or tick time
         self._next_pose = 0.0
         self._next_snapshot = 0.0
         # For /calib/imu: when calibration happened, yaw corrected since, clipped samples then.
@@ -199,15 +169,13 @@ class Engine:
         self._next_calib = 0.0
         # Progresses whose change just completed: sent as 1.0 once (see _complete).
         self._completed: set[str] = set()
-        # When the last nod selected (None = none since ACTIVE began): nods are
-        # ignored and the target held for interaction.nod_cooldown_s after it.
-        self._selected_at: float | None = None
         # Calibration mode: IN_HANDS calibrates by itself (no TouchDesigner).
         self.auto_calibrate = cfg.interaction.auto_calibrate
         # The calibration under way was started by the engine itself (auto
         # mode), not asked for: only those are checked against the stand.
         self._calib_auto = False
-        # Counts visitors' sessions ended (back to IDLE, or handed over): the
+        # Counts visitors' sessions ended (back to IDLE, handed over, or
+        # recalibrated from ACTIVE): the
         # app clears its EEG and heart history when this changes.
         self.sessions_ended = 0
 
@@ -240,23 +208,8 @@ class Engine:
                 self._to_in_hands(t, "motion while idle")
             return
 
-        if self.state not in _TRACKING:
-            return
-
-        f = self.fusion
-        nod = self.nod.update(t, f.pitch_rate, f.yaw_rate)
-        shake = self.shake.update(t, f.yaw_rate, f.pitch_rate)
-        if shake is not None:
-            self._on_shake(shake)
-        elif nod is not None:
-            self._on_nod(nod)
-
-        # Hold the area (top/bottom, with areas = "split") while a nod may be
-        # under way, so its pitch swing does not flip the highlight. The column
-        # keeps tracking: nods barely yaw. Right after a selection the target
-        # is held as it was (the nod cooldown).
-        if self.state == State.ACTIVE and not self._cooling_down(t):
-            if self.targets.update(t, f.yaw_deg, f.pitch_deg, hold_row=self.nod.busy):
+        if self.state == State.ACTIVE:
+            if self.targets.update(t, self.fusion.yaw_deg, self.fusion.pitch_deg):
                 self._target_pending = True
 
     def tick(self, now: float) -> None:
@@ -264,26 +217,13 @@ class Engine:
         self._now = max(self._now, now)
         self._flush_target()
 
-        if self.state == State.RESETTING:
-            if self.fusion.stillness.is_still():
-                if self._reset_still_since is None:
-                    self._reset_still_since = now
-            else:
-                self._reset_still_since = None
-            settled = (
-                self._reset_still_since is not None
-                and now - self._reset_still_since >= ic.reset_settle_s
-            )
-            if settled or now - self.state_since >= ic.reset_timeout_s:
-                self._apply_reset(now, "shake")
-
-        elif self.state == State.CALIBRATING:
+        if self.state == State.CALIBRATING:
             if (not self._calibration_slow_sent
                     and now - self.state_since >= self.cfg.calibration.slow_after_s):
                 self._calibration_slow_sent = True
                 self._event("calibration_slow")
 
-        if self.state in _TRACKING:
+        if self.state == State.ACTIVE:
             self._check_not_worn(now)
         elif self.state == State.IN_HANDS:
             self._check_not_worn(now, tilt=False)  # not calibrated: no pose to tilt from
@@ -320,8 +260,6 @@ class Engine:
             log.info("headset %s -> %s", self.headset or "?", headset or "?")
         self.headset = headset
         self.fusion.reset(keep_idle_bias=same)
-        self.nod.reset()
-        self.shake.reset()
         if self._resume_session:
             self._to_in_hands(now, "headset back during a session")
         else:
@@ -340,11 +278,11 @@ class Engine:
                 self._start_calibration(now, f"command {name}", auto=False)
         elif name == "reset":
             # From IN_HANDS only with a calibration still held (after a handover).
-            if self.fusion.calibrated and self.state in (*_TRACKING, State.IDLE, State.IN_HANDS):
+            if self.fusion.calibrated and self.state in (State.ACTIVE, State.IDLE, State.IN_HANDS):
                 self._apply_reset(now, "command")
         elif name == "handover":
             # End of a chapter: the visitor's session ends, the headset changes hands.
-            if self.state in _TRACKING:
+            if self.state == State.ACTIVE:
                 self._to_in_hands(now, "command handover")
         elif name == "auto_calibrate":
             on = _flag(args[0]) if args else None
@@ -414,7 +352,7 @@ class Engine:
             self.targets.set_setup(setup)
             self._sent_target, self._target_pending = None, False
             log.info("selection setup %s: %s", name, setup.describe())
-            self.out.send(f"{self.p}/state/target", *self.selections.target_args(None, self._now))
+            self.out.send(f"{self.p}/state/target", NO_SURFACE)
             self._event("setup", name)
         self._emit_setup()
 
@@ -439,8 +377,10 @@ class Engine:
             self._save_floor()  # what was learned on the stand, before it moves
         if new not in _CLEARS_TARGET:
             self._flush_target()  # the target as it stands goes out before the new state
-        # Back to IDLE, or handed over (tracking -> IN_HANDS): this visitor is done.
-        session_over = new == State.IDLE or (new == State.IN_HANDS and self.state in _TRACKING)
+        # Back to IDLE, handed over (ACTIVE -> IN_HANDS) or recalibrated from
+        # ACTIVE (TouchDesigner starting the next visitor): this visitor is done.
+        session_over = new == State.IDLE or (
+            new in (State.IN_HANDS, State.CALIBRATING) and self.state == State.ACTIVE)
         if session_over:
             self.sessions_ended += 1
         self.state = new
@@ -453,19 +393,9 @@ class Engine:
             self._calibration_slow_sent = False
         if new in _CLEARS_TARGET:
             self._clear_target()
-        if session_over and self.selections.last is not None:
-            self.selections.clear()  # the next visitor starts with nothing selected
-            self._emit_selected()
-        if new == State.RESETTING:
-            self._reset_still_since = None
-        if new != State.ACTIVE:
-            self._selected_at = None  # the nod cooldown ends with ACTIVE
         if new in (State.ACTIVE, State.IN_HANDS):
             self._idle_still_since = None
             self._idle_tilt_since = None
-        if new == State.ACTIVE:
-            self.nod.reset()
-            self.shake.reset()
         self.out.send(f"{self.p}/state", new.value)
 
     def _finish_calibration(self, t: float) -> None:
@@ -504,51 +434,7 @@ class Engine:
         self._clear_target()
         log.info("yaw zeroed (%s)", why)
         self._event("reset")
-        if self.state == State.RESETTING:
-            self._complete("recentre")
         self._set_state(State.ACTIVE, now, f"reset by {why}")
-
-    def _on_shake(self, g: Gesture) -> None:
-        self._event("shake")
-        if self.state == State.ACTIVE:
-            self._set_state(State.RESETTING, g.t, "shake")
-
-    def _cooling_down(self, t: float) -> bool:
-        """Within interaction.nod_cooldown_s of the last selection."""
-        return self._selected_at is not None and t - self._selected_at < self.cfg.interaction.nod_cooldown_s
-
-    def _on_nod(self, g: Gesture) -> None:
-        self._event("nod")
-        if self.state != State.ACTIVE:
-            return
-        if self._cooling_down(g.t):
-            self._event("nod_ignored", "cooldown")  # e.g. a double nod: one selection
-            return
-        if self.phase != Phase.CHOOSING:
-            self._event("nod_ignored", "watching")
-            return
-        # What the visitor was looking at when the nod began, not now.
-        target, since = self.targets.at(g.onset)
-        if target is None or since is None:
-            self._event("nod_ignored", "no_target")
-            return
-        if g.onset - since < self.cfg.interaction.min_dwell_s:
-            self._event("nod_ignored", "dwell")
-            return
-        self._select(target, g.t)
-
-    def _select(self, target: Target, t: float) -> None:
-        centre = self.targets.column_centre(target.column)
-        before = self.fusion.yaw_deg
-        self.fusion.reanchor_yaw(centre, self.cfg.interaction.reanchor_gain)
-        self._yaw_corrected += abs(self.fusion.yaw_deg - before)
-        log.info("selected %s", target)
-        self._flush_target()
-        self.selections.add(target.surface_id, t)
-        self._emit_selected()
-        self._emit_target()  # its age is now 0
-        self._event("selected", target.surface_id)
-        self._selected_at = t  # stays ACTIVE; the cooldown starts
 
     @property
     def awaiting_stand(self) -> bool:
@@ -623,7 +509,7 @@ class Engine:
 
     def _check_not_worn(self, now: float, tilt: bool = True) -> None:
         """To IDLE when lying as still as the stand for idle_still_s (from
-        tracking or IN_HANDS), or (`tilt`) tilted off the calibration pose."""
+        ACTIVE or IN_HANDS), or (`tilt`) tilted off the calibration pose."""
         ic = self.cfg.interaction
         spread = self.fusion.spread.std()
         quiet = self.stand_quiet_dps()
@@ -674,18 +560,11 @@ class Engine:
                 self._emit_target()
 
     def _emit_target(self) -> None:
-        """/state/target surface age_s: the surface aimed at (hysteresis
-        included: what a nod would select), "-1" for none, and the seconds
-        since it was last selected (-1 = not this session)."""
+        """/state/target surface: the surface aimed at (hysteresis
+        included), "-1" for none."""
         t = self.targets.current
         self._sent_target, self._target_pending = t, False
-        surface = t.surface_id if t is not None else None
-        self.out.send(f"{self.p}/state/target", *self.selections.target_args(surface, self._now))
-
-    def _emit_selected(self) -> None:
-        """/state/selected surface age_s: the last surface selected this
-        session ("-1" -1 = none yet), and the seconds since."""
-        self.out.send(f"{self.p}/state/selected", *self.selections.selected_args(self._now))
+        self.out.send(f"{self.p}/state/target", t.surface_id if t is not None else NO_SURFACE)
 
     def _clear_target(self) -> None:
         self.targets.reset()
@@ -693,28 +572,23 @@ class Engine:
         if self._sent_target is not None:
             self._emit_target()
 
-    PROGRESS = ("calibration", "dwell", "putdown", "recentre")
+    PROGRESS = ("calibration", "dwell", "putdown")
 
     def progress(self, now: float) -> dict[str, float]:
         """How far along each pending transition is, 0..1 (0 = not under way).
 
         calibration: calibrating -> active (still for calibration.still_s).
-        dwell: in active, time facing the target / min_dwell_s (1 = a nod selects).
-        putdown: tracking or in_hands -> idle (as still as the stand for idle_still_s).
-        recentre: resetting -> active (still for reset_settle_s, or the timeout).
+        dwell: in active, time facing the current target / min_dwell_s (held at 1).
+        putdown: active or in_hands -> idle (as still as the stand for idle_still_s).
         """
         ic = self.cfg.interaction
         p = dict.fromkeys(self.PROGRESS, 0.0)
         if self.state == State.CALIBRATING:
             p["calibration"] = self.calibrator.progress(now)
-        if self.state == State.ACTIVE and not self._cooling_down(now):
+        if self.state == State.ACTIVE:
             p["dwell"] = self.targets.dwell(now) / max(ic.min_dwell_s, 1e-6)
-        if self.state in (*_TRACKING, State.IN_HANDS) and self._idle_still_since is not None:
+        if self.state in (State.ACTIVE, State.IN_HANDS) and self._idle_still_since is not None:
             p["putdown"] = (now - self._idle_still_since) / max(ic.idle_still_s, 1e-6)
-        if self.state == State.RESETTING:
-            settle = (0.0 if self._reset_still_since is None
-                      else (now - self._reset_still_since) / max(ic.reset_settle_s, 1e-6))
-            p["recentre"] = max(settle, (now - self.state_since) / max(ic.reset_timeout_s, 1e-6))
         return {k: round(min(1.0, max(0.0, v)), 3) for k, v in p.items()}
 
     def _complete(self, name: str) -> None:
@@ -730,7 +604,7 @@ class Engine:
         for name, value in self.progress(now).items():
             self.out.send(f"{self.p}/progress/{name}", 1.0 if name in self._completed else value)
         self._completed.clear()
-        if self.state in _TRACKING:
+        if self.state == State.ACTIVE:
             f = self.fusion
             self.out.send(f"{self.p}/pose", round(wrap_deg(f.yaw_deg), 2), round(f.pitch_deg, 2), round(f.roll_deg, 2))
             tile, u, v = aim_args(self.room, f.yaw_deg, f.pitch_deg)
@@ -743,8 +617,8 @@ class Engine:
         """What calibration set, for the viewer (on calibration and every 5 s).
 
         /calib/imu  backend bias_source bias_dps since_s yaw_corrected_deg clipped
-          since_s = -1 before calibration; yaw_corrected_deg = |re-anchoring| +
-          |shake resets| since calibration (large = the yaw drifted);
+          since_s = -1 before calibration; yaw_corrected_deg = |yaw zeroed by
+          /cmd/reset| since calibration (large = the yaw drifted);
           clipped = gyro samples at full scale since calibration.
         /calib/room  from_room room_hash left middle right lo left|middle middle|right hi
           screen centres and column bounds in degrees; room_hash = the room
@@ -770,7 +644,7 @@ class Engine:
         spread = f.spread.std()
         floor, quiet = self.floor.value(), self.stand_quiet_dps()
         tilt = f.tilt_from_calibration_deg() if f.calibrated else None
-        tracking = self.state in _TRACKING
+        tracking = self.state == State.ACTIVE
         return {
             "state": self.state.value,
             "state_s": None if self.state_since is None else round(now - self.state_since, 1),
@@ -820,4 +694,3 @@ class Engine:
         self._emit_auto_calibrate()
         self._emit_setup()
         self._emit_target()
-        self._emit_selected()

@@ -8,7 +8,7 @@ import pytest
 
 from neurocinema.app import App, PageLink
 from neurocinema.config import Config
-from neurocinema.engine import State
+from neurocinema.engine import Engine, State
 from neurocinema.samples import ImuSample
 from neurocinema.sim.head import RATE_HZ, VirtualHead
 from neurocinema.statuspage import StatusPage
@@ -239,8 +239,9 @@ def test_diagram_has_a_box_for_every_engine_state():
     html = files("neurocinema").joinpath("static", "diagram.html").read_text()
     drawn = set(re.findall(r'id="state-([a-z_]+)"', html))
     assert drawn == {s.value for s in State}
-    for name in ("calibration", "putdown", "recentre", "dwell"):
+    for name in Engine.PROGRESS:
         assert f'data-progress="{name}"' in html
+    assert 'data-progress="recentre"' not in html
     for name in ("recalibrate", "handover", "idle", "reset"):
         assert f'data-cmd="{name}"' in html
 

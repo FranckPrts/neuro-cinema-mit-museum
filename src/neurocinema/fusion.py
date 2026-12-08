@@ -2,8 +2,8 @@
 
 Conventions, after calibration:
   yaw_deg    + = visitor turned to their right, relative to the last zero.
-                 Integrated from the gyro, so it drifts; it is re-zeroed by a
-                 shake and pulled back on every selection.
+                 Integrated from the gyro, so it drifts; it is re-zeroed by
+                 /cmd/reset and by every calibration.
   pitch_deg  + = looking up, relative to the calibration gaze. Absolute
                  (referenced to gravity), so it does not drift.
   roll_deg   + = right ear down. Absolute.
@@ -357,7 +357,7 @@ class Fusion:
                 self._clip_burst = [t, t, 1]
         elif burst and t - burst[1] > _CLIP_BURST_GAP_S:
             log.info("gyro at full scale (245 deg/s) on %d samples over %.2f s: "
-                     "yaw may have slipped until the next shake or selection",
+                     "yaw may have slipped until the next /cmd/reset or calibration",
                      burst[2], burst[1] - burst[0])
             self._clip_burst = []
 
@@ -468,9 +468,6 @@ class Fusion:
 
     def zero_yaw(self) -> None:
         self.yaw_deg = 0.0
-
-    def reanchor_yaw(self, centre_deg: float, gain: float) -> None:
-        self.yaw_deg += gain * (centre_deg - self.yaw_deg)
 
     # --- outputs ------------------------------------------------------------
 

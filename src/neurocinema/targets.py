@@ -17,7 +17,6 @@ Another shape is another AreaLayout in LAYOUTS.
 
 from __future__ import annotations
 
-from collections import deque
 from dataclasses import dataclass
 
 from .config import AREA_LAYOUTS, TargetsConfig
@@ -78,8 +77,7 @@ class Target:
 
     @property
     def row(self) -> str:
-        """The row argument of /target and /selected: top / bottom, or none
-        for a full-height column."""
+        """top / bottom, or none for a full-height column."""
         return "none" if self.area == FULL else self.area
 
     @property
@@ -106,15 +104,11 @@ class TargetTracker:
         self.setup = setup
         self.reset()
 
-    HISTORY_S = 10.0
-
     def reset(self) -> None:
         self._column: str | None = None
         self._row: str | None = None
         self.current: Target | None = None
         self.since: float | None = None
-        # (since, target) for recent changes, oldest first.
-        self._history: deque[tuple[float, Target | None]] = deque()
 
     def column_centre(self, column: str) -> float:
         return self.setup.centres[column]
@@ -124,30 +118,15 @@ class TargetTracker:
             return 0.0
         return max(0.0, t - self.since)
 
-    def at(self, t: float) -> tuple[Target | None, float | None]:
-        """The target that was current at time t, and since when."""
-        for since, target in reversed(self._history):
-            if since <= t:
-                return target, since
-        return None, None
-
-    def update(self, t: float, yaw: float, pitch: float, hold_row: bool = False) -> bool:
-        """Returns True when the current target changed.
-
-        `hold_row` keeps the area as it is (used while a nod may be under
-        way, since nodding swings the pitch across the top/bottom divider).
-        """
+    def update(self, t: float, yaw: float, pitch: float) -> bool:
+        """Returns True when the current target changed."""
         self._column = self._classify_column(yaw)
-        if not hold_row or self._row is None:
-            self._row = self._classify_row(pitch)
+        self._row = self._classify_row(pitch)
         new = Target(self._column, self._row) if self._column and self._row else None
         if new == self.current:
             return False
         self.current = new
         self.since = t
-        self._history.append((t, new))
-        while self._history and self._history[0][0] < t - self.HISTORY_S and len(self._history) > 1:
-            self._history.popleft()
         return True
 
     def _classify_column(self, yaw: float) -> str | None:

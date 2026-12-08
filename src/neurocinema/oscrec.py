@@ -5,7 +5,7 @@ real session once, then replay it to TouchDesigner as often as needed, with the
 original timing.
 
     nc-osc-record                          # listen on 7005, Ctrl-C to stop and save
-    nc-osc-record --name nods-left-top     # recordings/osc/<date-time>_nods-left-top.jsonl
+    nc-osc-record --name aim-left-top     # recordings/osc/<date-time>_aim-left-top.jsonl
     nc-osc-play --latest                   # newest recording -> 127.0.0.1:7000
     nc-osc-play FILE --loop --speed 2      # loop it, twice as fast
     nc-osc-play FILE --start 30 --end 90   # one stretch (seconds into the recording)
@@ -14,7 +14,7 @@ original timing.
 The engine sends to every address in [osc] destinations, so to record next to
 TouchDesigner add "127.0.0.1:7005" there (config/local.toml).
 
-Only what the engine sends on OSC is recorded (pose, targets, gestures, state,
+Only what the engine sends on OSC is recorded (pose, targets, events, state,
 events, /nc/cam/...): no raw sensor samples, nothing about the visitor. EEG
 band powers (/nc/eeg/...) are always dropped, even with --filter: EEG is
 never written to disk.
@@ -181,7 +181,7 @@ def record_main(argv: list[str] | None = None) -> int:
     p.add_argument("--port", type=int, default=DEFAULT_RECORD_PORT,
                    help=f"port to listen on (default {DEFAULT_RECORD_PORT}; add it to osc.destinations)")
     p.add_argument("--out", type=Path, help="output file (default recordings/osc/<date-time>[_name].jsonl)")
-    p.add_argument("--name", help="short label added to the file name, e.g. nods-left-top")
+    p.add_argument("--name", help="short label added to the file name, e.g. aim-left-top")
     p.add_argument("--filter", action="append", default=[], metavar="PREFIX",
                    help="only record addresses starting with this (repeatable), e.g. /nc/cam")
     p.add_argument("-q", "--quiet", action="store_true", help="no live counter")
