@@ -19,8 +19,10 @@ several people before changing config/installation.toml.
 `--streams` (always on for a stand-check session, `record.py --stand-check`)
 adds the stream report (streams.py): the session replayed through the whole
 engine, with per phase and per /nc/worn value the raw signal's range and RMS,
-quality, per-electrode bands and head average (how often unknown, all 0), blinks per
-minute and /nc/heart (how often -1, and any bpm sent off a head).
+quality, head average (/nc/eeg/<band>) and per-electrode bands (how often unknown,
+all 0), blinks per minute and /nc/heart (how often -1, and any bpm sent off a
+head). Since 0.22.0 the per-electrode bands and blinks are not sent over OSC
+(the /eeg page only): the report reads them from the engine's state.
 """
 
 from __future__ import annotations

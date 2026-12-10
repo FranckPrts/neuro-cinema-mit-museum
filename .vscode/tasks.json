@@ -1,11 +1,10 @@
 {
   // Run with Cmd+Shift+P > "Tasks: Run Task". Stop with "Tasks: Terminate Task" or Ctrl+C in a panel.
   //
-  // nc-engine is the hub: the headset and the camera bench both feed it, and it is the
-  // only thing TouchDesigner talks to (docs/osc-contract.csv):
-  //   headset ---------------------\
-  //   camera bench -> :7004 ------> nc-engine -> /nc/... and /nc/cam/... -> :7000 TouchDesigner
-  //                                           <- /nc/cmd/...             <- :7001
+  // nc-engine is the only thing TouchDesigner talks to (docs/osc-contract.csv):
+  //   headset -> nc-engine -> /nc/...      -> :7000 TouchDesigner
+  //              nc-engine <- /nc/cmd/...  <- :7001
+  // (The camera relay, /nc/cam/* on :7004, was removed in 0.22.0; bench/camera is parked.)
   // The engine fans out OSC to 7000 (TouchDesigner), 7002 (nc-monitor) and 7003 (viewer):
   // see [osc] destinations in config/local.toml.
   //
@@ -91,17 +90,9 @@
       "problemMatcher": []
     },
     {
-      "label": "Engine: no headset (camera only)",
+      "label": "Engine: no headset",
       "type": "shell",
       "command": "nc-engine --no-headset",
-      "isBackground": true,
-      "problemMatcher": []
-    },
-    {
-      "label": "Camera bench (-> engine :7004)",
-      "type": "shell",
-      // Needs camera access for VS Code (deps come with "Environment Setup/Update").
-      "command": "python bench/camera/camera_bench.py --osc 127.0.0.1:7004",
       "isBackground": true,
       "problemMatcher": []
     },
@@ -166,34 +157,10 @@
     },
 
     {
-      "label": "headset + camera + viewer + monitor",
-      "dependsOrder": "sequence",
-      "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: headset + camera"],
-      "problemMatcher": []
-    },
-    {
       "label": "headset + viewer + monitor",
       "icon": { "id": "star-full", "color": "terminal.ansiYellow" },
       "dependsOrder": "sequence",
       "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: headset"],
-      "problemMatcher": []
-    },
-    {
-      "label": "camera + viewer + monitor (no headset)",
-      "dependsOrder": "sequence",
-      "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: camera"],
-      "problemMatcher": []
-    },
-    {
-      "label": "sim + camera + viewer + monitor",
-      "dependsOrder": "sequence",
-      "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: sim + camera"],
-      "problemMatcher": []
-    },
-    {
-      "label": "sim headsets + camera + viewer + monitor",
-      "dependsOrder": "sequence",
-      "dependsOn": ["Cleanup: stop everything (engine, camera, viewer, monitor, muselsl)", "start: sim headsets + camera"],
       "problemMatcher": []
     },
     {
@@ -209,33 +176,9 @@
       "problemMatcher": []
     },
     {
-      "label": "start: headset + camera",
-      "hide": true,
-      "dependsOn": ["Engine: headset", "Camera bench (-> engine :7004)", "Monitor", "Viewer (three.js)"],
-      "problemMatcher": []
-    },
-    {
       "label": "start: headset",
       "hide": true,
       "dependsOn": ["Engine: headset", "Monitor", "Viewer (three.js)"],
-      "problemMatcher": []
-    },
-    {
-      "label": "start: camera",
-      "hide": true,
-      "dependsOn": ["Engine: no headset (camera only)", "Camera bench (-> engine :7004)", "Monitor", "Viewer (three.js)"],
-      "problemMatcher": []
-    },
-    {
-      "label": "start: sim + camera",
-      "hide": true,
-      "dependsOn": ["Engine: sim (keyboard)", "Camera bench (-> engine :7004)", "Monitor", "Viewer (three.js)"],
-      "problemMatcher": []
-    },
-    {
-      "label": "start: sim headsets + camera",
-      "hide": true,
-      "dependsOn": ["Engine: sim headsets (status page + keyboard)", "Camera bench (-> engine :7004)", "Monitor", "Viewer (three.js)"],
       "problemMatcher": []
     },
     {

@@ -84,7 +84,7 @@ When the values look right on a few people and headsets, put them in
 
 ## Stand check: what the streams carry off a head
 
-Since 0.17.0, EEG (raw signal, per-electrode bands, head average, blinks) and
+Since 0.17.0, EEG (raw signal, quality, head-average bands) and
 `/nc/heart` stream whatever `/nc/worn` says, and TouchDesigner gates on
 `/nc/worn`. The stand check measures what a headset on its stand (and in
 someone's hands) actually sends, against the same headset on a head.
@@ -128,11 +128,13 @@ once with that headset on its stand, then analyse again. Per phase, and then per
 - `/worn`: share of time at each value, and why;
 - raw signal sent (`/nc/eeg/tp9` …): min, 1st and 99th percentile, max, RMS in µV;
 - quality (`/nc/eeg/quality`): good / ok / bad / off / waiting per electrode;
-- bands per electrode (`/nc/eeg/bands/<electrode>`): how often unknown (all 0), the median
+- bands per electrode (not sent over OSC since 0.22.0, the /eeg page only; read
+  from the engine's state): how often unknown (all 0), the median
   of each band otherwise, and their sum (1 means real-looking shares, even
   from a floating electrode);
-- head average (`/nc/eeg/bands`): how often unknown (all 0: no data, filling or all flat; with no ok or good electrode it falls back to all of them);
-- blinks per minute (`/nc/eeg/blink`): any off a head are false;
+- head average (`/nc/eeg/delta` … `/nc/eeg/gamma`, one band per address): how often unknown (all 0: no data, filling or all flat; with no ok or good electrode it falls back to all of them);
+- blinks per minute (not sent over OSC since 0.22.0, the /eeg page only; the
+  blinks the engine's detector found): any off a head are false;
 - `/nc/heart`: how often -1, and the bpm sent otherwise. Off a head it
   separates bpm **measured** there (false) from a head's last bpm still
   **held** after the put-down (`heart_rate.hold_s`).

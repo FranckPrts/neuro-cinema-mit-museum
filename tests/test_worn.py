@@ -39,15 +39,13 @@ def test_on_its_stand_sends_flat_signal_and_unknowns_once_then_nothing():
     assert worn_messages(out)[-1] == (WORN_OFF, "waiting for its stand after a swap")
     for name in OSC_NAMES:
         assert eeg_messages(out, f"/{name}") == [(0.0,)]  # once: TD holds a flat line
-        assert eeg_messages(out, f"/bands/{name}")[-1] == (0.0,) * 5  # unknown bands: 0, never -1
-    assert out.last("/eeg/alpha") == (0.0,)
+    assert out.last("/eeg/alpha") == (0.0,)  # unknown bands: 0, never -1
     assert out.last("/heart") == (60.0, 0.0, -1.0, 0)  # placeholder bpm, never -1; age_s -1 marks it
     out.messages.clear()
     run_app(clock, worker, app, 3.0)
     assert all(eeg_messages(out, f"/{n}") == [] for n in OSC_NAMES)
-    assert eeg_messages(out, "/bands") == [] and eeg_messages(out, "/alpha") == []
-    assert eeg_messages(out, "/blink") == [] and out.last("/heart") is None
-    assert eeg_messages(out, "/quality")  # contact still shows (and /eeg/status, paced by the wall clock)
+    assert eeg_messages(out, "/alpha") == [] and out.last("/heart") is None
+    assert eeg_messages(out, "/quality")  # contact still shows
     assert app._page_status(clock.t)["worn"] == {
         "value": WORN_OFF, "reason": "waiting for its stand after a swap", "muted": True}
 
@@ -61,7 +59,7 @@ def test_streams_come_back_when_worn_and_go_flat_again_when_put_down():
     assert worn_messages(out)[0] == (WORN_ON, "calibrating")
     for name in OSC_NAMES:
         assert len(eeg_messages(out, f"/{name}")) == pytest.approx(2 * 64, rel=0.1)
-    assert eeg_messages(out, "/bands")
+    assert eeg_messages(out, "/alpha")
     app.handle_command("idle", (), clock.t)
     out.messages.clear()
     run_app(clock, worker, app, 2.0)
@@ -116,7 +114,7 @@ def test_without_muting_the_streams_carry_on_on_the_stand():
     out.messages.clear()
     run_app(clock, worker, app, 1.0)
     assert len(eeg_messages(out, "/tp9")) > 50
-    assert eeg_messages(out, "/bands/tp9") and eeg_messages(out, "/alpha")
+    assert eeg_messages(out, "/alpha")
     app._next_status = 0.0  # the 2 Hz block is paced by the wall clock: run it now
     app.step()
     assert out.last("/heart") is not None
@@ -136,8 +134,8 @@ def test_without_muting_a_disconnect_leaves_the_signal_flat_once_and_heart_unkno
     app._next_status = 0.0  # the 2 Hz block is paced by the wall clock: run it now
     app.step()
     assert out.last("/heart") == (60.0, 0.0, -1.0, 0)  # the heart window was cleared: unknown (placeholder), from the regular send
-    assert eeg_messages(out, "/bands")[-1] == (0.0,) * 5  # bands carry on as unknown (0)
-    assert len(eeg_messages(out, "/bands")) > 3
+    assert eeg_messages(out, "/alpha")[-1] == (0.0,)  # bands carry on as unknown (0)
+    assert len(eeg_messages(out, "/alpha")) > 3
     out.messages.clear()
     run_app(clock, worker, app, 2.0)
     assert all(eeg_messages(out, f"/{n}") == [] for n in OSC_NAMES)  # no second 0.0
@@ -151,4 +149,4 @@ def test_muted_a_disconnect_keeps_the_once_then_nothing_behaviour():
     run_app(clock, worker, app, 3.0)
     assert worn_messages(out)[0] == (WORN_NO_DATA, "no data")
     assert all(eeg_messages(out, f"/{n}") == [] for n in OSC_NAMES)  # 0.0 was sent on the stand already
-    assert eeg_messages(out, "/bands") == [] and out.last("/heart") is None
+    assert eeg_messages(out, "/alpha") == [] and out.last("/heart") is None

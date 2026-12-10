@@ -44,7 +44,7 @@ def test_eeg_signal_is_counted_not_printed(capsys):
     mon._signal_since = time.monotonic() - 1.0
     mon.handle("/nc/eeg/tp9", 3.2)  # a second has passed: the rate is taken
     mon.handle("/nc/eeg/quality", 3, 3, 2, 0)
-    mon.handle("/nc/eeg/bands/af7", 0.4, 0.2, 0.2, 0.1, 0.1)
+    mon.handle("/nc/eeg/alpha", 0.2)
     mon._draw(force=True)
     out = capsys.readouterr().out
     assert "\n" not in out
@@ -53,30 +53,19 @@ def test_eeg_signal_is_counted_not_printed(capsys):
     assert 200 < mon.signal_rates["eeg/tp9"] < 300
 
 
-def test_a_blink_prints_a_line(capsys):
-    mon = Monitor("/nc", raw=False)
-    mon.handle("/nc/eeg/blink", 142.5)
-    assert "eeg/blink" in capsys.readouterr().out
-
-
-def test_repeated_headset_and_calibration_messages_print_only_changes(capsys):
+def test_repeated_headset_messages_print_only_changes(capsys):
     mon = Monitor("/nc", raw=False)
 
     def printed() -> list[str]:
         return [line.split()[1] for line in capsys.readouterr().out.splitlines()]
 
-    for i in range(100):  # the engine's repeats: battery draining, calibration ageing
+    for i in range(100):  # the engine's repeats (osc.send_status on): battery draining
         mon.handle("/nc/headset", "A", 80.0 - i * 0.1, 200.0 - i, "active", "ok")
         mon.handle("/nc/heart", 60.0 + i % 5, 0.9, 0.5, 0)
-        mon.handle("/nc/calib/imu", "vqf", "rest", 0.5 + i * 0.001, 10.0 + 5 * i, i * 0.1, 0)
-        mon.handle("/nc/calib/room", 1, "abc", -90.0, 0.0, 90.0)
-    assert printed() == ["headset", "calib/imu", "calib/room"]
+    assert printed() == ["headset"]
 
     mon.handle("/nc/headset", "A", 14.0, 20.0, "active", "swap_soon")
-    mon.handle("/nc/calib/imu", "vqf", "rest", 0.5, 2.0, 0.0, 0)  # calibrated again
-    mon.handle("/nc/calib/imu", "vqf", "rest", 0.5, 7.0, 0.0, 0)
-    mon.handle("/nc/calib/imu", "vqf", "rest", 0.5, 12.0, 0.0, 3)  # new clipped samples
-    assert printed() == ["headset", "calib/imu", "calib/imu"]
+    assert printed() == ["headset"]
 
 
 def test_heart_and_battery_show_in_the_live_line(capsys):

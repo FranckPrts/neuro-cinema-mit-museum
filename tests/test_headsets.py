@@ -296,6 +296,11 @@ def test_app_sends_headset_status_only_for_the_headset_manager():
     assert h.snap["phase"] == "active"
     out = RecordingOut()
     App(Config(), h.m, out)._emit_status(h.clock.t)
+    assert not any(address in ("/nc/headset", "/nc/status") for address, _ in out.sent)  # parked by default
+    cfg = Config()
+    cfg.osc.send_status = True
+    out = RecordingOut()
+    App(cfg, h.m, out)._emit_status(h.clock.t)
     headset = [args for address, args in out.sent if address == "/nc/headset"]
     assert len(headset) == 1
     label, battery, left, phase, alert = headset[0]
@@ -304,7 +309,7 @@ def test_app_sends_headset_status_only_for_the_headset_manager():
     assert left == -1.0  # not enough history for an estimate yet
 
     out = RecordingOut()
-    App(Config(), SimSource(VirtualHead(seed=1)), out)._emit_status(0.0)
+    App(cfg, SimSource(VirtualHead(seed=1)), out)._emit_status(0.0)
     assert any(address == "/nc/status" for address, _ in out.sent)
     assert not any(address == "/nc/headset" for address, _ in out.sent)
 

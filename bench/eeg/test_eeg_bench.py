@@ -277,12 +277,40 @@ def test_analyse_prints_the_stream_report(tmp_path, capsys):
     assert analyse.main([str(tmp_path), "-c", str(Path(__file__).resolve().parents[2] / "config/installation.toml"),
                          "--json", str(tmp_path / "out.json")]) == 0
     out = capsys.readouterr().out
-    for section in ("== streams per phase", "== streams per /worn value", "raw signal sent", "head average",
-                    "blinks and heart", "== off a head"):
+    for section in ("== streams per phase", "== streams per /worn value", "raw signal sent",
+                    "bands per electrode (not sent over OSC", "head average (/nc/eeg/<band>)",
+                    "blinks (detector, not sent over OSC) and heart", "== off a head"):
         assert section in out
     import json
 
     assert json.loads((tmp_path / "out.json").read_text())["streams"]["phases"]
+
+
+def test_collector_reads_the_head_average_from_the_band_addresses():
+    import streams
+
+    out = streams.Collector("/nc")
+    out.set_bands(["delta", "theta", "alpha", "beta", "gamma"])
+    out.send("/nc/eeg/af7", 3.5)
+    for band, v in zip(("delta", "theta", "alpha", "beta"), (0.4, 0.2, 0.2, 0.1)):
+        out.send(f"/nc/eeg/{band}", v)
+    assert out.head is None  # not a whole row yet
+    out.send("/nc/eeg/gamma", 0.1)
+    assert out.head == [0.4, 0.2, 0.2, 0.1, 0.1]
+    for band in ("delta", "theta", "alpha", "beta", "gamma"):
+        out.send(f"/nc/eeg/{band}", 0.0)  # unknown
+    assert out.head == [0.0] * 5
+    assert out.raw[1] == [(0.0, 3.5)]
+    # Removed in 0.22.0: never read, even if something sent them.
+    out.send("/nc/eeg/bands", 1, 2, 3, 4, 5)
+    out.send("/nc/eeg/blink", 120.0)
+    assert out.head == [0.0] * 5
+
+
+def test_streams_count_blinks_from_the_detector_once(stand_check):
+    _, rep = stand_check
+    t = rep.blinks[:, 0]
+    assert len(np.unique(t)) == len(t)  # each blink once, though App keeps a minute of them
 
 
 def test_streams_read_the_stand_floor_and_never_write_it(tmp_path):

@@ -1,6 +1,6 @@
 """Last value of every OSC address the engine sends and receives, for the /osc page.
 
-The engine's OSC output, its command port and the camera port each call
+The engine's OSC output and its command port each call
 `OscWatch.record()`; the status page serves `snapshot()` at /api/osc. Known
 addresses (the OSC reference in the README) are listed from the start, so one
 that never arrived shows as "never" instead of being missing.
@@ -28,30 +28,29 @@ SIGNAL = frozenset(("/eeg/aux", *(f"/eeg/{el}" for el in EEG_ELECTRODES)))
 # What the engine stops sending while /worn is 0 (on its stand) or -1 (no
 # data), with osc.mute_when_not_worn: shown as "not worn" instead of stale.
 MUTED_WHEN_NOT_WORN = SIGNAL | frozenset((
-    "/heart", "/eeg/blink", "/eeg/bands",
-    *(f"/eeg/bands/{el}" for el in EEG_ELECTRODES),
-    *(f"/eeg/bands/{el}/db" for el in EEG_ELECTRODES),
+    "/heart",
     *(f"/eeg/{band}" for band in EEG_BANDS),
 ))
+# Parked (osc.send_status = false, the default since 0.22.0): listed on the
+# /osc page only when the switch is on.
+PARKED = frozenset(("/status", "/headset", "/eeg/status"))
 STALE_S = 2.0  # the page shows a row as live up to this age
 # Gating notes. By default everything streams whatever /worn says.
 STAND = "on its stand (/worn 0) noise: gate on /worn"
 MUTED = "osc.mute_when_not_worn: {} once, then nothing, while /worn is 0 or -1"
 SIGNAL_NOTE = f"{STAND}; /worn -1: 0.0 once, then nothing; " + MUTED.format("0.0")
-BANDS_NOTE = ("all 0 = unknown; on its stand they look like real data (sum to 1): gate on /worn and "
-              "/eeg/quality; " + MUTED.format("0"))
 
 # (address after the prefix, argument names, what it is). Argument names label
 # the values on the page; extra values are shown unlabelled.
 OUT = "out"
 CMD = "cmd"
-CAM = "cam"
 
 CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
     OUT: [
         ("/engineHeartbeat", ["uptime_s"], "1 Hz, always; engine alive (not the heart rate)"),
-        ("/status", ["connected", "packet_age_ms", "rate_hz", "motion_dps"], "2 Hz"),
-        ("/headset", ["label", "battery_pct", "minutes_left", "phase", "alert"], "2 Hz, muse_direct"),
+        ("/status", ["connected", "packet_age_ms", "rate_hz", "motion_dps"], "2 Hz; parked: osc.send_status"),
+        ("/headset", ["label", "battery_pct", "minutes_left", "phase", "alert"],
+         "2 Hz, muse_direct; parked: osc.send_status"),
         ("/worn", ["worn", "reason"],
          "on change + every second: -1 no data, 0 on its stand, 1 on a head, 2 in hands"),
         ("/heart", ["bpm", "quality", "age_s", "moving"],
@@ -61,46 +60,22 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
           for el in EEG_ELECTRODES),
         ("/eeg/aux", ["uV"], "64 Hz, eeg.aux = true only; " + SIGNAL_NOTE),
         ("/eeg/quality", list(EEG_ELECTRODES), "4 Hz; 0 off, 1 bad, 2 ok, 3 good, -1 = no headset (or switched off on /eeg)"),
-        *((f"/eeg/bands/{el}", list(EEG_BANDS), "4 Hz, relative 0..1; " + BANDS_NOTE)
-          for el in EEG_ELECTRODES),
-        *((f"/eeg/bands/{el}/db", list(EEG_BANDS), "4 Hz, absolute dB; " + BANDS_NOTE)
-          for el in EEG_ELECTRODES),
-        ("/eeg/bands", list(EEG_BANDS),
-         "4 Hz, relative, mean of ok/good electrodes (all when none is); all 0 = unknown (no data, filling); " + MUTED.format("0")),
-        *((f"/eeg/{band}", ["relative"], "4 Hz, head average; all five 0 = unknown (no data, filling); "
-           + MUTED.format("0"))
+        *((f"/eeg/{band}", ["relative"], "4 Hz, head average of ok/good electrodes (all when none is); "
+           "all five 0 = unknown (no data, filling); " + STAND + "; " + MUTED.format("0"))
           for band in EEG_BANDS),
-        ("/eeg/blink", ["amplitude_uv"], "each detected blink, eeg.blink.enabled; only meaningful while /worn is 1 "
-         "(handling can fake one); none while muted (osc.mute_when_not_worn)"),
-        ("/eeg/status", ["streaming", "rate_hz", "packet_age_ms", "good_count", "moving", "label"], "2 Hz"),
+        ("/eeg/status", ["streaming", "rate_hz", "packet_age_ms", "good_count", "moving", "label"],
+         "2 Hz; parked: osc.send_status"),
         ("/state", ["state"], "on change + every second: disconnected idle in_hands calibrating active"),
         ("/phase", ["phase"], "on change + every second"),
-        ("/auto_calibrate", ["on"], "on change + every second: 1 = calibrate on pickup, 0 = wait for TouchDesigner"),
         ("/state/target", ["surface"], "on change + every second; -1 = none"),
         ("/progress/calibration", ["progress"], "30 Hz, 0 unless calibrating"),
         ("/progress/dwell", ["progress"], "30 Hz, time on the target / min_dwell_s, held at 1; 0 unless active"),
         ("/progress/putdown", ["progress"], "30 Hz, 0 unless still as the stand (active or in_hands)"),
-        ("/pose", ["yaw", "pitch", "roll"], "30 Hz whenever connected; calibrated only while /state is active"),
-        ("/aimTile", ["tile"], "30 Hz whenever connected; calibrated only while /state is active"),
-        ("/aimUv", ["u", "v"], "30 Hz whenever connected; calibrated only while /state is active"),
+        ("/pose", ["yaw", "pitch", "roll"], "30 Hz whenever connected, 1 Hz at rest (0 0 0) while not; calibrated only while /state is active"),
+        ("/aimTile", ["tile"], "30 Hz whenever connected, 1 Hz at rest (0 0 0) while not; calibrated only while /state is active"),
+        ("/aimUv", ["u", "v"], "30 Hz whenever connected, 1 Hz at rest (0 0 0) while not; calibrated only while /state is active"),
         ("/event", ["name"], "events"),
-        ("/calib/imu", ["backend", "bias_source", "bias_dps", "since_s", "yaw_corrected_deg", "clipped"],
-         "every 5 s"),
-        ("/calib/room", ["from_room", "room_hash", "left", "middle", "right", "lo", "l|m", "m|r", "hi"],
-         "every 5 s"),
-        ("/setup", ["name", "left_lo", "left_hi", "mid_lo", "mid_hi", "right_lo", "right_hi",
-                    "left_c", "mid_c", "right_c", "split_pitch", "max_pitch", "areas"], "every second"),
         ("/pong", [], "reply to /cmd/ping"),
-        ("/cam/state", ["state"], "camera, on change + every second"),
-        ("/cam/state/target", ["surface", "age_s"], "camera, on change + every second"),
-        ("/cam/state/selected", ["surface", "age_s"], "camera dwell selection"),
-        ("/cam/progress/dwell", ["progress"], "camera, every frame"),
-        ("/cam/pose", ["yaw", "pitch", "roll"], "camera, every frame"),
-        ("/cam/aimTile", ["tile"], "camera, every frame"),
-        ("/cam/aimUv", ["u", "v"], "camera, every frame"),
-        ("/cam/event", ["name"], "camera events"),
-        ("/cam/calib", ["x", "y", "z", "aim_x", "aim_y", "aim_z", "bearing", "tilt", "eye_height",
-                        "split", "pitch_offset"], "camera, every 5 s"),
     ],
     CMD: [
         ("/cmd/start", [], "start calibration (from active: ends the session)"),
@@ -112,19 +87,8 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
         ("/cmd/phase", ["phase"], "choosing | watching"),
         ("/cmd/restart_stream", [], "reconnect the current headset"),
         ("/cmd/ping", [], "replies /pong"),
-        ("/cmd/snapshot", [], "re-send state, phase, target, setup"),
+        ("/cmd/snapshot", [], "re-send state, phase, target, worn (rest pose while disconnected)"),
         ("/cmd/setup", ["name"], "switch selection setup"),
-    ],
-    CAM: [
-        ("/cam/heartbeat", [], "from the camera bench"),
-        ("/cam/state", ["state"], "from the camera bench"),
-        ("/cam/target", ["column", "row"], "from the camera bench"),
-        ("/cam/selected", ["column", "row"], "from the camera bench"),
-        ("/cam/dwell", ["dwell"], "from the camera bench"),
-        ("/cam/pose", ["yaw", "pitch", "roll"], "from the camera bench"),
-        ("/cam/event", ["name"], "from the camera bench"),
-        ("/cam/calib", ["x", "y", "z", "aim_x", "aim_y", "aim_z", "bearing", "tilt", "eye_height",
-                        "split", "pitch_offset"], "from the camera bench"),
     ],
 }
 
@@ -191,20 +155,12 @@ def health(suffix: str, args: tuple) -> dict | None:
             issues.append((WARN, f"{int(_num(at(3)) or 0)} of {len(EEG_ELECTRODES)} electrodes ok", 3))
         if _num(at(4)) == 1:
             issues.append((WARN, "head moving", 4))
-    elif suffix.startswith("/eeg/bands") or suffix.removeprefix("/eeg/") in EEG_BANDS:
+    elif suffix.removeprefix("/eeg/") in EEG_BANDS:
         if a and all(_num(v) == 0 for v in a):  # unknown bands are all 0 (a known row sums to 1)
             issues.append((WARN, "EEG " + suffix.removeprefix("/eeg/") + " unknown", 0))
     elif suffix == "/state":
         if at(0) == "disconnected":
             issues.append((BAD, "disconnected", 0))
-    elif suffix == "/calib/imu":
-        if _num(at(3)) == -1:
-            issues.append((WARN, "not calibrated", 3))
-        if (_num(at(5)) or 0) > 0:
-            issues.append((WARN, "gyro clipped since calibration", 5))
-    elif suffix == "/cam/event":
-        if at(0) == "camera_lost":
-            issues.append((BAD, "camera lost", 0))
 
     if not issues:
         return None
@@ -235,7 +191,8 @@ class OscWatch:
     """Thread-safe: OSC threads record, the status page thread reads."""
 
     def __init__(self, prefix: str = "/nc", ports: dict[str, str] | None = None,
-                 clock: Callable[[], float] = time.monotonic, mute_when_not_worn: bool = False):
+                 clock: Callable[[], float] = time.monotonic, mute_when_not_worn: bool = False,
+                 send_status: bool = False):
         self.prefix = prefix.rstrip("/")
         self.mute_when_not_worn = mute_when_not_worn
         self.ports = ports or {}
@@ -244,6 +201,8 @@ class OscWatch:
         self._entries: dict[str, dict[str, _Entry]] = {d: {} for d in CATALOG}
         for direction, rows in CATALOG.items():
             for suffix, names, note in rows:
+                if direction == OUT and suffix in PARKED and not send_status:
+                    continue
                 self._entries[direction][self.prefix + suffix] = _Entry(names, note, known=True)
 
     def record(self, direction: str, address: str, args: tuple) -> None:

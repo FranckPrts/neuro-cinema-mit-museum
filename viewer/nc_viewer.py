@@ -9,7 +9,14 @@ Port 7000 can only be bound by one program. To run alongside TouchDesigner
 or nc-monitor, add "127.0.0.1:7003" to osc.destinations and pass --osc-port 7003.
 
 The setup dropdown sends /<prefix>/cmd/setup <name> to the engine's
-osc.listen_host:listen_port; the page redraws when the engine's /setup comes back.
+osc.listen_host:listen_port; the page redraws when the engine's active setup
+(polled from its status page) changes.
+
+Calibration, room, setup and headset are not on OSC: a poller reads them once a
+second from the engine's status page (status_page.port on 127.0.0.1, GET
+/api/engine and /api/status) and relays them as "engine/calibration" and
+"headset" messages. It stays quiet while the engine is down, and does nothing
+when the status page is disabled.
 """
 
 from __future__ import annotations
@@ -19,6 +26,7 @@ import json
 import queue
 import sys
 import threading
+import urllib.request
 import webbrowser
 from dataclasses import asdict
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -56,9 +64,13 @@ class Hub:
         name = address[len(self.prefix):] if address.startswith(self.prefix) else address
         # Raw EEG (64 Hz x 4) and band powers would crowd out the rest; the page
         # only uses the electrode verdicts.
-        if name.startswith("eeg/") and name not in ("eeg/quality", "eeg/status"):
+        if name.startswith("eeg/") and name != "eeg/quality":
             return
-        msg = json.dumps({"a": name, "v": list(args)})
+        self.publish(name, list(args))
+
+    def publish(self, name: str, args: list) -> None:
+        """Send {"a": name, "v": args} to every page (OSC or the status-page poller)."""
+        msg = json.dumps({"a": name, "v": args})
         with self.lock:
             if name != "event":
                 self.latest[name] = msg
@@ -77,6 +89,44 @@ class Hub:
     def unsubscribe(self, q: queue.Queue) -> None:
         with self.lock:
             self.clients.discard(q)
+
+
+def headset_args(snap: dict) -> list | None:
+    """The status page's /api/status as the page's "headset" message: label,
+    battery %, minutes left (-1 = unknown), phase, alert (as the old /nc/headset).
+    None without a headset manager (not muse_direct)."""
+    if not snap.get("managed"):
+        return None
+    label = snap.get("current") or ""
+    h = next((h for h in snap.get("headsets", []) if h.get("label") == label), None)
+    battery = h["battery"] if h and h.get("battery") is not None else -1
+    left = h["minutes_left"] if h and h.get("minutes_left") is not None else -1
+    return [label, float(battery), float(left), snap.get("phase", ""), snap.get("alert", "")]
+
+
+def _get_json(url: str, timeout: float) -> dict | None:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            data = json.loads(r.read())
+    except (OSError, ValueError):  # down, refused, timeout (URLError is an OSError), bad JSON
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def poll_status_page(hub: Hub, base: str, period_s: float = 1.0, timeout_s: float = 0.5,
+                     stop: threading.Event | None = None) -> None:
+    """Relay the engine's calibration (with room and setup) and headset from its
+    status page, once per period. Silent while the engine is down."""
+    stop = stop or threading.Event()
+    while not stop.is_set():
+        engine = _get_json(f"{base}/api/engine", timeout_s)
+        if engine and isinstance(engine.get("calibration"), dict):
+            hub.publish("engine/calibration", [engine["calibration"]])
+        snap = _get_json(f"{base}/api/status", timeout_s)
+        args = headset_args(snap) if snap else None
+        if args is not None:
+            hub.publish("headset", args)
+        stop.wait(period_s)
 
 
 def make_handler(hub: Hub, config_paths: list[Path], room_path: Path):
@@ -210,6 +260,9 @@ def main(argv: list[str] | None = None) -> int:
               "in the config (osc.destinations) and pass --osc-port.", file=sys.stderr)
         return 1
     threading.Thread(target=osc.serve_forever, daemon=True).start()
+    if cfg.status_page.enabled:
+        base = f"http://127.0.0.1:{cfg.status_page.port}"
+        threading.Thread(target=poll_status_page, args=(hub, base), daemon=True).start()
 
     http = ThreadingHTTPServer(("127.0.0.1", args.http_port), make_handler(hub, config_paths, room_file))
     http.daemon_threads = True

@@ -87,7 +87,6 @@
   .card .row button { font: inherit; color: var(--color-dim); background: none; border: 0; padding: 0 0 0 6px; cursor: pointer; }
   .card .row button:hover { color: var(--color-paper); }
   #setupranges { color: var(--color-dim); font-size: 12px; text-align: right; }
-  #camtarget { color: #e0b25c; }
   /* The `------` rule from globals.css (.term-rule), between sections of a card. */
   .term-rule { height: 2px; margin: 10px 0 8px; color: var(--color-dim); opacity: 0.5;
     background-image: repeating-linear-gradient(to right, currentColor 0 10px, transparent 10px 17px); }
@@ -160,12 +159,6 @@
       <div class="row"><span class="k">target</span><span id="target">-</span></div>
       <div class="row"><span class="k">aimTile aimUv</span><span id="gaze">-</span></div>
       <div id="gp-slot"></div>
-      <div id="vs" hidden>
-        <div class="term-rule"></div>
-        <div class="row"><span class="k">camera target</span><span id="camtarget">-</span></div>
-        <div class="row"><span class="k">agree</span><span id="agree">-</span></div>
-        <div class="row"><span class="k">disagreements</span><span id="disagree">0</span></div>
-      </div>
     </div>
   </section>
 </div>
@@ -185,14 +178,6 @@
       <div class="row"><span class="k">orientation filter</span><span id="c-backend">-</span></div>
       <div class="row"><span class="k">room size</span><span id="b-dims">-</span></div>
       <div class="row"><span class="k">eye height</span><span id="b-eye">-</span></div>
-      <div id="c-cam" hidden>
-        <div class="term-rule"></div>
-        <div class="sub">camera</div>
-        <div class="row"><span class="k">position (m)</span><span id="c-cpos">-</span></div>
-        <div class="row"><span class="k">bearing / tilt</span><span id="c-cdir">-</span></div>
-        <div class="row"><span class="k">eye height</span><span id="c-ceye">-</span></div>
-        <div class="row"><span class="k">divider / arm pitch</span><span id="c-csplit">-</span></div>
-      </div>
     </div>
   </section>
   <section class="card" id="card-log">
@@ -201,7 +186,7 @@
   </section>
 </div>
 </div>
-<div id="help">drag to orbit · scroll to zoom · v: visitor's view · b: view follows imu / camera · r: room check · [ ]: gaze cone size · white = imu, gold = camera</div>
+<div id="help">drag to orbit · scroll to zoom · v: visitor's view · r: room check · [ ]: gaze cone size</div>
 <div id="banner" hidden></div>
 <div id="check" hidden>
   <div class="prompt" id="check-prompt"></div>
@@ -288,7 +273,7 @@ for (const card of document.querySelectorAll(".card")) {
   const R = conf.room.room;
   document.getElementById("b-source").textContent = conf.source || "-";
   document.getElementById("version").textContent = conf.version ? `viewer v${conf.version}` : "-";
-  document.getElementById("c-backend").textContent = conf.imu_backend || "-";  // the engine's /calib/imu overrides
+  document.getElementById("c-backend").textContent = conf.imu_backend || "-";  // the engine's calibration (status page) overrides
   document.getElementById("b-dims").textContent = `${R.width_m.toFixed(2)} × ${R.depth_m.toFixed(2)} × ${R.ceiling_m.toFixed(2)} m`;
   document.getElementById("b-eye").textContent = m(R.eye_height_m);
   // The engine's status page (its own port, same machine as this viewer).
@@ -388,8 +373,7 @@ function label(text, color) {
 // Region meshes, labels and floor rays of the active setup; rebuilt on a switch.
 const regionGroup = new THREE.Group();
 scene.add(regionGroup);
-const regions = {};     // "left/top" -> mesh
-const camRegions = {};  // the camera's target: a gold overlay on the same regions
+const regions = {};  // "left/top" -> mesh
 let activeSetup = null;
 
 // Floor ray from the visitor to the wall at this yaw.
@@ -409,7 +393,6 @@ function buildRegions(setup) {
     obj.material?.dispose();
   }
   for (const k of Object.keys(regions)) delete regions[k];
-  for (const k of Object.keys(camRegions)) delete camRegions[k];
   activeSetup = setup;
   const split = setup.split_pitch_deg, mx = setup.max_pitch_deg;
   // Region key = what /target says: "left" (full height) or "left/top".
@@ -423,11 +406,6 @@ function buildRegions(setup) {
         transparent: true, opacity: 0.12, side: THREE.DoubleSide, depthWrite: false }));
       regionGroup.add(mesh);
       regions[key] = mesh;
-      // A whole column when the camera has no rows, e.g. in head mode.
-      const cam = new THREE.Mesh(mesh.geometry, new THREE.MeshBasicMaterial({ color: 0xe0b25c, transparent: true,
-        opacity: 0, side: THREE.DoubleSide, depthWrite: false, wireframe: true }));
-      regionGroup.add(cam);
-      camRegions[key] = cam;
       const mid = (y0 + y1) / 2, r = wallRange(mid) * 0.95, h = dir(mid);
       const ly = Math.min(CEILING - 0.2, Math.max(0.2, EYE + r * Math.tan(((p0 + p1) / 2) * D2R)));
       const l = label(row ? `${col} ${row}` : col, COL_COLOR[col]);
@@ -501,44 +479,15 @@ scene.add(hit);
   scene.add(mark);
 }
 
-// The camera (camera bench), from /nc/cam/calib: a cone at its position,
-// opening toward its aim point. Room frame: origin on the floor under the
-// visitor's eyes, x right, y up, z behind the visitor.
-const CAM_COLOR = 0xe0b25c;
-const camGroup = new THREE.Group();
-camGroup.visible = false;
-scene.add(camGroup);
-{
-  const cone = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.4, 4, 1, true),
-    new THREE.MeshBasicMaterial({ color: CAM_COLOR, wireframe: true }));
-  cone.rotation.x = Math.PI / 2;   // apex at the camera, opening along -z (its view direction)
-  cone.position.z = -0.2;
-  camGroup.add(cone);
-  camGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.07, 0.07), new THREE.MeshBasicMaterial({ color: CAM_COLOR })));
-}
-const camAimLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
-  new THREE.LineDashedMaterial({ color: CAM_COLOR, dashSize: 0.08, gapSize: 0.06 }));
-camAimLine.visible = false;
-scene.add(camAimLine);
-const roomPoint = (x, y, z) => new THREE.Vector3(VISITOR.x + x, y, VISITOR.z + z);
-
-// The camera's gaze (/nc/cam/pose), next to the IMU's white one.
-const camGaze = new THREE.ArrowHelper(new THREE.Vector3(0, 0, -1), VISITOR, 1, CAM_COLOR, 0.18, 0.08);
-camGaze.visible = false;
-scene.add(camGaze);
-const camHit = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 8), new THREE.MeshBasicMaterial({ color: CAM_COLOR }));
-camHit.visible = false;
-scene.add(camHit);
-
-// /nc/aimTile and /nc/cam/aimTile: tile (wall index, -1 off the screens);
-// /nc/aimUv and /nc/cam/aimUv: u v, u across the three screens as one strip (0 = left screen's left end,
+// /nc/aimTile: tile (wall index, -1 off the screens);
+// /nc/aimUv: u v, u across the three screens as one strip (0 = left screen's left end,
 // 1 = right screen's right end; room.strip_u), v on the screen. Drawn as a
 // vertical line, floor to ceiling, on that tile's wall while on a screen. Walls as in room.py walls(), in the scene frame
 // (the room frame moved by the visitor's position): origin = bottom-left
 // corner seen from inside, u = the wall's left-to-right direction.
 const WALL_NAMES = ["left", "front", "right", "back"];  // room.WALL_INDEX
 const COLS = ["left", "middle", "right"];
-// /state/target and /cam/state/selected surface ID -> region key: "1" -> "middle",
+// /state/target surface ID -> region key: "1" -> "middle",
 // "2.1" -> "right/bottom"; "-1" -> null.
 function surfaceKey(id) {
   const [c, a] = String(id).split(".");
@@ -577,7 +526,6 @@ function gazeLine(color) {
   return m;
 }
 const gazeLineImu = gazeLine(PAL.paper);
-const gazeLineCam = gazeLine(CAM_COLOR);
 
 // Gaze cone projected onto the screens (see gaze_projection.js). Room-frame
 // origin = floor point under the visitor's eyes.
@@ -590,16 +538,6 @@ let barsSig = null;
 const S = { yaw: 0, pitch: 0, roll: 0, state: "-", target: null, dwell: 0, calibration: 0,
   lastBeat: 0, lastMsg: 0, flashAt: -1e9, lastHeadset: -1e9, lastPose: -1e9,
   gaze: null, lastGaze: -1e9 };
-// The camera bench (/nc/cam/*), and how often it agrees with the IMU.
-const C = { yaw: 0, pitch: 0, target: null, dwell: 0, state: "-", lastPose: -1e9, lastMsg: -1e9,
-  selected: null, selectedAt: -1e9, gaze: null, lastGaze: -1e9 };
-const V = { both: 0, agree: 0, diffSince: null, counted: false, count: 0, last: performance.now() };
-let viewFollows = "imu";
-addEventListener("keydown", (e) => {
-  if (e.key !== "b" || e.repeat) return;
-  viewFollows = viewFollows === "imu" ? "camera" : "imu";
-  logLine(`visitor's view follows the ${viewFollows}`);
-});
 const $ = (id) => document.getElementById(id);
 
 function logLine(text, cls = "") {
@@ -615,20 +553,9 @@ function onMessage(a, v) {
   S.lastMsg = performance.now();
   switch (a) {
     case "pose": [S.yaw, S.pitch, S.roll] = v.map(Number); S.lastPose = performance.now(); break;
-    case "cam/pose": [C.yaw, C.pitch] = v.map(Number); C.lastPose = C.lastMsg = performance.now(); break;
     // The engine sends /aimTile just before /aimUv: S.gaze = [tile, u, v].
     case "aimTile": S.tile = Number(v[0]); break;
-    case "cam/aimTile": C.tile = Number(v[0]); break;
     case "aimUv": S.gaze = [S.tile ?? -1, ...v.map(Number)]; S.lastGaze = performance.now(); break;
-    case "cam/aimUv": C.gaze = [C.tile ?? -1, ...v.map(Number)]; C.lastGaze = performance.now(); break;
-    case "cam/state/target": C.target = surfaceKey(v[0]); C.lastMsg = performance.now(); break;
-    case "cam/progress/dwell": C.dwell = Number(v[0]); break;
-    case "cam/state": C.state = v[0]; C.lastMsg = performance.now(); break;
-    case "cam/state/selected":
-      // age 0: just selected (re-sent every second with a growing age).
-      if (v[0] !== "-1" && Number(v[1]) < 0.5) { C.selected = surfaceKey(v[0]); C.selectedAt = performance.now(); }
-      break;
-    case "cam/event": logLine(`camera ${v.join(" ")}`); break;
     case "progress/dwell": S.dwell = Number(v[0]); break;
     case "progress/calibration": S.calibration = Number(v[0]); break;
     case "progress/putdown": S.putdown = Number(v[0]); break;
@@ -648,10 +575,15 @@ function onMessage(a, v) {
         $("version").textContent = v[1] === conf.version ? `v${v[1]}` : `engine v${v[1]} · viewer v${conf.version}`;
       }
       break;
-    case "calib/imu": onCalibImu(v); break;
-    case "calib/room": onCalibRoom(v); break;
-    case "setup": onSetup(v); break;
-    case "cam/calib": onCamCalib(v.map(Number)); break;
+    case "engine/calibration": {
+      // From the engine's status page (GET /api/engine "calibration"), polled by
+      // nc_viewer.py once a second: { imu, room, setup }.
+      const c = v[0] || {};
+      if (c.imu) onCalibImu(c.imu);
+      if (c.room) onCalibRoom(c.room);
+      if (c.setup) onSetup(c.setup);
+      break;
+    }
     case "eeg/quality": {
       // TP9 AF7 AF8 TP10: 0 off, 1 bad, 2 ok, 3 good, -1 no headset / switched off on /eeg.
       const names = ["TP9", "AF7", "AF8", "TP10"], words = { 3: "good", 2: "ok", 1: "bad", 0: "off" };
@@ -686,7 +618,8 @@ function onMessage(a, v) {
       break;
     }
     case "headset": {
-      // label, battery %, minutes left (-1 = unknown), phase, alert (muse_direct only)
+      // label, battery %, minutes left (-1 = unknown), phase, alert (muse_direct only;
+      // from the status page's /api/status, polled by nc_viewer.py)
       const [label, battery, left, phase, alert] = [v[0], Number(v[1]), Number(v[2]), v[3], v[4]];
       const parts = [label || "none"];
       if (phase !== "active") parts.push(phase.replace("_", " "));
@@ -699,22 +632,15 @@ function onMessage(a, v) {
   }
 }
 
-// --- selection setup (engine /setup, dropdown -> /cmd/setup) --------------
+// --- selection setup (engine calibration.setup, dropdown -> /cmd/setup) ----
 // The page draws what the engine says it uses: the dropdown only asks.
-function setupFromOsc(v) {
-  const n = v.slice(1).map(Number);
-  return { name: String(v[0]), ranges: { left: [n[0], n[1]], middle: [n[2], n[3]], right: [n[4], n[5]] },
-    centres: { left: n[6], middle: n[7], right: n[8] }, split_pitch_deg: n[9], max_pitch_deg: n[10],
-    areas: v.length > 12 ? String(v[12]) : "split" };  // an engine without `areas` always split
-}
-// OSC values are rounded to 0.01 degree.
+// The setup arrives every second: only a change redraws.
 const setupNumbers = (s) => [...COLUMNS.flatMap((c) => s.ranges[c]), ...COLUMNS.map((c) => s.centres[c]),
   s.split_pitch_deg, s.max_pitch_deg];
 const sameSetup = (a, b) => a.name === b.name && (a.areas ?? "full") === (b.areas ?? "full")
   && setupNumbers(a).every((x, i) => Math.abs(x - setupNumbers(b)[i]) < 0.02);
-function onSetup(v) {
-  if (v.length < 12) return;
-  const setup = setupFromOsc(v);
+function onSetup(setup) {
+  if (!setup.ranges || !setup.centres) return;
   if (activeSetup && sameSetup(setup, activeSetup)) return;
   buildRegions(setup);  // the engine's `setup <name>` event logs the switch
 }
@@ -740,15 +666,14 @@ $("setup").addEventListener("change", (e) => {
 $("setupreload").addEventListener("click", (e) => { e.target.blur(); askSetup(""); });
 buildRegions(conf.setups[conf.active]);
 
-// --- calibration (engine /calib/*, camera /cam/calib) ---------------------
-const banner = { room: "", cam: "" };
-function showBanner() {
-  const text = [banner.room, banner.cam].filter(Boolean).join(" · ");
+// --- calibration (engine status page: calibration.imu / .room) -----------
+function showBanner(text) {
   $("banner").textContent = text; $("banner").hidden = !text;
 }
 function setText(id, text, cls = "") { $(id).textContent = text; $(id).className = cls; }
 
-function onCalibImu([backend, source, bias, since, corrected, clipped]) {
+function onCalibImu({ backend, bias_source: source, bias_dps: bias, since_s: since,
+  yaw_corrected_deg: corrected, clipped }) {
   setText("c-backend", backend);
   setText("c-bias", source === "none" ? "none yet" : `${Number(bias).toFixed(2)} °/s from ${source}`,
     source === "worn" ? "warn" : "");  // worn = it did not rest on the stand long enough
@@ -760,42 +685,21 @@ function onCalibImu([backend, source, bias, since, corrected, clipped]) {
   setText("c-clip", since < 0 ? "-" : `${clipped} samples`, clipped > 0 ? "warn" : "");
 }
 
-function onCalibRoom(v) {
-  const fromRoom = Number(v[0]);
-  const engine = v.slice(2).map(Number);  // left, middle, right, then the four bounds
+function onCalibRoom({ from_room: fromRoom, centres = [], bounds = [] }) {
+  const engine = [...centres, ...bounds].map(Number);  // left, middle, right, then the four bounds
   const mine = [cfg.left_yaw_deg, cfg.middle_yaw_deg, cfg.right_yaw_deg, ...conf.bounds];
   const same = engine.length === mine.length && engine.every((x, i) => Math.abs(x - mine[i]) < 0.1);
   // The name is this viewer's room (config/rooms/<name>.toml); the engine's screens
   // matching it (`same`) is what says the engine uses that room too.
   setText("c-room", fromRoom ? (conf.room_name || "?") : "[targets] yaws (from_room = false)",
     same ? "" : "bad");
-  banner.room = same ? "" : "The engine's screens differ from this viewer's (another config or room file?): "
-    + `engine centres ${engine.slice(0, 3).map((x) => x.toFixed(1)).join(" / ")}°`;
-  showBanner();
-}
-
-function onCamCalib([x, y, z, ax, ay, az, bearing, tilt, eye, split, pitchOffset]) {
-  $("c-cam").hidden = false;
-  const pos = roomPoint(x, y, z), aim = roomPoint(ax, ay, az);
-  camGroup.position.copy(pos);
-  camGroup.lookAt(aim);       // turns the group's +z toward the aim point...
-  camGroup.rotateY(Math.PI);  // ...so flip it: the cone opens along -z
-  camGroup.visible = true;
-  camAimLine.geometry.setFromPoints([pos, aim]);
-  camAimLine.computeLineDistances();
-  camAimLine.visible = true;
-  setText("c-cpos", `${x.toFixed(2)} ${y.toFixed(2)} ${z.toFixed(2)}`);
-  setText("c-cdir", `${bearing >= 0 ? "+" : ""}${bearing.toFixed(1)}° / ${tilt.toFixed(1)}°`);
-  const eyeOff = Math.abs(eye - EYE) > 0.01;
-  setText("c-ceye", `${eye.toFixed(2)} m`, eyeOff ? "bad" : "");
-  setText("c-csplit", `${(split * 100).toFixed(0)} % / ${pitchOffset >= 0 ? "+" : ""}${pitchOffset.toFixed(1)}°`);
-  banner.cam = eyeOff ? `Camera bench eye height ${eye.toFixed(2)} m, viewer room ${EYE.toFixed(2)} m: different room files?` : "";
-  showBanner();
+  showBanner(same ? "" : "The engine's screens differ from this viewer's (another config or room file?): "
+    + `engine centres ${engine.slice(0, 3).map((x) => x.toFixed(1)).join(" / ")}°`);
 }
 
 // --- room check -------------------------------------------------------------
 // The visitor looks at the centre of each screen half in turn (spoken and shown
-// here); each backend's yaw and pitch, averaged over the hold, are compared
+// here); the IMU's yaw and pitch, averaged over the hold, are compared
 // with the true direction from the room geometry. Ends on middle top again,
 // to show drift over the check.
 const CHECK_ORDER = ["middle/top", "middle/bottom", "left/top", "left/bottom", "right/top", "right/bottom", "middle/top"];
@@ -815,29 +719,26 @@ function say(text) {
   try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(text)); } catch (e) { /* no voice */ }
 }
 function startCheck() {
-  Object.assign(RC, { active: true, i: 0, phaseStart: performance.now(), samples: { imu: [], cam: [] }, results: [] });
+  Object.assign(RC, { active: true, i: 0, phaseStart: performance.now(), samples: [], results: [] });
   $("check").hidden = false;
   say(`Room check. Look at the centre of ${CHECK_ORDER[0].replace("/", " ")}.`);
   renderCheck();
 }
 const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
-function stepCheck(now, imuLive, camLive) {
+function stepCheck(now, imuLive) {
   if (!RC.active) return;
   const key = CHECK_ORDER[RC.i];
   const t = (now - RC.phaseStart) / 1000;
   if (t >= MOVE_S) {
-    if (imuLive) RC.samples.imu.push([S.yaw, S.pitch]);
-    if (camLive) RC.samples.cam.push([C.yaw, C.pitch]);
+    if (imuLive) RC.samples.push([S.yaw, S.pitch]);
   }
   $("check-sub").textContent = t < MOVE_S ? "turn to it…" : `hold still… ${Math.max(0, MOVE_S + HOLD_S - t).toFixed(1)} s`;
   if (t < MOVE_S + HOLD_S) return;
   const truth = trueDirection(key), r = { key, truth };
-  for (const b of ["imu", "cam"]) {
-    const xs = RC.samples[b];
-    r[b] = xs.length ? { yaw: mean(xs.map((x) => x[0])) - truth.yaw, pitch: mean(xs.map((x) => x[1])) - truth.pitch } : null;
-  }
+  const xs = RC.samples;
+  r.imu = xs.length ? { yaw: mean(xs.map((x) => x[0])) - truth.yaw, pitch: mean(xs.map((x) => x[1])) - truth.pitch } : null;
   RC.results.push(r);
-  RC.i += 1; RC.phaseStart = now; RC.samples = { imu: [], cam: [] };
+  RC.i += 1; RC.phaseStart = now; RC.samples = [];
   if (RC.i >= CHECK_ORDER.length) { RC.active = false; say("Room check done."); logLine("room check done"); }
   else say(CHECK_ORDER[RC.i].replace("/", " ") + (RC.i === CHECK_ORDER.length - 1 ? ", again" : ""));
   renderCheck();
@@ -848,24 +749,24 @@ function renderCheck() {
   $("check-prompt").textContent = RC.active ? `look at: ${CHECK_ORDER[RC.i].replace("/", " ")} (${RC.i + 1}/${CHECK_ORDER.length})`
     : "room check (error, degrees; + = right / up)";
   if (!RC.active) $("check-sub").textContent = "";
-  const rows = ["<tr><th>screen</th><th>true yaw / pitch</th><th>imu yaw</th><th>imu pitch</th><th>cam yaw</th><th>cam pitch</th></tr>"];
+  const rows = ["<tr><th>screen</th><th>true yaw / pitch</th><th>imu yaw</th><th>imu pitch</th></tr>"];
   for (const r of RC.results) {
     const c = (e) => `<td class="${errClass(e)}">${fmt(e)}</td>`;
     rows.push(`<tr><td>${r.key}</td><td>${r.truth.yaw.toFixed(1)} / ${r.truth.pitch.toFixed(1)}</td>`
-      + c(r.imu?.yaw) + c(r.imu?.pitch) + c(r.cam?.yaw) + c(r.cam?.pitch) + "</tr>");
+      + c(r.imu?.yaw) + c(r.imu?.pitch) + "</tr>");
   }
   if (!RC.active && RC.results.length) {
     const med = (b, k) => { const xs = RC.results.map((r) => r[b]?.[k]).filter((x) => x != null).map(Math.abs).sort((a, b) => a - b);
       return xs.length ? xs[Math.floor(xs.length / 2)] : null; };
     const c = (e) => `<td class="${errClass(e)}">${e == null ? "-" : e.toFixed(1)}</td>`;
-    rows.push(`<tr><th>median |error|</th><td></td>${c(med("imu", "yaw"))}${c(med("imu", "pitch"))}${c(med("cam", "yaw"))}${c(med("cam", "pitch"))}</tr>`);
+    rows.push(`<tr><th>median |error|</th><td></td>${c(med("imu", "yaw"))}${c(med("imu", "pitch"))}</tr>`);
   }
   $("check-table").innerHTML = rows.join("");
 }
 function checkCsv() {
-  const lines = ["screen,true_yaw,true_pitch,imu_yaw_err,imu_pitch_err,cam_yaw_err,cam_pitch_err"];
+  const lines = ["screen,true_yaw,true_pitch,imu_yaw_err,imu_pitch_err"];
   for (const r of RC.results) lines.push([r.key, r.truth.yaw.toFixed(2), r.truth.pitch.toFixed(2),
-    r.imu?.yaw?.toFixed(2) ?? "", r.imu?.pitch?.toFixed(2) ?? "", r.cam?.yaw?.toFixed(2) ?? "", r.cam?.pitch?.toFixed(2) ?? ""].join(","));
+    r.imu?.yaw?.toFixed(2) ?? "", r.imu?.pitch?.toFixed(2) ?? ""].join(","));
   return lines.join("\n");
 }
 addEventListener("keydown", (e) => {
@@ -912,61 +813,17 @@ function frame() {
   const flash = Math.max(0, 1 - (now - S.flashAt) / 600);
   band.material.emissive.setRGB(flash * 0.93, flash * 0.9, flash * 0.85);
 
-  // Camera: gaze, target overlay, agreement with the IMU.
-  const camLive = now - C.lastPose < 1000;
-  const camOn = now - C.lastMsg < 3000;
-  if (camLive) {
-    const cd = dir(C.yaw, C.pitch), cl = exitDistance(VISITOR, cd);
-    camGaze.setDirection(cd);
-    camGaze.setLength(cl, Math.min(0.25, cl * 0.1), 0.08);
-    camHit.position.copy(VISITOR).addScaledVector(cd, cl);
-  }
-  camGaze.visible = camHit.visible = camLive && !(firstPerson && viewFollows === "camera");
-  const camSinceSel = (now - C.selectedAt) / 1000;
-  // A camera target lights its region, or its whole column when either side has no rows.
-  const covers = (key, t) => t && (key === t || key.split("/")[0] === t || (!key.includes("/") && key === t.split("/")[0]));
-  for (const [key, m] of Object.entries(camRegions)) {
-    const on = covers(key, C.target);
-    const sel = covers(key, C.selected) && camSinceSel < 2;
-    m.material.opacity = camOn && (on || sel) ? (sel ? 0.9 : 0.35 + 0.5 * C.dwell) : 0;
-  }
-  const dt = (now - V.last) / 1000; V.last = now;
   const imuLive = now - S.lastPose < 1000;
-  $("vs").hidden = !camOn;
-  $("camtarget").textContent = C.target ?? "none";
-  if (imuLive && camLive) {
-    V.both += dt;
-    // Compare columns when either side has no rows.
-    const colsOnly = S.target && C.target && (!C.target.includes("/") || !S.target.includes("/"));
-    const imuT = colsOnly ? S.target.split("/")[0] : S.target;
-    const camT = colsOnly ? C.target.split("/")[0] : C.target;
-    if (imuT === camT) { V.agree += dt; V.diffSince = null; V.counted = false; }
-    else {
-      if (V.diffSince === null) V.diffSince = now;
-      if (!V.counted && now - V.diffSince > 500) {
-        V.counted = true; V.count += 1;
-        logLine(`imu ${S.target ?? "none"} / camera ${C.target ?? "none"}`, "err");
-      }
-    }
-    const differing = V.diffSince !== null && now - V.diffSince > 500;
-    $("agree").textContent = `${Math.round(100 * V.agree / Math.max(V.both, 1e-9))} %`
-      + (differing ? ` · now differ ${((now - V.diffSince) / 1000).toFixed(1)} s` : " of the time");
-    $("agree").className = differing ? "warn" : "";
-  } else if (camOn) {
-    $("agree").textContent = imuLive ? "camera not tracking" : "imu not tracking";
-    $("agree").className = "";
-  }
-  $("disagree").textContent = String(V.count);
 
-  // Gaze lines (/aimTile + /aimUv, /cam/aimTile + /cam/aimUv): hidden off the screens and when the stream stops.
-  for (const [line, G] of [[gazeLineImu, S], [gazeLineCam, C]]) {
-    const p = G.gaze && G.gaze[0] >= 0 && now - G.lastGaze < 1000 ? gazeLinePosition(G.gaze[0], G.gaze[1]) : null;
-    if (p) line.position.copy(p);
-    line.visible = p !== null;
+  // Gaze line (/aimTile + /aimUv): hidden off the screens and when the stream stops.
+  {
+    const p = S.gaze && S.gaze[0] >= 0 && now - S.lastGaze < 1000 ? gazeLinePosition(S.gaze[0], S.gaze[1]) : null;
+    if (p) gazeLineImu.position.copy(p);
+    gazeLineImu.visible = p !== null;
   }
   $("gaze").textContent = S.gaze && now - S.lastGaze < 1000
     ? `${WALL_NAMES[S.gaze[0]] ?? "off"} u ${S.gaze[1].toFixed(2)} v ${S.gaze[2].toFixed(2)}` : "-";
-  stepCheck(now, imuLive, camLive);
+  stepCheck(now, imuLive);
 
   // HUD
   // /pose only flows while tracking: no stale angles once it stops (e.g. put on its stand).
@@ -997,7 +854,7 @@ function frame() {
   if (now - (S.lastWorn ?? -1e9) > 3000 && S.worn !== undefined) {  // an engine without /worn, or stopped
     S.worn = undefined; $("worn").textContent = ""; $("card-headset").classList.remove("unworn");
   }
-  // Only the in-process headset manager (muse_direct) sends /headset.
+  // Only the in-process headset manager (muse_direct) reports a headset (status page /api/status).
   if (now - S.lastHeadset > 3000) {
     const direct = conf.source === "muse_direct";
     $("headset").textContent = direct ? "no report" : `not reported (${conf.source || "?"})`;
@@ -1005,10 +862,8 @@ function frame() {
   }
 
   if (firstPerson) {
-    const useCam = viewFollows === "camera" && camLive;
-    const fd = useCam ? dir(C.yaw, C.pitch) : d;
-    camera.position.copy(VISITOR).addScaledVector(fd, 0.12);
-    camera.lookAt(useCam ? camHit.position : hit.position);
+    camera.position.copy(VISITOR).addScaledVector(d, 0.12);
+    camera.lookAt(hit.position);
   } else {
     controls.update();
   }

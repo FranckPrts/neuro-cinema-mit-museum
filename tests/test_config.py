@@ -163,12 +163,18 @@ def test_targets_follow_the_room_screen_edges():
     ("[interaction]\nreanchor_gain = 0.5\n", "yaw pull"),
     ("[interaction]\nreset_settle_s = 0.3\n", "resetting state"),
     ("[interaction]\nreset_timeout_s = 3.0\n", "resetting state"),
+    ("[camera]\nenabled = false\n", "camera relay"),
 ])
 def test_removed_settings_say_what_happened(tmp_path, text, says):
     f = tmp_path / "local.toml"
     f.write_text(text)
     with pytest.raises(ConfigError, match=says):
         load_config([f])
+
+
+def test_health_streams_are_parked_by_default():
+    assert Config().osc.send_status is False
+    assert load_config([Path("config/installation.toml")]).osc.send_status is False
 
 
 def test_in_hands_settings_load(tmp_path):

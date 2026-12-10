@@ -79,6 +79,11 @@ def test_page_buttons_drive_the_engine():
     status = app.engine.status(app.source.now())
     assert status["calibrated"] and status["bias_source"] == "idle"
     assert status["yaw_deg"] is not None and status["tilt_deg"] is not None
+    calib = status["calibration"]  # the page's calibration card (was /nc/setup, /nc/calib/*)
+    assert calib["imu"]["backend"] == "complementary" and calib["imu"]["bias_source"] == "idle"
+    assert calib["imu"]["since_s"] >= 0 and calib["imu"]["clipped"] == 0
+    assert set(calib["setup"]["ranges"]) == {"left", "middle", "right"}
+    assert len(calib["room"]["centres"]) == 3 and len(calib["room"]["bounds"]) == 4
 
     app.page.submit("reset")
     run(app, 0.1)
@@ -139,6 +144,7 @@ def test_status_page_without_headsets_serves_the_engine_and_its_buttons():
         assert _get(page.address + "/api/status") == {"managed": False}
         html = urllib.request.urlopen(page.address + "/", timeout=5).read()
         assert b"Calibrate now" in html and b"Hand over" in html
+        assert b'id="c-facts"' in html and b"renderCalibration(e.calibration)" in html
         assert _post(page.address + "/api/engine/recalibrate") == {"ok": True}
         assert _post(page.address + "/api/engine/handover") == {"ok": True}
         assert _post(page.address + "/api/engine/idle") == {"ok": True}

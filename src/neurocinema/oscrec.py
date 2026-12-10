@@ -14,8 +14,8 @@ original timing.
 The engine sends to every address in [osc] destinations, so to record next to
 TouchDesigner add "127.0.0.1:7005" there (config/local.toml).
 
-Only what the engine sends on OSC is recorded (pose, targets, events, state,
-events, /nc/cam/...): no raw sensor samples, nothing about the visitor. EEG
+Only what the engine sends on OSC is recorded (pose, targets, state,
+events): no raw sensor samples, nothing about the visitor. EEG
 band powers (/nc/eeg/...) are always dropped, even with --filter: EEG is
 never written to disk.
 
@@ -49,7 +49,7 @@ from . import __version__
 from .config import parse_host_port
 
 DEFAULT_DIR = Path("recordings/osc")
-DEFAULT_RECORD_PORT = 7005  # 7000 TD, 7001 engine commands, 7002 monitor, 7003 viewer, 7004 camera
+DEFAULT_RECORD_PORT = 7005  # 7000 TD, 7001 engine commands, 7002 monitor, 7003 viewer
 SCHEMA = "nc-osc-recording/1"
 # Type tags replayed as recorded; anything else (arrays, MIDI, ...) is inferred from the value.
 _PLAIN_TAGS = set("ifdhsTFNbc")
@@ -183,7 +183,7 @@ def record_main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", type=Path, help="output file (default recordings/osc/<date-time>[_name].jsonl)")
     p.add_argument("--name", help="short label added to the file name, e.g. aim-left-top")
     p.add_argument("--filter", action="append", default=[], metavar="PREFIX",
-                   help="only record addresses starting with this (repeatable), e.g. /nc/cam")
+                   help="only record addresses starting with this (repeatable), e.g. /nc/eeg")
     p.add_argument("-q", "--quiet", action="store_true", help="no live counter")
     args = p.parse_args(argv)
 
@@ -325,7 +325,7 @@ def _summary_of(messages: list[dict]) -> dict:
     }
 
 
-# Sent continuously (headset and camera): left out of --info's event list.
+# Sent continuously: left out of --info's event list.
 _CONTINUOUS = ("/pose", "/gaze", "/aim", "/aimTile", "/aimUv", "/dwell", "/calibration", "/calib", "/status", "/status/stream",
                "/heartbeat", "/engineHeartbeat")
 # Re-sent regularly by the snapshot: --info shows them only when they change.
@@ -359,9 +359,9 @@ def play_main(argv: list[str] | None = None) -> int:
     p.add_argument("--start", type=float, default=0.0, help="start this many seconds into the recording")
     p.add_argument("--end", type=float, help="stop this many seconds into the recording")
     p.add_argument("--filter", action="append", default=[], metavar="PREFIX",
-                   help="only send addresses starting with this (repeatable), e.g. /nc/cam")
+                   help="only send addresses starting with this (repeatable), e.g. /nc/eeg")
     p.add_argument("--exclude", action="append", default=[], metavar="PREFIX",
-                   help="do not send addresses starting with this (repeatable), e.g. /nc/cam")
+                   help="do not send addresses starting with this (repeatable), e.g. /nc/eeg")
     p.add_argument("--info", action="store_true",
                    help="print what the recording holds (addresses, events with their times) and exit")
     p.add_argument("-v", "--verbose", action="store_true", help="print every message sent")

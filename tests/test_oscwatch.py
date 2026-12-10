@@ -4,7 +4,7 @@ import json
 import urllib.request
 
 from neurocinema import __version__
-from neurocinema.oscwatch import CAM, CMD, OUT, OscWatch
+from neurocinema.oscwatch import CMD, OUT, OscWatch
 from neurocinema.statuspage import StatusPage
 
 
@@ -27,7 +27,19 @@ def test_known_addresses_listed_before_any_message():
     assert out["/nc/pose"]["age_s"] is None
     assert out["/nc/pose"]["names"] == ["yaw", "pitch", "roll"]
     assert "/nc/cmd/setup" in rows(w.snapshot(), CMD)
-    assert "/nc/cam/heartbeat" in rows(w.snapshot(), CAM)
+    assert set(w.snapshot()) == {OUT, CMD}  # no camera port since 0.22.0
+    for gone in ("/nc/setup", "/nc/calib/imu", "/nc/calib/room", "/nc/auto_calibrate", "/nc/cam/state",
+                 "/nc/eeg/bands", "/nc/eeg/bands/tp9", "/nc/eeg/bands/tp9/db", "/nc/eeg/blink"):
+        assert gone not in out
+
+
+def test_parked_addresses_are_listed_only_when_switched_on():
+    parked = ("/nc/status", "/nc/headset", "/nc/eeg/status")
+    off = rows(OscWatch("/nc", clock=Clock()).snapshot(), OUT)
+    on = rows(OscWatch("/nc", clock=Clock(), send_status=True).snapshot(), OUT)
+    for address in parked:
+        assert address not in off
+        assert address in on
 
 
 def test_record_keeps_last_value_age_and_rate():
@@ -87,19 +99,17 @@ def test_health_flags_values_not_freshness():
     assert health("/eeg/alpha", (0.0,)) == {"level": WARN, "why": "EEG alpha unknown", "args": [0]}
     assert health("/eeg/gamma", (0.04,)) is None
     assert health("/state", ("disconnected",))["level"] == BAD
-    assert health("/cam/event", ("camera_lost",))["level"] == BAD
-    assert health("/cam/event", ("camera_connected",)) is None
     assert health("/pose", (1.0, 2.0, 3.0)) is None
 
 
 def test_snapshot_carries_health_for_outputs_only():
     w = OscWatch("/nc", clock=Clock())
     w.record(OUT, "/nc/status", (0, 5000, 0.0, -1.0))
-    w.record(CAM, "/nc/cam/event", ("camera_lost",))
+    w.record(CMD, "/nc/cmd/ping", ())
     snap = w.snapshot()
     assert rows(snap, OUT)["/nc/status"]["health"]["level"] == "bad"
     assert rows(snap, OUT)["/nc/state"]["health"] is None  # never sent: nothing to judge
-    assert rows(snap, CAM)["/nc/cam/event"]["health"] is None
+    assert rows(snap, CMD)["/nc/cmd/ping"]["health"] is None
 
 
 def test_eeg_bands_are_listed_before_they_arrive():
@@ -113,8 +123,7 @@ def test_eeg_addresses_are_listed_and_their_health_read():
     from neurocinema.oscwatch import BAD, WARN, health
 
     out = rows(OscWatch("/nc", clock=Clock()).snapshot(), OUT)
-    for address in ("/nc/eeg/tp9", "/nc/eeg/quality", "/nc/eeg/bands/af8", "/nc/eeg/bands/af8/db",
-                    "/nc/eeg/bands", "/nc/eeg/alpha", "/nc/eeg/blink", "/nc/eeg/status"):
+    for address in ("/nc/eeg/tp9", "/nc/eeg/quality", "/nc/eeg/alpha"):
         assert address in out
     assert out["/nc/eeg/quality"]["names"] == ["tp9", "af7", "af8", "tp10"]
     assert health("/eeg/quality", (3, 3, 2, 3)) is None
@@ -124,8 +133,6 @@ def test_eeg_addresses_are_listed_and_their_health_read():
                                                     "args": [2]}
     assert health("/eeg/status", (0, 0.0, -1, 0, 0, ""))["level"] == BAD
     assert health("/eeg/status", (1, 256.0, 20, 3, 0, "A"))["why"] == "3 of 4 electrodes ok"
-    assert health("/eeg/bands/tp9", (0.0,) * 5)["level"] == WARN
-    assert health("/eeg/bands/tp9/db", (-3.2, -5.0, -8.1, -9.4, -12.0)) is None  # negative dB is real power
     assert health("/eeg/tp9", (12.5,)) is None
 
 

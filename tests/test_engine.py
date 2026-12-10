@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from neurocinema.config import Config
-from neurocinema.engine import State
+from neurocinema.engine import State, aim_args
 from neurocinema.sim.head import VirtualHead
 
 from helpers import Rig
@@ -117,6 +117,29 @@ def test_dropout_mid_session_returns_in_hands_until_recalibrated():
     assert rig.state == State.IN_HANDS  # no calibration until TouchDesigner says so
     rig.calibrate()
     assert rig.state == State.ACTIVE
+
+
+def test_pose_and_aim_go_out_from_boot_before_any_headset():
+    rig = Rig()
+    rig.streaming = False
+    rig.run(0.1)  # first tick: snapshot, no headset yet
+    assert rig.state == State.DISCONNECTED
+    assert rig.out.last("/pose") == (0.0, 0.0, 0.0)
+    tile, u, v = aim_args(rig.engine.room, 0.0, 0.0)  # straight ahead: the middle screen
+    assert rig.out.last("/aimTile") == (tile,)
+    assert rig.out.last("/aimUv") == (u, v)
+    n = sum(a.endswith("/pose") for _, a, _ in rig.out.messages)
+    rig.run(2.0)
+    assert sum(a.endswith("/pose") for _, a, _ in rig.out.messages) > n  # repeated with the 1 Hz snapshot
+
+
+def test_pose_goes_to_rest_when_the_headset_drops():
+    rig = Rig(seed=7)
+    rig.start_session()
+    rig.run(1.0)
+    assert rig.out.last("/pose") != (0.0, 0.0, 0.0)
+    rig.drop()
+    assert rig.out.last("/pose") == (0.0, 0.0, 0.0)  # at once, not the visitor's last frame
 
 
 def test_headset_taken_off_goes_idle_and_is_in_hands_when_put_back_on():
@@ -237,22 +260,25 @@ def test_full_flow_with_the_vqf_backend():
     assert abs(rig.engine.fusion.yaw_deg) < 3
 
 
-def test_calibration_is_reported_for_the_viewer():
+def test_calibration_is_reported_on_the_status_page_not_over_osc():
     rig = Rig(complementary(), seed=8)
     rig.run(0.5)
-    imu = rig.out.last("/calib/imu")
-    assert imu[:2] == ("complementary", "none") and imu[3] == -1.0  # not calibrated yet
+    imu = rig.engine.status(rig.t)["calibration"]["imu"]
+    assert (imu["backend"], imu["bias_source"], imu["since_s"]) == ("complementary", "none", -1.0)
     rig.start_session()
-    backend, source, bias, since, corrected, clipped = rig.out.last("/calib/imu")
-    assert source in ("idle", "worn") and 0.5 < bias < 3 and 0 <= since < 1 and corrected == 0 and clipped == 0
+    imu = rig.engine.status(rig.t)["calibration"]["imu"]
+    assert imu["bias_source"] in ("idle", "worn") and 0.5 < imu["bias_dps"] < 3
+    assert 0 <= imu["since_s"] < 1 and imu["yaw_corrected_deg"] == 0 and imu["clipped"] == 0
     rig.head.look(yaw=40, pitch=10)
     rig.run(1.5)
     rig.engine.fusion.yaw_deg += 6  # drift
     rig.engine.command("reset", (), rig.t)
-    rig.run(6.0)  # the reset zeroes the drift; /calib/imu repeats every 5 s
-    assert rig.out.last("/calib/imu")[4] > 1
-    room = rig.out.last("/calib/room")
-    assert room[0] == 1 and len(room) == 9  # Config() defaults: from_room, but no room file loaded
+    rig.run(1.0)
+    assert rig.engine.status(rig.t)["calibration"]["imu"]["yaw_corrected_deg"] > 1
+    room = rig.engine.status(rig.t)["calibration"]["room"]
+    assert room["from_room"] is True and len(room["centres"]) == 3 and len(room["bounds"]) == 4
+    sent = {a for _, a, _ in rig.out.messages}
+    assert not sent & {"/nc/calib/imu", "/nc/calib/room", "/nc/setup", "/nc/auto_calibrate"}  # removed in 0.22.0
 
 
 def test_setup_command_switches_columns_live():
@@ -266,7 +292,8 @@ def test_setup_command_switches_columns_live():
     rig.engine.command("setup", ("narrow-centre",), rig.t)
     sent = [(a, args) for _, a, args in rig.out.messages]
     assert ("/nc/state/target", ("-1",)) in sent
-    assert ("/nc/setup", ("narrow-centre", -60, -12, -18, 18, 12, 60, -30, 0, 30, 0, 40, "full")) in sent
+    setup = rig.engine.status(rig.t)["calibration"]["setup"]
+    assert setup["name"] == "narrow-centre" and setup["ranges"]["middle"] == [-18, 18] and setup["areas"] == "full"
     assert rig.out.events("setup") == [("setup", "narrow-centre")]
     assert rig.engine.fusion.yaw_deg == yaw and rig.engine.fusion.calibrated == calibrated
     assert rig.state == State.ACTIVE
@@ -296,18 +323,18 @@ def test_setup_without_name_rereads_the_file(tmp_path):
                  "[y]\nleft = [-60, -20]\nmiddle = [-20, 20]\nright = [20, 60]\n")
     rig.engine.command("setup", (), rig.t)
     assert rig.engine.setup_name == "x" and rig.engine.targets.setup.ranges["middle"] == (-10, 10)
-    assert rig.out.last("/setup")[:5] == ("x", -60, -8, -10, 10)
+    assert rig.engine.status(rig.t)["calibration"]["setup"]["ranges"]["left"] == [-60, -8]
     assert set(rig.engine.setups) == {"room", "x", "y"}
     f.write_text("[x]\nleft = 3\n")  # broken: keep what we have
     rig.engine.command("setup", (), rig.t)
     assert rig.engine.targets.setup.ranges["middle"] == (-10, 10)
 
 
-def test_snapshot_and_calibration_carry_the_setup():
+def test_status_carries_the_setup():
     rig = Rig(seed=14)
     rig.run(1.2)
-    assert rig.out.last("/setup")[0] == "room"
-    assert len(rig.out.last("/setup")) == 13 and rig.out.last("/setup")[-1] == "full"
+    setup = rig.engine.status(rig.t)["calibration"]["setup"]
+    assert setup["name"] == "room" and setup["areas"] == "full"
 
 
 def test_target_sent_once_per_tick_not_per_sample():
@@ -552,7 +579,7 @@ def test_split_back_on_restores_six_targets():
     rig.run(1.0)
     assert rig.out.last("/state/target")[0] == "2.1"
     assert rig.engine.targets.current.surface_id == "2.1"
-    assert rig.out.last("/setup")[-1] == "split"
+    assert rig.engine.status(rig.t)["calibration"]["setup"]["areas"] == "split"
 
 
 def test_state_target_carries_only_the_surface():
@@ -908,14 +935,13 @@ def test_there_is_no_selected_or_resetting_state():
 def test_the_calibration_mode_switches_while_running():
     rig = Rig(seed=48)
     rig.run(1.2)
-    assert rig.out.last("/auto_calibrate") == (0,)  # in the snapshot
+    assert rig.engine.status(rig.t)["auto_calibrate"] is False
     rig.head.set_worn(False, rig.t)
     rig.run(0.2)
     rig.head.set_worn(True, rig.t)
     rig.run(1.6)
     assert rig.state == State.IN_HANDS
     rig.engine.command("auto_calibrate", (1,), rig.t)  # switched on while in hands: calibrates now
-    assert rig.out.last("/auto_calibrate") == (1,)
     assert rig.state == State.CALIBRATING
     assert rig.engine.status(rig.t)["auto_calibrate"] is True
     rig.run(5.0)
@@ -924,7 +950,8 @@ def test_the_calibration_mode_switches_while_running():
         rig.engine.command("auto_calibrate", bad, rig.t)
         assert rig.engine.auto_calibrate
     rig.engine.command("auto_calibrate", ("off",), rig.t)
-    assert not rig.engine.auto_calibrate and rig.out.last("/auto_calibrate") == (0,)
+    assert not rig.engine.auto_calibrate
+    assert rig.out.last("/auto_calibrate") is None  # no OSC echo since 0.22.0
     rig.engine.command("handover", (), rig.t)
     assert rig.state == State.IN_HANDS  # waits for TouchDesigner again
     n = len(rig.out.messages)

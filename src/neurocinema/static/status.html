@@ -86,6 +86,7 @@
   dl.facts dd { margin: 0; }
   .warn-text { color: var(--warn); }
   .ok-text { color: var(--ok); }
+  .bad-text { color: var(--bad); }
   .notify-form { display: flex; gap: 10px; margin: 10px 0 6px; }
   .notify-form input { flex: 1; min-width: 0; font: inherit; padding: 10px 12px; border-radius: 10px;
                        border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
@@ -139,6 +140,7 @@
     <span class="ver" title="Engine version (CHANGELOG.md)">v{{NC_VERSION}}</span>
     <span style="flex:1"></span>
     <a href="#engine">Engine</a>
+    <a href="#calibration">Calibration</a>
     <a href="#hs-section" class="hs-only">Headsets</a>
     <a href="#tools">Tools</a>
     <a href="#alerts">Alerts</a>
@@ -196,6 +198,14 @@
       <b>Re-centre:</b> the visitor faces the middle screen; resets the left/right drift.</p>
     </details>
   </div>
+
+  <section id="calib-section">
+  <h2 id="calibration">Calibration and setup</h2>
+  <div class="card">
+    <dl id="c-facts" class="facts"></dl>
+    <p class="small">Read only. The setup and room come from the config files (restart the engine to change them).</p>
+  </div>
+  </section>
 
   <section id="hs-section">
   <h2>Headsets</h2>
@@ -457,6 +467,45 @@ function renderEngine(e) {
   }
 }
 
+// The calibration card: selection setup, IMU calibration and room (was /nc/setup,
+// /nc/calib/imu and /nc/calib/room on OSC before 0.22.0).
+function renderCalibration(c) {
+  const dl = $("c-facts");
+  dl.replaceChildren();
+  if (!c) { fact(dl, "Calibration", "not reported by this engine"); return; }
+  const deg = (v) => `${v > 0 ? "+" : ""}${Number(v).toFixed(1)}°`;
+  const cols = ["left", "middle", "right"];
+  const s = c.setup;
+  if (s) {
+    fact(dl, "Setup", `${s.name}${s.builtin ? " (built in)" : ""}, ` +
+         (s.areas === "split" ? `columns split at pitch ${deg(s.split_pitch_deg)}` : "full-height columns") +
+         `, up to pitch ${deg(s.max_pitch_deg)}`);
+    fact(dl, "Column yaws", cols.map((k) => `${k} ${deg(s.ranges[k][0])} to ${deg(s.ranges[k][1])}`).join(" · "));
+    fact(dl, "Column centres", cols.map((k) => `${k} ${deg(s.centres[k])}`).join(" · "));
+  }
+  const i = c.imu;
+  if (i) {
+    fact(dl, "IMU", `${i.backend}, gyro bias ${BIAS_FROM[i.bias_source] || i.bias_source}` +
+         (i.bias_source === "none" ? "" : ` (${i.bias_dps} °/s)`));
+    if (i.since_s < 0) {
+      fact(dl, "Calibrated", "not yet");
+    } else {
+      fact(dl, "Calibrated", ago(Math.round(i.since_s)));
+      const y = i.yaw_corrected_deg;
+      fact(dl, "Yaw corrected since", `${y}°` + (y > 30 ? " — large drift: recalibrate" : y > 12 ? " — some drift" : ""),
+           y > 30 ? "bad-text" : y > 12 ? "warn-text" : "");
+      fact(dl, "Gyro clipped", i.clipped > 0 ? `${i.clipped} samples (fast turns; yaw may be off)` : "none",
+           i.clipped > 0 ? "warn-text" : "");
+    }
+  }
+  const r = c.room;
+  if (r) {
+    fact(dl, "Room", r.from_room ? `room file ${r.room_hash}` : "[targets] yaws (from_room = false)");
+    fact(dl, "Screen centres", cols.map((k, n) => `${k} ${deg(r.centres[n])}`).join(" · "));
+    fact(dl, "Column bounds", r.bounds.map(deg).join(" | "));
+  }
+}
+
 const SPARK_S = 2 * 3600, SVG = "http://www.w3.org/2000/svg";
 
 function sparkline(trace, swapAt) {
@@ -598,7 +647,7 @@ async function refresh() {
     eegSignal = e ? e.eeg_signal : null;  // the numbers behind each chip (tooltip)
     const status = await hs.json();
     render(status);
-    if (e && e.state) renderEngine(e);
+    if (e && e.state) { renderEngine(e); renderCalibration(e.calibration); }
     if (status.managed === false && lastAlert === "lost") lastAlert = "ok";  // contact is back
     $("conn").style.display = "none";
   } catch (e) {

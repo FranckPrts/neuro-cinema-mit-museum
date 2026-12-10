@@ -8,3 +8,4 @@ recordings/
 config/local.toml
 .DS_Store
 docs/*
+!docs/rename_in_td/

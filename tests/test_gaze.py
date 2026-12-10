@@ -1,13 +1,12 @@
-"""/nc/aimTile + /nc/aimUv and /nc/cam/aimTile + /nc/cam/aimUv: the wall faced, and where on the screens
+"""/nc/aimTile + /nc/aimUv: the wall faced, and where on the screens
 (u across the three screens as one strip)."""
 
 import math
 from pathlib import Path
 
 import pytest
-from helpers import RecordingOutput, Rig
+from helpers import Rig
 
-from neurocinema.camera import CameraRelay
 from neurocinema.config import Config
 from neurocinema.engine import State, aim_args, aim_room
 from neurocinema.room import (AIM_V_RANGE, STRIP_WALLS, WALL_INDEX, hit, load_room, screen_layout, strip_u, strip_widths,
@@ -172,14 +171,18 @@ def test_engine_pose_and_aim_carry_on_after_tracking():
     assert len([1 for _, a, _ in rig.out.messages if a.endswith(("/pose", "/aimUv", "/aimTile"))]) > n
 
 
-def test_engine_pose_stops_when_disconnected():
+def test_engine_pose_rests_when_disconnected():
+    """0.22.0: no frozen last frame and no 30 Hz stream, a resting pose with each snapshot."""
     rig = Rig(seed=6)
     rig.start_session()
     rig.engine.on_connection(False, rig.t)
     assert rig.state == State.DISCONNECTED
-    n = sum(a.endswith("/pose") for _, a, _ in rig.out.messages)
-    rig.engine.tick(rig.t + 1.0)
-    assert sum(a.endswith("/pose") for _, a, _ in rig.out.messages) == n
+    n = len(rig.out.messages)
+    for k in range(1, 31):  # 3 s of ticks at 10 Hz
+        rig.engine.tick(rig.t + k / 10)
+    poses = [args for _, a, args in rig.out.messages[n:] if a.endswith("/pose")]
+    assert poses and all(p == (0.0, 0.0, 0.0) for p in poses)
+    assert len(poses) <= 4  # the 1 Hz snapshot, not the pose rate
 
 
 def test_aim_room_is_the_configured_room():
@@ -194,26 +197,6 @@ def test_aim_room_falls_back_to_the_default_room():
     assert aim_room(cfg.targets) == load_room(None)
 
 
-def test_camera_relay_follows_each_pose_with_an_aim():
-    room = load_room(ROOMS / "mit-museum.toml")
-    out = RecordingOutput()
-    relay = CameraRelay(out, "/nc", 3.0, clock=lambda: 0.0, room=room)
-    relay.receive("/nc/cam/pose", 60.0, 5.0, 0.0)
-    relay.poll("choosing")
-    sent = [(a, args) for _, a, args in out.messages]
-    tile, u, v = aim_args(room, 60.0, 5.0)
-    assert sent[-3:] == [("/nc/cam/pose", (60.0, 5.0, 0.0)), ("/nc/cam/aimTile", (tile,)), ("/nc/cam/aimUv", (u, v))]
-    assert tile == WALL_INDEX["right"]
-
-
-def test_camera_relay_without_a_room_sends_no_aim():
-    out = RecordingOutput()
-    relay = CameraRelay(out, "/nc", 3.0, clock=lambda: 0.0)
-    relay.receive("/nc/cam/pose", 60.0, 5.0, 0.0)
-    relay.poll("choosing")
-    assert not [a for _, a, _ in out.messages if a.endswith(("/aimUv", "/aimTile"))]
-
-
 def test_pose_yaw_is_wrapped():
     rig = Rig(seed=6)
     rig.start_session()
@@ -224,14 +207,3 @@ def test_pose_yaw_is_wrapped():
     yaw = rig.out.last("/pose")[0]
     assert -180.0 <= yaw < 180.0
     assert yaw == pytest.approx(wrap_deg(rig.engine.fusion.yaw_deg), abs=0.01)
-
-
-def test_camera_relay_wraps_the_pose_yaw():
-    room = load_room(ROOMS / "mit-museum.toml")
-    out = RecordingOutput()
-    relay = CameraRelay(out, "/nc", 3.0, clock=lambda: 0.0, room=room)
-    relay.receive("/nc/cam/pose", 200.0, 5.0, 0.0)
-    relay.poll("choosing")
-    sent = [(a, args) for _, a, args in out.messages]
-    tile, u, v = aim_args(room, -160.0, 5.0)
-    assert sent[-3:] == [("/nc/cam/pose", (-160.0, 5.0, 0.0)), ("/nc/cam/aimTile", (tile,)), ("/nc/cam/aimUv", (u, v))]

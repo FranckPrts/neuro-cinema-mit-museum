@@ -2,8 +2,11 @@
 
     python bench/eeg/analyse.py SESSION --streams         # any session; stand-check sessions print it anyway
 
-Since 0.17.0 EEG (raw signal, per-electrode bands, head average, blinks) and
-/nc/heart stream whatever /nc/worn says, and TouchDesigner gates on /nc/worn.
+Since 0.17.0 EEG (raw signal, quality, head-average bands) and /nc/heart
+stream whatever /nc/worn says, and TouchDesigner gates on /nc/worn. Since
+0.22.0 the per-electrode bands and the blinks are no longer sent over OSC (they
+are on the /eeg page only); the report still shows them, read from the App's
+own state during the replay, and labels them so.
 This replays a bench session through the engine's own `App` (engine state,
 /worn, heart rate, EEG), with the recorded IMU, EEG and PPG standing in for the
 headset, and reports per phase:
@@ -12,10 +15,12 @@ headset, and reports per phase:
   raw        the signal sent on /nc/eeg/tp9 ... (uV): range (min, 1st and 99th
              percentile, max) and RMS
   quality    /nc/eeg/quality per electrode: good, ok, bad, off, waiting
-  bands      /nc/eeg/bands/<electrode>: share of updates unknown (all 0), the median of
-             each band otherwise, and the median sum (1 when it is real)
-  head       /nc/eeg/bands (head average): share unknown (all 0), median bands otherwise
-  blinks     /nc/eeg/blink per minute
+  bands      per-electrode bands (not sent over OSC, the /eeg page only): share of
+             updates unknown (all 0), the median of each band otherwise, and the
+             median sum (1 when it is real)
+  head       /nc/eeg/delta ... /nc/eeg/gamma (head average, one band per address):
+             share unknown (all 0), median bands otherwise
+  blinks     blinks the detector found, per minute (not sent over OSC, the /eeg page only)
   heart      /nc/heart bpm: share at -1, and the bpm it sends otherwise; off a
              head, the ones measured there (false) apart from a head's last
              bpm still held after the put-down (heart_rate.hold_s)
@@ -30,9 +35,12 @@ still). The headset counts as already known to the engine (no swap wait). The
 engine reads the stand noise file (run/stand-noise.json) as nc-engine does: its
 stand floor is how ACTIVE and IN_HANDS go back to IDLE (/worn 0) once the
 headset lies on its stand, so without one /worn never returns to 0. The replay
-reads a copy and never writes the file itself. /worn, the bands and the heart rate are
-sampled `SAMPLE_HZ` times a second of session time, with the OSC rules for
--1; the raw signal and blinks are every message the engine sent.
+reads a copy and never writes the file itself. /worn, quality, the per-electrode
+bands and the heart rate are sampled `SAMPLE_HZ` times a second of session time,
+with the OSC rules for unknown; the head average is the last row of
+/nc/eeg/<band> the engine sent; the raw signal is every message the engine
+sent; blinks are every one the detector found (App._eeg_blinks). /nc/eeg/status
+(parked, osc.send_status) is not used.
 """
 
 from __future__ import annotations
@@ -129,21 +137,38 @@ class ReplaySource:
 
 
 class Collector:
-    """Stub OSC output: keeps the raw signal and the blinks, with the replay time."""
+    """Stub OSC output: keeps the raw signal, with the replay time, and the head
+    average as rows of /nc/eeg/<band> (sent back to back, in band order)."""
 
     def __init__(self, prefix: str):
         self.now = 0.0
+        self.prefix = prefix
         self.raw_addr = {f"{prefix}/eeg/{n}": i for i, n in enumerate(OSC_NAMES)}
-        self.blink_addr = f"{prefix}/eeg/blink"
+        self.band_addr: dict[str, int] = {}  # set_bands, once the App knows its bands
         self.raw: list[list[tuple[float, float]]] = [[] for _ in OSC_NAMES]
-        self.blinks: list[tuple[float, float]] = []
+        self.head: list[float] | None = None  # the last complete head-average row sent
+        self._row: list[float] = []
+
+    def set_bands(self, band_names: list[str]) -> None:
+        self.band_addr = {f"{self.prefix}/eeg/{b}": i for i, b in enumerate(band_names)}
 
     def send(self, address: str, *args: object) -> None:
         i = self.raw_addr.get(address)
         if i is not None:
             self.raw[i].append((self.now, float(args[0])))
-        elif address == self.blink_addr:
-            self.blinks.append((self.now, float(args[0])))
+            return
+        b = self.band_addr.get(address)
+        if b is None:
+            return
+        if b == 0:
+            self._row = []
+        if b == len(self._row):  # in order; anything else is a partial row, dropped
+            self._row.append(float(args[0]))
+            if len(self._row) == len(self.band_addr):
+                self.head = self._row
+                self._row = []
+        else:
+            self._row = []
 
 
 @dataclass
@@ -153,8 +178,8 @@ class Sample:
     reason: str
     state: str
     quality: tuple[str, ...]  # per electrode, VERDICT_WORDS
-    bands: list[list[float]]  # per electrode, as /nc/eeg/bands/<name> (all 0 = unknown)
-    head: list[float]  # as /nc/eeg/bands
+    bands: list[list[float]]  # per electrode, from the App's state (not OSC; all 0 = unknown)
+    head: list[float]  # the last /nc/eeg/<band> row sent (all 0 = unknown)
     bpm: float  # as /nc/heart (-1 = unknown)
     heart_quality: float
     heart_age: float  # as /nc/heart: seconds since the bpm was measured (-1 = unknown)
@@ -164,7 +189,7 @@ class Sample:
 class Replayed:
     samples: list[Sample]
     raw: list[np.ndarray]  # per electrode: (n, 2) t, value as sent
-    blinks: np.ndarray  # (n, 2) t, amplitude
+    blinks: np.ndarray  # (n, 2) t_start, amplitude: the detector's (App._eeg_blinks), not OSC
     band_names: list[str]
     calibrate_at: list[float]
     has_ppg: bool
@@ -207,9 +232,11 @@ def replay(session: Session, cfg: Config, calibrate: bool = True) -> Replayed:
     source = ReplaySource(session, headset, cfg.headsets.stale_after_s)
     out = Collector(cfg.osc.prefix)
     app = App(cfg, source, out)
+    band_names = list(app.eeg.band_names)
+    out.set_bands(band_names)
     app.engine.headset = headset  # already known: not a swapped-in headset waiting for its stand
     floor = app.engine.floor.value()
-    band_names = list(app.eeg.band_names)
+    blinks: dict[float, float] = {}  # t_start -> amplitude, each blink once
     n_bands = len(band_names)
     commands = recalibrate_times(session) if calibrate else []
     pending = list(commands)
@@ -222,6 +249,8 @@ def replay(session: Session, cfg: Config, calibrate: bool = True) -> Replayed:
             pending.pop(0)
             app.handle_command("recalibrate", (), t)
         app.step()
+        for t0, _t1, amp in app._eeg_blinks:  # the last minute: dedupe on t_start
+            blinks.setdefault(t0, amp)
         if t >= next_sample:
             next_sample += 1.0 / SAMPLE_HZ
             worn = app._worn or (-1, "no data")
@@ -230,14 +259,15 @@ def replay(session: Session, cfg: Config, calibrate: bool = True) -> Replayed:
             quality = tuple(VERDICT_WORDS[v] for v in r.verdict) if r is not None else ("waiting",) * len(CHANNELS)
             bands = [_values(r.relative[i] if r is not None and r.relative is not None else None, n_bands, 4)
                      for i in range(len(CHANNELS))]
-            head = _values(r.head if r is not None else None, n_bands, 4)
+            head = list(out.head) if out.head is not None else [0.0] * n_bands
             bpm = -1.0 if h is None or h.bpm is None else round(h.bpm, 1)
             age = -1.0 if h is None or h.age_s is None else h.age_s
             samples.append(Sample(t, worn[0], worn[1], app.engine.state.value, quality, bands, head, bpm,
                                   0.0 if h is None else h.quality, age))
         t += STEP_S
     raw = [np.array(r, dtype=float).reshape(-1, 2) for r in out.raw]
-    return Replayed(samples, raw, np.array(out.blinks, dtype=float).reshape(-1, 2), band_names, commands,
+    blink_rows = np.array(sorted(blinks.items()), dtype=float).reshape(-1, 2)
+    return Replayed(samples, raw, blink_rows, band_names, commands,
                     session.ppg is not None, floor, headset)
 
 
@@ -386,7 +416,8 @@ def report(stats: list[StreamStats], rep: Replayed, title: str) -> str:
             lines.append(f"{s.label:12s} {ch:5s}   " + " ".join(f"{_pct(q.get(w, float('nan'))):>7s}"
                                                              for w in QUALITY_ORDER))
     lines.append("")
-    lines.append("bands per electrode   " + f"{'unk':>5s} " + " ".join(f"{b:>6s}" for b in names) + f" {'sum':>5s}")
+    lines.append("bands per electrode (not sent over OSC, the /eeg page only)")
+    lines.append("                      " + f"{'unk':>5s} " + " ".join(f"{b:>6s}" for b in names) + f" {'sum':>5s}")
     for s in stats:
         for ch in CHANNELS:
             med = s.bands_med.get(ch, {})
@@ -394,12 +425,14 @@ def report(stats: list[StreamStats], rep: Replayed, title: str) -> str:
             lines.append(f"{s.label:12s} {ch:5s}  {_pct(s.bands_unknown.get(ch, float('nan'))):>5s} {vals} "
                          f"{_f(s.bands_sum.get(ch, float('nan')), '5.2f'):>5s}")
     lines.append("")
-    lines.append("head average          " + f"{'unk':>5s} " + " ".join(f"{b:>6s}" for b in names))
+    lines.append("head average (/nc/eeg/<band>)")
+    lines.append("                      " + f"{'unk':>5s} " + " ".join(f"{b:>6s}" for b in names))
     for s in stats:
         vals = " ".join(f"{_f(s.head_med.get(b, float('nan')), '6.2f'):>6s}" for b in names)
         lines.append(f"{s.label:12s}        {_pct(s.head_unknown):>5s} {vals}")
     lines.append("")
-    lines.append("blinks and heart      " + f"{'blinks':>6s} {'/min':>6s}   {'bpm -1':>6s}  bpm sent (n, min / median / max)")
+    lines.append("blinks (detector, not sent over OSC) and heart (/nc/heart)")
+    lines.append("                      " + f"{'blinks':>6s} {'/min':>6s}   {'bpm -1':>6s}  bpm sent (n, min / median / max)")
     for s in stats:
         if not rep.has_ppg:
             heart = "  no PPG recorded"
@@ -430,8 +463,8 @@ def summary(phases: list[StreamStats], rep: Replayed) -> str:
             raw = [r["rms"] for r in s.raw.values()]
             parts = [f"raw RMS {min(raw):.0f}-{max(raw):.0f} uV" if raw else "no raw",
                      f"head avg unknown {_pct(s.head_unknown)}",
-                     "bands unknown " + "/".join(_pct(s.bands_unknown.get(ch, float("nan"))) for ch in CHANNELS),
-                     f"blinks {_f(s.blinks_per_min, '.1f')}/min"]
+                     "electrode bands (not OSC) unknown " + "/".join(_pct(s.bands_unknown.get(ch, float("nan"))) for ch in CHANNELS),
+                     f"blinks (not OSC) {_f(s.blinks_per_min, '.1f')}/min"]
             if rep.has_ppg:
                 parts.append(f"heart -1 {_pct(s.heart_unknown)}" + (
                     f", bpm {s.bpm['median']:.0f} sent {s.bpm['n']:.0f}x ({s.bpm['fresh']:.0f} measured here)"

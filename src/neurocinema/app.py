@@ -1,4 +1,4 @@
-"""The main loop: source -> engine -> OSC, plus the camera relay, status, commands and supervision."""
+"""The main loop: source -> engine -> OSC, plus status, commands and supervision."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ import numpy as np
 
 from . import __version__
 from .ble import EEG_RATE_HZ
-from .camera import CameraRelay
 from .config import Config
 from .eeg import (
     AUX,
@@ -46,7 +45,7 @@ from .sources.base import ImuSource
 log = logging.getLogger(__name__)
 
 LOOP_HZ = 200.0
-# The EEG rate on /nc/eeg/status is measured over this much arrival time.
+# The EEG rate (status page, parked /nc/eeg/status) is measured over this much arrival time.
 EEG_RATE_WINDOW_S = 2.0
 
 # Engine commands the status page may send (see Engine.command). Each button is
@@ -85,7 +84,7 @@ def worn_verdict(state: State, connected: bool, pulse: bool | None, eeg_good: in
     return WORN_ON, "calibrating" if state == State.CALIBRATING else "tracking"
 
 
-# What the band addresses send when nothing can be computed (no data, window
+# What the band addresses (/eeg/delta ... /eeg/gamma) send when nothing can be computed (no data, window
 # filling, flat line): 0, not -1, which receivers would take as a real value.
 # A known relative row sums to 1, so all zeros is unmistakable.
 BAND_UNKNOWN = 0.0
@@ -141,14 +140,12 @@ class App:
         commands: OscCommandServer | None = None,
         hooks: list[Callable[[float], None]] | None = None,
         setups: dict[str, SelectionSetup] | None = None,
-        camera: CameraRelay | None = None,
         watch: OscWatch | None = None,
     ):
         self.cfg = cfg
         self.source = source
         self.out = out
         self.commands = commands
-        self.camera = camera
         self.watch = watch  # the /osc page: status page presses show as their /cmd address
         self.hooks = hooks or []
         self.engine = Engine(cfg, out, setups)
@@ -171,8 +168,8 @@ class App:
         self._heart_last_arrival: float | None = None
         self._heart_arrivals: deque[tuple[float, int]] = deque()  # (arrival, samples), last EEG_RATE_WINDOW_S
         self._next_heart_live = 0.0
-        # EEG (muse_direct only: the source has poll_eeg): signal, quality,
-        # bands and blinks on /nc/eeg/*, and the /eeg page. Never logged or
+        # EEG (muse_direct only: the source has poll_eeg): signal, quality and
+        # head-average bands on /nc/eeg/*; blinks only on the /eeg page. Never logged or
         # written anywhere.
         self.eeg: EegProcessor | None = None
         self.eeg_feed: EegFeed | None = None
@@ -231,8 +228,6 @@ class App:
             if self.watch is not None:
                 self.watch.record(CMD, f"{self.p}/cmd/{name}", args)
             self.handle_command(name, args, now)
-        if self.camera:
-            self.camera.poll(self.engine.phase.value)
         for hook in self.hooks:
             hook(now)
         self.engine.tick(now)
@@ -310,17 +305,11 @@ class App:
         whatever came last. /worn says what the flat line means."""
         p = self.p
         if self.eeg is not None:
-            n_bands = len(self.eeg.band_names)
             disabled = self.eeg.disabled
             if self.cfg.eeg.send_raw:
                 for r, address in enumerate(self._eeg_addresses):
                     if r >= len(CHANNELS) or not disabled[r]:
                         self.out.send(address, 0.0)
-            for i, name in enumerate(OSC_NAMES):
-                if not disabled[i]:
-                    self.out.send(f"{p}/eeg/bands/{name}", *_values(None, n_bands, 4))
-                    self.out.send(f"{p}/eeg/bands/{name}/db", *_values(None, n_bands, 2))
-            self.out.send(f"{p}/eeg/bands", *_values(None, n_bands, 4))
             for band in self.eeg.band_names:
                 self.out.send(f"{p}/eeg/{band}", BAND_UNKNOWN)
         if self.heart is not None:
@@ -525,10 +514,8 @@ class App:
                 for column in sig.data[rows].T:
                     for address, value in zip(addresses, column):
                         send(address, float(value))
-        for b in self.eeg.blinks():
+        for b in self.eeg.blinks():  # the /eeg page only (/eeg/blink removed in 0.22.0)
             self._eeg_blinks.append((b.t_start, b.t_end, b.amplitude_uv))
-            if not self._muted:
-                self.out.send(f"{self.p}/eeg/blink", round(b.amplitude_uv, 1))
         while self._eeg_blinks and now - self._eeg_blinks[0][0] > 60.0:
             self._eeg_blinks.popleft()
         if self._next_eeg is not None and now < self._next_eeg:
@@ -542,23 +529,16 @@ class App:
         self.eeg_feed.publish(self._eeg_page_state(now, r))
 
     def _send_eeg(self, r: EegState) -> None:
-        """Quality and bands; unknown: -1 in quality, 0 in the bands (no headset, filling).
-        Quality goes out even while muted: staff need contact while putting it on."""
+        """Quality and the head-average bands; unknown: -1 in quality, 0 in the
+        bands (no headset, filling). Quality goes out even while muted: staff
+        need contact while putting it on. The per-electrode bands are on the
+        /eeg page only (/eeg/bands/* removed in 0.22.0)."""
         p = self.p
-        n_bands = len(self.eeg.band_names)
-        # A switched-off electrode: -1 in quality, its own addresses not sent.
+        # A switched-off electrode: -1 in quality, left out of the head average.
         self.out.send(f"{p}/eeg/quality", *(-1 if off else int(v) for v, off in zip(r.verdict, r.disabled)))
         if self._muted:
             return
-        for i, name in enumerate(OSC_NAMES):
-            if r.disabled[i]:
-                continue
-            rel = r.relative[i] if r.relative is not None else None
-            db = r.db[i] if r.db is not None else None
-            self.out.send(f"{p}/eeg/bands/{name}", *_values(rel, n_bands, 4))
-            self.out.send(f"{p}/eeg/bands/{name}/db", *_values(db, n_bands, 2))
-        head = _values(r.head, n_bands, 4)
-        self.out.send(f"{p}/eeg/bands", *head)
+        head = _values(r.head, len(self.eeg.band_names), 4)
         for band, value in zip(self.eeg.band_names, head):
             self.out.send(f"{p}/eeg/{band}", value)
 
@@ -630,8 +610,6 @@ class App:
             self.engine.command(name, args, now)
             if name == "snapshot":
                 self._send_worn()
-                if self.camera:
-                    self.camera.snapshot()
 
     def _emit_status(self, now: float) -> None:
         mono = time.monotonic()
@@ -642,23 +620,29 @@ class App:
         if mono >= self._next_status:
             self._next_status = mono + 1.0 / self.cfg.osc.status_rate_hz
             self.page.publish(self._page_status(now))
-            last = self.source.last_receive()
-            age_ms = -1 if last is None else int((now - last) * 1000)
-            motion = self.engine.fusion.stillness.gyro_range()
-            self.out.send(
-                f"{self.p}/status",
-                int(self.source.connected()),
-                age_ms,
-                round(self.source.rate_hz(), 1),
-                -1.0 if motion is None else round(motion, 2),
-            )
             if self._heart_reading is not None and not self._muted:
                 self.out.send(f"{self.p}/heart", *self._heart_values(self._heart_reading))
-            if self.eeg is not None:
-                self.out.send(f"{self.p}/eeg/status", *self._eeg_status(now))
-            snapshot = getattr(self.source, "snapshot", None)
-            if snapshot is not None:  # headset manager (muse_direct)
-                self._emit_headset(snapshot())
+            if self.cfg.osc.send_status:
+                self._emit_health(now)
+
+    def _emit_health(self, now: float) -> None:
+        """/status, /eeg/status and /headset: parked since 0.22.0 (osc.send_status
+        = false). The status page shows the same; set it true to stream them again."""
+        last = self.source.last_receive()
+        age_ms = -1 if last is None else int((now - last) * 1000)
+        motion = self.engine.fusion.stillness.gyro_range()
+        self.out.send(
+            f"{self.p}/status",
+            int(self.source.connected()),
+            age_ms,
+            round(self.source.rate_hz(), 1),
+            -1.0 if motion is None else round(motion, 2),
+        )
+        if self.eeg is not None:
+            self.out.send(f"{self.p}/eeg/status", *self._eeg_status(now))
+        snapshot = getattr(self.source, "snapshot", None)
+        if snapshot is not None:  # headset manager (muse_direct)
+            self._emit_headset(snapshot())
 
     def _emit_headset(self, snap: dict) -> None:
         """/nc/headset label battery minutes_left phase alert (-1 = unknown)."""
@@ -679,7 +663,5 @@ class App:
         log.info("shutting down")
         if self.commands:
             self.commands.close()
-        if self.camera:
-            self.camera.close()
         self.source.close()
         self.out.send(f"{self.p}/event", "engine_stopped")

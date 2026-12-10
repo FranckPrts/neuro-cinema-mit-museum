@@ -139,8 +139,8 @@ class EegQualityConfig:
 class EegBlinkConfig:
     """Blink detector on AF7 + AF8, ported from BrainWaves
     (src/renderer/utils/eeg/exploreSignal.ts, ExploreSession.detect): an
-    MNE-style 1-10 Hz EOG heuristic, not a validated classifier. Reported on
-    /nc/eeg/blink only; not wired to any gesture."""
+    MNE-style 1-10 Hz EOG heuristic, not a validated classifier. Shown on
+    the /eeg page only (/nc/eeg/blink removed in 0.22.0); not wired to any gesture."""
 
     enabled: bool = True
     learn_s: float = 2.0  # thresholds and the quiet test look at this much signal
@@ -167,9 +167,9 @@ class EegConfig:
 
     `enabled` subscribes to the four electrodes for the whole connection: about
     107 more Bluetooth notifications a second next to the IMU (35) and PPG (32).
-    The engine sends the electrodes' signal, a quality verdict per electrode,
-    band powers and blinks on /nc/eeg/* while a headset is in use, and shows
-    them on the /eeg staff page. Nothing is written to disk. One set of values
+    The engine sends the electrodes' signal, a quality verdict per electrode
+    and the head-average band powers on /nc/eeg/* while a headset is in use,
+    and shows them, per-electrode bands and blinks on the /eeg staff page. Nothing is written to disk. One set of values
     for every headset: differences come from the wearer, not the unit.
     """
 
@@ -195,17 +195,6 @@ class EegConfig:
     bands: EegBandsConfig = field(default_factory=EegBandsConfig)
     quality: EegQualityConfig = field(default_factory=EegQualityConfig)
     blink: EegBlinkConfig = field(default_factory=EegBlinkConfig)
-
-
-@dataclass
-class CameraConfig:
-    # The camera bench (bench/camera, --osc host:port) sends its /nc/cam/*
-    # here; the engine re-publishes them on osc.destinations, so TouchDesigner
-    # only talks to the engine.
-    enabled: bool = True
-    listen_host: str = "127.0.0.1"
-    listen_port: int = 7004
-    stale_after_s: float = 3.0  # nothing from the camera this long = camera_lost
 
 
 @dataclass
@@ -432,8 +421,12 @@ class OscConfig:
     # goes to -1 (no data) the signal sends 0.0 once; bands go on as 0, /heart as unknown_bpm (age_s -1).
     # true: while /worn is 0 (on its stand) or -1 (no data), raw EEG sends 0.0
     # once per address, EEG bands 0 once and /heart unknown_bpm (age_s -1) once, then all of them
-    # (and blinks) stop until the headset is worn or in hands again.
+    # stop until the headset is worn or in hands again.
     mute_when_not_worn: bool = False
+    # Parked in 0.22.0: /status, /eeg/status and /headset (input health,
+    # EEG link, headset battery) no longer stream; the status page shows them.
+    # true streams them again, 2 Hz (status_rate_hz).
+    send_status: bool = False
 
 
 @dataclass
@@ -455,7 +448,6 @@ class Config:
     targets: TargetsConfig = field(default_factory=TargetsConfig)
     interaction: InteractionConfig = field(default_factory=InteractionConfig)
     osc: OscConfig = field(default_factory=OscConfig)
-    camera: CameraConfig = field(default_factory=CameraConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
 
     def validate(self) -> None:
@@ -538,9 +530,6 @@ class Config:
             raise ConfigError("interaction.min_dwell_s must be positive")
         for dest in self.osc.destinations:
             parse_host_port(dest)
-        if self.camera.enabled and self.camera.listen_port in (
-                self.osc.listen_port, *(parse_host_port(d)[1] for d in self.osc.destinations)):
-            raise ConfigError(f"camera.listen_port {self.camera.listen_port} is already used by [osc]")
         if not self.osc.prefix.startswith("/"):
             raise ConfigError("osc.prefix must start with '/'")
         n = self.notify
@@ -607,6 +596,7 @@ _REMOVED_KEYS = {
                                   "/cmd/reset zeroes yaw at once",
     "interaction.reset_timeout_s": "the resetting state (after a shake) was removed in 0.16.0; "
                                    "/cmd/reset zeroes yaw at once",
+    "camera": "the camera relay (/nc/cam/*, port 7004) was removed in 0.22.0; delete the [camera] section",
 }
 
 

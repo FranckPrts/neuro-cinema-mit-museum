@@ -16,8 +16,8 @@ TouchDesigner says so (/cmd/recalibrate or /cmd/start), never on motion.
 A headset back with data mid-session also lands in IN_HANDS.
 
 Calibration mode (`auto_calibrate`; starts from `interaction.auto_calibrate`,
-switched while running by /cmd/auto_calibrate 0|1 or the status page, sent as
-/auto_calibrate): when on, for running without TouchDesigner, IN_HANDS goes
+switched while running by /cmd/auto_calibrate 0|1 or the status page, shown
+on the status page): when on, for running without TouchDesigner, IN_HANDS goes
 straight on to CALIBRATING. That calibration was not asked for, so it is
 checked: if the stillness it calibrated on was as quiet as that headset's
 stand (handled on the stand, then left there) it is rejected and the engine
@@ -69,8 +69,8 @@ class State(StrEnum):
 
 
 class Phase(StrEnum):
-    # Set by TouchDesigner from the film timeline. The camera relay only
-    # selects while choosing (camera.py).
+    # Set by TouchDesigner from the film timeline (/cmd/phase), echoed on
+    # /phase. Nothing in the engine depends on it since the camera relay went (0.22.0).
     CHOOSING = "choosing"
     WATCHING = "watching"
 
@@ -83,6 +83,17 @@ _CLEARS_TARGET = (State.IN_HANDS, State.CALIBRATING, State.IDLE, State.DISCONNEC
 
 class Output(Protocol):
     def send(self, address: str, *args: object) -> None: ...
+
+
+def _rounded(x, digits: int = 2):
+    """Floats in a JSON-like value rounded (degrees on the status page)."""
+    if isinstance(x, float):
+        return round(x, digits)
+    if isinstance(x, dict):
+        return {k: _rounded(v, digits) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_rounded(v, digits) for v in x]
+    return x
 
 
 def aim_room(t: TargetsConfig) -> dict:
@@ -162,11 +173,11 @@ class Engine:
         self._now = 0.0  # latest sample or tick time
         self._next_pose = 0.0
         self._next_snapshot = 0.0
-        # For /calib/imu: when calibration happened, yaw corrected since, clipped samples then.
+        # For the status page's calibration card: when calibration happened,
+        # yaw corrected since, clipped samples then.
         self._calib_t: float | None = None
         self._yaw_corrected = 0.0
         self._clipped_at_calib = 0
-        self._next_calib = 0.0
         # Progresses whose change just completed: sent as 1.0 once (see _complete).
         self._completed: set[str] = set()
         # Calibration mode: IN_HANDS calibrates by itself (no TouchDesigner).
@@ -240,9 +251,6 @@ class Engine:
             self._next_snapshot = now + 1.0 / self.cfg.osc.snapshot_rate_hz
             self.emit_snapshot()
 
-        if now >= self._next_calib:
-            self.emit_calibration(now)
-
     def on_connection(self, connected: bool, now: float, headset: str | None = None) -> None:
         """Data started or stopped. `headset` identifies the headset (None = unknown)."""
         if connected == self.connected:
@@ -251,6 +259,7 @@ class Engine:
         if not connected:
             self._resume_session = self.state in _SESSION
             self._set_state(State.DISCONNECTED, now, "no data from headset")
+            self._emit_resting_pose()
             return
         # The gap invalidates the orientation: start again. The bias learned
         # off the head belongs to the headset, so it survives if it is the same one.
@@ -308,7 +317,6 @@ class Engine:
             self.out.send(f"{self.p}/pong", *args)
         elif name == "snapshot":
             self.emit_snapshot()
-            self.emit_calibration(now)
         elif name == "setup":
             self._command_setup(str(args[0]) if args else "")
         else:
@@ -319,7 +327,6 @@ class Engine:
         if on != self.auto_calibrate:
             self.auto_calibrate = on
             log.info("calibration mode -> %s", "auto (on pickup)" if on else "on command (TouchDesigner)")
-            self._emit_auto_calibrate()
             if on and self.state == State.IN_HANDS:
                 self._start_calibration(now, "auto_calibrate switched on", auto=True)
 
@@ -354,7 +361,6 @@ class Engine:
             log.info("selection setup %s: %s", name, setup.describe())
             self.out.send(f"{self.p}/state/target", NO_SURFACE)
             self._event("setup", name)
-        self._emit_setup()
 
     # --- transitions ----------------------------------------------------------
 
@@ -424,7 +430,6 @@ class Engine:
         self._calib_t, self._yaw_corrected = t, 0.0
         self._clipped_at_calib = self.fusion.clipped_samples
         self._event("calibrated")
-        self.emit_calibration(t)
         self._complete("calibration")
         self._set_state(State.ACTIVE, t, "calibrated")
 
@@ -542,16 +547,6 @@ class Engine:
         log.info("event %s %s", name, " ".join(map(str, args)))
         self.out.send(f"{self.p}/event", name, *args)
 
-    def _emit_auto_calibrate(self) -> None:
-        """/auto_calibrate 0|1: the calibration mode (1 = on pickup, no TouchDesigner)."""
-        self.out.send(f"{self.p}/auto_calibrate", int(self.auto_calibrate))
-
-    def _emit_setup(self) -> None:
-        """/setup name l_lo l_hi m_lo m_hi r_lo r_hi c_l c_m c_r split max areas:
-        the active selection setup, yaw ranges, centres and pitch (degrees),
-        and its area layout ("full" or "split")."""
-        self.out.send(f"{self.p}/setup", *self.targets.setup.osc_args())
-
     def _flush_target(self) -> None:
         """Send /state/target if the target changed since the last one sent."""
         if self._target_pending:
@@ -615,30 +610,38 @@ class Engine:
             self.out.send(f"{self.p}/aimTile", tile)
             self.out.send(f"{self.p}/aimUv", u, v)
 
-    CALIB_EVERY_S = 5.0
+    def calibration(self, now: float) -> dict:
+        """What calibration set, the room and the selection setup, for the
+        status page's calibration card and the 3D viewer (no OSC since 0.22.0).
 
-    def emit_calibration(self, now: float) -> None:
-        """What calibration set, for the viewer (on calibration and every 5 s).
-
-        /calib/imu  backend bias_source bias_dps since_s yaw_corrected_deg clipped
-          since_s = -1 before calibration; yaw_corrected_deg = |yaw zeroed by
-          /cmd/reset| since calibration (large = the yaw drifted);
-          clipped = gyro samples at full scale since calibration.
-        /calib/room  from_room room_hash left middle right lo left|middle middle|right hi
-          screen centres and column bounds in degrees; room_hash = the room
-          file's first 12 hex digits of SHA-1 ("" when from_room = 0).
-        /setup  the active selection setup (see _emit_setup).
+        imu: backend, bias_source, bias_dps (norm), since_s (-1 before
+          calibration), yaw_corrected_deg (|yaw zeroed by /cmd/reset| since
+          calibration; large = the yaw drifted), clipped (gyro samples at
+          full scale since calibration).
+        room: from_room, room_hash (the room file's first 12 hex digits of
+          SHA-1, "" when from_room is false), centres (left middle right yaw)
+          and bounds (lo, left|middle, middle|right, hi), degrees.
+        setup: the active selection setup (SelectionSetup.as_json).
         """
-        self._next_calib = now + self.CALIB_EVERY_S
         f, t = self.fusion, self.cfg.targets
         since = -1.0 if self._calib_t is None or not f.calibrated else round(now - self._calib_t, 1)
-        self.out.send(f"{self.p}/calib/imu", self.cfg.imu.backend, f.bias_source,
-                      round(float(np.linalg.norm(f.bias)), 3), since, round(self._yaw_corrected, 1),
-                      int(f.clipped_samples - self._clipped_at_calib) if since >= 0 else 0)
-        self.out.send(f"{self.p}/calib/room", int(t.from_room), t.room_hash,
-                      *(round(v, 2) for v in (t.left_yaw_deg, t.middle_yaw_deg, t.right_yaw_deg)),
-                      *(round(v, 2) for v in t.bounds()))
-        self._emit_setup()
+        return {
+            "imu": {
+                "backend": self.cfg.imu.backend,
+                "bias_source": f.bias_source,
+                "bias_dps": round(float(np.linalg.norm(f.bias)), 3),
+                "since_s": since,
+                "yaw_corrected_deg": round(self._yaw_corrected, 1),
+                "clipped": int(f.clipped_samples - self._clipped_at_calib) if since >= 0 else 0,
+            },
+            "room": {
+                "from_room": bool(t.from_room),
+                "room_hash": t.room_hash,
+                "centres": [round(v, 2) for v in (t.left_yaw_deg, t.middle_yaw_deg, t.right_yaw_deg)],
+                "bounds": [round(v, 2) for v in t.bounds()],
+            },
+            "setup": _rounded(self.targets.setup.as_json()),
+        }
 
     def status(self, now: float) -> dict:
         """What the status page shows: state, calibration, and the numbers the
@@ -689,12 +692,24 @@ class Engine:
             "put_down_tilt_deg": ic.idle_tilt_deg,
             "yaw_deg": round(f.yaw_deg, 1) if tracking else None,
             "pitch_deg": round(f.pitch_deg, 1) if tracking else None,
+            "calibration": self.calibration(now),
         }
 
     def emit_snapshot(self) -> None:
         """Re-send the latest discrete values, so a late-starting TD catches up."""
         self.out.send(f"{self.p}/state", self.state.value)
         self.out.send(f"{self.p}/phase", self.phase.value)
-        self._emit_auto_calibrate()
-        self._emit_setup()
         self._emit_target()
+        if not self.connected:
+            self._emit_resting_pose()
+
+    def _emit_resting_pose(self) -> None:
+        """Pose and aim while no headset is connected (0.22.0): straight ahead,
+        yaw 0 pitch 0 roll 0, and where that lands (the middle screen). Sent with
+        every snapshot (1 Hz) and as the headset goes, so TouchDesigner has every
+        channel from boot and none stays frozen on the last visitor's frame.
+        /state disconnected says it is not a real head."""
+        self.out.send(f"{self.p}/pose", 0.0, 0.0, 0.0)
+        tile, u, v = aim_args(self.room, 0.0, 0.0)
+        self.out.send(f"{self.p}/aimTile", tile)
+        self.out.send(f"{self.p}/aimUv", u, v)

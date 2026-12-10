@@ -75,7 +75,7 @@ worsen_s = 0.5                # a worse verdict must hold this long: raise if it
 improve_s = 1.0               # a better verdict must hold this long
 
 [eeg.blink]
-# Blinks on AF7 + AF8 (BrainWaves heuristic), sent on /nc/eeg/blink. Reported only.
+# Blinks on AF7 + AF8 (BrainWaves heuristic), shown on the /eeg page (no OSC since 0.22.0). Reported only.
 enabled = true                # false: nothing computed or sent
 learn_s = 2.0                 # thresholds and the quiet test look at this much signal
 warmup_s = 3.0                # signal needed after a reset before detecting
@@ -206,15 +206,8 @@ pose_rate_hz = 30.0
 status_rate_hz = 2.0
 snapshot_rate_hz = 1.0
 mute_when_not_worn = false    # false: EEG + /heart always stream, gate on /worn (stand = noise); /worn -1: signal 0.0 once
-                              # true: /worn 0 or -1: raw EEG 0.0 once, bands 0 and /heart -1 once, then silent (blinks too)
-
-[camera]
-# The camera bench sends /nc/cam/* here (camera_bench.py --osc 127.0.0.1:7004);
-# the engine re-publishes them to osc.destinations, so TouchDesigner only talks to the engine.
-enabled = true
-listen_host = "127.0.0.1"
-listen_port = 7004            # 7002 = nc-monitor, 7003 = viewer
-stale_after_s = 3.0           # nothing from the camera this long = /nc/cam/event camera_lost
+                              # true: /worn 0 or -1: raw EEG 0.0 once, bands 0 and /heart 60 (age_s -1) once, then silent
+send_status = false           # parked (0.22.0): true streams /status, /eeg/status and /headset again (2 Hz)
 
 [logging]
 level = "INFO"

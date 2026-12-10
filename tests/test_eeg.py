@@ -679,11 +679,19 @@ def eeg_messages(out, suffix=None):
     return [args for _, a, args in out.messages if "/eeg/" in a and (suffix is None or a == "/nc/eeg" + suffix)]
 
 
-def test_signal_quality_bands_and_status_are_sent():
+REMOVED = ("/nc/eeg/bands", "/nc/eeg/blink", "/nc/eeg/status")  # gone or parked in 0.22.0
+
+
+def assert_no_removed(out):
+    """Neither /eeg/bands, /eeg/bands/<electrode>(/db) nor /eeg/blink, and /eeg/status parked."""
+    assert not [a for _, a, _ in out.messages if a.startswith(REMOVED)]
+
+
+def test_signal_quality_and_head_bands_are_sent():
     clock, driver, worker, app, out = app_harness()
     assert app.cfg.eeg.raw_decimate == 4  # 64 Hz on OSC by default
     run_app(clock, worker, app, 6.0)
-    assert len(out.last("/eeg/status")) == 6  # sent by the 2 Hz status block (paced by the wall clock)
+    assert out.last("/eeg/status") is None  # parked (osc.send_status)
     out.messages.clear()
     run_app(clock, worker, app, 2.0)
     for name in OSC_NAMES:
@@ -691,27 +699,28 @@ def test_signal_quality_bands_and_status_are_sent():
         assert len(values) == pytest.approx(2 * 64, rel=0.05)  # 64 Hz
         assert all(len(v) == 1 and isinstance(v[0], float) for v in values)
         assert abs(np.mean([v[0] for v in values])) < 20.0  # band-passed: no 800 uV offset
-        assert len(eeg_messages(out, f"/bands/{name}")) == pytest.approx(8, abs=1)  # 4 Hz
-        assert all(len(v) == 5 and 0 <= min(v) and max(v) <= 1 for v in eeg_messages(out, f"/bands/{name}"))
-        assert all(len(v) == 5 for v in eeg_messages(out, f"/bands/{name}/db"))
     assert eeg_messages(out, "/aux") == []  # aux off by default
     quality = eeg_messages(out, "/quality")
     assert len(quality) == pytest.approx(8, abs=1)
     assert quality[-1] == (GOOD,) * 4 and all(isinstance(v, int) for v in quality[-1])
-    head = eeg_messages(out, "/bands")[-1]
-    assert len(head) == 5 and sum(head) == pytest.approx(1.0, abs=1e-3)
-    assert [eeg_messages(out, f"/{b}")[-1][0] for b in BANDS] == list(head)
+    for b in BANDS:
+        assert len(eeg_messages(out, f"/{b}")) == pytest.approx(8, abs=1)  # 4 Hz
+    head = [eeg_messages(out, f"/{b}")[-1][0] for b in BANDS]
+    assert sum(head) == pytest.approx(1.0, abs=1e-3)
+    assert head == [round(v, 4) for v in app._eeg_state.head]
+    assert_no_removed(out)
     streaming, rate, age_ms, good, moving, label = app._eeg_status(clock.t)
     assert streaming == 1 and rate == pytest.approx(256, rel=0.1) and 0 <= age_ms < 200
     assert good == 4 and moving in (0, 1) and label == "A"
 
 
-def test_simulated_blinks_are_sent():
+def test_simulated_blinks_reach_the_eeg_page_not_osc():
     clock, driver, worker, app, out = app_harness()
     run_app(clock, worker, app, 40.0, dt=0.05)
-    blinks = eeg_messages(out, "/blink")
+    blinks = app.eeg_feed.since(-1)["state"]["blinks"]
     assert len(blinks) >= 3
-    assert all(len(b) == 1 and 50.0 < b[0] < 260.0 for b in blinks)
+    assert all(50.0 < amplitude < 260.0 for _, _, amplitude in blinks)
+    assert_no_removed(out)  # /eeg/blink removed in 0.22.0
 
 
 def test_blink_off_sends_no_blinks():
@@ -722,7 +731,7 @@ def test_blink_off_sends_no_blinks():
     app = App(cfg, manager, out)
     manager.submit("select", "A")
     run_app(clock, worker, app, 30.0, dt=0.05)
-    assert eeg_messages(out, "/blink") == []
+    assert app.eeg_feed.since(-1)["state"]["blinks"] == []
 
 
 @pytest.mark.parametrize("decimate,rate", [(1, 256), (2, 128)])
@@ -743,8 +752,7 @@ def test_no_signal_without_a_headset_and_unknowns_instead():
     # No data: each signal address gets one 0.0 (nothing to send after it), muted or not.
     assert all(eeg_messages(out, f"/{n}") == [(0.0,)] for n in OSC_NAMES)
     assert eeg_messages(out, "/quality")[-1] == (UNKNOWN,) * 4
-    assert eeg_messages(out, "/bands")[-1] == (0.0,) * 5  # unknown bands: 0, never -1
-    assert eeg_messages(out, "/status")[-1][0] == 0
+    assert [eeg_messages(out, f"/{b}")[-1] for b in BANDS] == [(0.0,)] * 5  # unknown bands: 0, never -1
 
 
 def test_headset_off_the_head_reads_off():
@@ -757,7 +765,7 @@ def test_headset_off_the_head_reads_off():
     # No ok or good electrode: the head average falls back to all of them and
     # keeps streaming (noise; /worn says not to trust it) instead of -1.
     assert 0.0 <= out.last("/eeg/alpha")[0] <= 1.0
-    assert sum(out.last("/eeg/bands")) == pytest.approx(1.0, abs=0.01)
+    assert sum(out.last(f"/eeg/{b}")[0] for b in BANDS) == pytest.approx(1.0, abs=0.01)
     assert app._page_status(clock.t)["eeg_contact"] == dict.fromkeys(CHANNELS, "off")
 
 

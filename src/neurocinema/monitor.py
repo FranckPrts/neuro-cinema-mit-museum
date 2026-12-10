@@ -2,9 +2,10 @@
 
 Discrete messages (state, target, events, errors) are printed as lines;
 continuous ones (pose, aim, progress, status, heart rate, EEG) are folded into
-a live status at the bottom (one line, more if the window is narrow). Messages the engine repeats (state, headset,
-calibration) are printed only when they change. The EEG signal addresses
-(/nc/eeg/tp9 ...) show as their rate; /nc/eeg/blink prints a line per blink.
+a live status at the bottom (one line, more if the window is narrow). Messages the engine repeats (state, worn,
+target) are printed only when they change. The EEG signal addresses
+(/nc/eeg/tp9 ...) show as their rate. /nc/status, /nc/eeg/status and
+/nc/headset are parked (osc.send_status); they show here when switched on.
 """
 
 from __future__ import annotations
@@ -26,8 +27,7 @@ CONTINUOUS = ("pose", "aimTile", "aimUv", "progress/calibration", "progress/dwel
               "status", "engineHeartbeat", "heart",
               *(f"eeg/{b}" for b in EEG_BANDS))
 # Re-sent by the engine (every second or so); only print them when they change.
-SNAPSHOT = ("state", "phase", "auto_calibrate", "worn", "state/target", "setup", "headset",
-            "calib/imu", "calib/room")
+SNAPSHOT = ("state", "phase", "worn", "state/target", "headset")
 # /worn values.
 WORN_WORDS = {-1: "no data", 0: "not worn", 1: "on a head", 2: "in hands"}
 # /worn 0 or -1: EEG and heart rate still stream by default (stand noise, or
@@ -46,7 +46,6 @@ class Monitor:
         self.tty = sys.stdout.isatty()
         self.live: dict[str, tuple] = {}
         self.last: dict[str, tuple] = {}
-        self._calib_since = -1.0
         self._rows = 0  # terminal rows the live status takes
         self._last_draw = 0.0
         self._signal_counts: dict[str, int] = {}
@@ -66,7 +65,7 @@ class Monitor:
                 self._signal_counts, self._signal_since = {}, now
             self._draw()
             return
-        if name in CONTINUOUS or (name.startswith("eeg/") and name != "eeg/blink"):
+        if name in CONTINUOUS or name.startswith("eeg/"):
             self.live[name] = args
             self._draw()
             return
@@ -91,14 +90,6 @@ class Monitor:
             return args[:1]  # not the worn reason
         if name == "headset" and len(args) >= 5:
             return args[0], args[3], args[4]  # label, phase, alert; not battery or time left
-        if name == "calib/imu" and len(args) >= 6:
-            backend, bias_source, _bias, since, _yaw, clipped = args[:6]
-            since = float(since)
-            restarted = since < self._calib_since  # calibrated again, or calibration cleared
-            self._calib_since = since
-            if restarted:
-                self.last.pop(name, None)
-            return backend, bias_source, since >= 0, clipped
         return args
 
     def _line(self, text: str) -> None:

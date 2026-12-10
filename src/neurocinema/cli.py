@@ -102,7 +102,7 @@ def make_headset_manager(cfg: Config, simulated: bool, keyboard: bool = False):
     if cfg.heart_rate.enabled:
         log.info("headset PPG on (preset p50); heart rate on %s/heart", cfg.osc.prefix)
     if cfg.eeg.enabled:
-        log.info("headset EEG on; signal, quality, bands and blinks on %s/eeg/*, page /eeg", cfg.osc.prefix)
+        log.info("headset EEG on; signal, quality and bands on %s/eeg/*, page /eeg", cfg.osc.prefix)
     return HeadsetManager(cfg.headsets, BleWorker(driver, ppg=cfg.heart_rate.enabled, eeg=cfg.eeg.enabled))
 
 
@@ -113,8 +113,7 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     kind = p.add_mutually_exclusive_group()
     kind.add_argument("--sim", action="store_true", help="use the virtual head instead of the headset")
     kind.add_argument("--no-headset", action="store_true",
-                      help="run without a headset (source.kind = none): only relay the camera")
-    p.add_argument("--no-camera", action="store_true", help="do not listen for the camera bench")
+                      help="run without a headset (source.kind = none): heartbeat, status page and commands only")
     p.add_argument("--no-keyboard", action="store_true",
                    help="simulator (--sim, --sim-headsets) without keyboard control")
     kind.add_argument("--sim-headsets", action="store_true",
@@ -143,8 +142,6 @@ def main(argv: list[str] | None = None) -> int:
         cfg.source.kind = "sim"
     if args.no_headset:
         cfg.source.kind = "none"
-    if args.no_camera:
-        cfg.camera.enabled = False
     if args.sim_headsets:
         cfg.source.kind = "muse_direct"
         cfg.headsets.registry = [f"{label}=Muse-SIM{label}" for label in SIM_BATTERY]
@@ -158,13 +155,12 @@ def main(argv: list[str] | None = None) -> int:
         log.info("room: %s (%s), screen centres %.1f / %.1f / %.1f deg", t.room_file or t.room,
                  t.room_hash, t.left_yaw_deg, t.middle_yaw_deg, t.right_yaw_deg)
 
-    from .oscwatch import CAM, CMD, OUT, OscWatch
+    from .oscwatch import CMD, OUT, OscWatch
 
     watch = OscWatch(cfg.osc.prefix, {
         OUT: "→ " + ", ".join(cfg.osc.destinations),
         CMD: f"← {cfg.osc.listen_host}:{cfg.osc.listen_port}",
-        CAM: f"← {cfg.camera.listen_host}:{cfg.camera.listen_port}",
-    }, mute_when_not_worn=cfg.osc.mute_when_not_worn)
+    }, mute_when_not_worn=cfg.osc.mute_when_not_worn, send_status=cfg.osc.send_status)
     out = OscOutput(cfg.osc.destinations, watch=watch)
     log.info("sending OSC to %s", ", ".join(cfg.osc.destinations))
     try:
@@ -173,20 +169,6 @@ def main(argv: list[str] | None = None) -> int:
         log.error("cannot listen on %s:%d (%s); is another engine running?",
                   cfg.osc.listen_host, cfg.osc.listen_port, e)
         return 3
-
-    camera = None
-    if cfg.camera.enabled:
-        from .camera import CameraRelay
-        from .engine import aim_room
-
-        camera = CameraRelay(out, cfg.osc.prefix, cfg.camera.stale_after_s, watch=watch,
-                             room=aim_room(cfg.targets))
-        try:
-            camera.listen(cfg.camera.listen_host, cfg.camera.listen_port)
-        except OSError as e:
-            log.warning("cannot listen for the camera on %s:%d (%s); running without it",
-                        cfg.camera.listen_host, cfg.camera.listen_port, e)
-            camera = None
 
     keyboard = not args.no_keyboard and sys.stdin.isatty() and (cfg.source.kind == "sim" or args.sim_headsets)
     closers = []
@@ -203,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         if source is None:
             return 4
 
-    app = App(cfg, source, out, commands=commands, setups=setups, camera=camera, watch=watch)
+    app = App(cfg, source, out, commands=commands, setups=setups, watch=watch)
     managed = cfg.source.kind == "muse_direct"
     # Staff alerts (ntfy). Built even when off, so the status page can say so.
     notifier = Notifier(cfg.notify)

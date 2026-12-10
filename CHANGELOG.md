@@ -6,6 +6,39 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.22.0] - 2026-12-10
+OSC cleanup. TouchDesigner: check the "Engine | OSC io"
+sheet and `docs/osc-contract.csv` (removed and parked rows are marked).
+### OSC / config
+- Removed `/nc/eeg/bands` (the head average as one message) and
+  `/nc/eeg/bands/<electrode>` and `/db`. `/nc/eeg/delta` ... `/nc/eeg/gamma`
+  (head average, one value per address) stay. Per-electrode bands: `/eeg` page.
+- Removed `/nc/eeg/blink`. The detector still runs; blinks show on `/eeg`.
+- Removed `/nc/auto_calibrate` (echo). `/nc/cmd/auto_calibrate` stays; the
+  status page shows the mode.
+- Removed `/nc/setup`, `/nc/calib/imu`, `/nc/calib/room`. `/nc/cmd/snapshot`
+  re-sends state, phase, target and worn.
+- Removed the camera relay: every `/nc/cam/*`, the engine's port 7004, the
+  `[camera]` section (now a config error saying so) and `--no-camera`.
+  `bench/camera` is kept, parked. `/nc/phase` gates nothing any more.
+- Parked `/nc/status`, `/nc/eeg/status` and `/nc/headset`: new
+  `osc.send_status = false` (true streams them again, 2 Hz).
+- `/nc/pose`, `/nc/aimTile`, `/nc/aimUv` go out from boot: while no headset
+  is connected, a resting pose (0 0 0, straight ahead: the middle screen) with
+  the 1 Hz snapshot, and at once when a headset drops (was: nothing, the last
+  frame stayed frozen). Every streamed address now reaches TouchDesigner
+  within a second of boot. Gate on `/nc/state` as before.
+### Added
+- Status page: "Calibration and setup" card (setup, IMU calibration, room),
+  from `GET /api/engine` → `calibration`.
+### Changed
+- 3D viewer: setup, calibration, room and headset now come from the status
+  page (polled every second), not OSC. Camera views removed.
+- `/osc` page: no camera section; parked addresses listed only when
+  `osc.send_status` is on.
+- `bench/eeg` stream report: head average from `/nc/eeg/<band>`; per-electrode
+  bands and blinks from engine state (not OSC).
+
 ## [0.21.0] - 2026-12-10
 ### Added
 - `/heart` staff page (http://127.0.0.1:8081/heart), like `/eeg`, for the PPG

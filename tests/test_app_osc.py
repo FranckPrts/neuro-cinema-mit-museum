@@ -63,7 +63,8 @@ def test_engine_over_udp():
     try:
         assert wait_for(lambda: rx.has("/nc/engineHeartbeat"))
         assert wait_for(lambda: rx.has("/nc/event", ["engine_started", __version__]))  # version: additive arg
-        assert wait_for(lambda: rx.has("/nc/status"))
+        assert wait_for(lambda: rx.has("/nc/worn"))
+        assert not rx.has("/nc/status")  # parked (osc.send_status) since 0.22.0
         assert wait_for(lambda: app.engine.state == State.IDLE)
 
         tx.send_message("/nc/cmd/ping", [42])

@@ -326,7 +326,7 @@ function readOsc(osc) {
   const progress = {};
   for (const r of (osc.out && osc.out.rows) || []) {
     const m = r.address.match(/\/progress\/(calibration|putdown|dwell)$/);
-    if (!m || r.address.includes("/cam/")) continue;
+    if (!m) continue;
     const v = typeof r.args[0] === "number" ? r.args[0] : 0;
     progress[m[1]] = r.age_s !== null && r.age_s <= PROGRESS_STALE_S ? v : 0;
   }
