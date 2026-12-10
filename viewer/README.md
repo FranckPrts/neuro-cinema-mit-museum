@@ -38,11 +38,11 @@ EEG and heart rate then), one dot per electrode from
 `/nc/eeg/quality`, TP9 AF7 AF8 TP10 left to right (green good, yellow ok, red
 bad, dark off or no headset; hover for the verdict) and a heart for the PPG
 from `/nc/heart` (green and beating at the heart rate with the bpm next to it,
-yellow while there is no estimate yet, dark when nothing arrives); and from `/nc/calib/imu` the gyro bias and where
+yellow while there is no estimate yet (`age_s` -1: the bpm sent then is only a placeholder), dark when nothing arrives); and from `/nc/calib/imu` the gyro bias and where
 it came from (orange when it came from the 2 s worn mean instead of the stand),
 time since calibration, the yaw corrected since then (yaw zeroed by
 `/nc/cmd/reset`; orange above 12°, red above 30° = drift), gyro samples at full scale,
-and links to the status page's `/eeg` and `/osc` pages), and **scene** (what
+and links to the status page's `/eeg`, `/heart` and `/osc` pages), and **scene** (what
 the 3D view shows: target, aim, the gaze projection's hit, the camera
 comparison). Right, the set-up: **room** (the room in use, the selection
 setup), **imu · backends** (headset source, orientation filter, room size and

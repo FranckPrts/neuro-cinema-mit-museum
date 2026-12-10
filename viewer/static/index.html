@@ -135,7 +135,7 @@
       <div class="row"><span class="k">engine</span><span id="link" class="bad">waiting for OSC</span></div>
       <div class="row"><span class="k">phase</span><span id="phase">-</span></div>
       <div class="row"><span class="k">version</span><span id="version" title="viewer version; the engine's arrives with its engine_started event">-</span></div>
-      <div class="row" id="pagelinks" hidden><span class="k">engine pages</span><span class="links"><a id="link-status" class="pagebtn" target="_blank" rel="noopener" title="the engine's status page (staff)">status ↗</a><a id="link-osc" class="pagebtn" target="_blank" rel="noopener" title="every OSC address in and out, with its last value">osc ↗</a><a id="link-eeg" class="pagebtn" target="_blank" rel="noopener" title="live traces, signal quality, spectrum and blinks">eeg ↗</a><a id="link-diagram" class="pagebtn" target="_blank" rel="noopener" title="the engine's state diagram, current state highlighted">diagram ↗</a></span></div>
+      <div class="row" id="pagelinks" hidden><span class="k">engine pages</span><span class="links"><a id="link-status" class="pagebtn" target="_blank" rel="noopener" title="the engine's status page (staff)">status ↗</a><a id="link-osc" class="pagebtn" target="_blank" rel="noopener" title="every OSC address in and out, with its last value">osc ↗</a><a id="link-eeg" class="pagebtn" target="_blank" rel="noopener" title="live traces, signal quality, spectrum and blinks">eeg ↗</a><a id="link-heart" class="pagebtn" target="_blank" rel="noopener" title="raw PPG, the heart-rate estimator's window and autocorrelation, history">heart ↗</a><a id="link-diagram" class="pagebtn" target="_blank" rel="noopener" title="the engine's state diagram, current state highlighted">diagram ↗</a></span></div>
     </div>
   </section>
   <section class="card" id="card-headset">
@@ -296,6 +296,7 @@ for (const card of document.querySelectorAll(".card")) {
     const base = `${location.protocol}//${location.hostname}:${conf.status_page.port}`;
     document.getElementById("link-status").href = `${base}/`;
     document.getElementById("link-eeg").href = `${base}/eeg`;
+    document.getElementById("link-heart").href = `${base}/heart`;
     document.getElementById("link-osc").href = `${base}/osc`;
     document.getElementById("link-diagram").href = `${base}/diagram`;
     document.getElementById("pagelinks").hidden = false;
@@ -662,9 +663,10 @@ function onMessage(a, v) {
       S.lastEeg = performance.now(); break;
     }
     case "heart": {
-      // bpm (-1 = no estimate), quality 0..1, age_s, moving (1 = paused while the head turns).
-      const [bpm, quality, , moving] = v.map(Number);
-      const known = bpm > 0;
+      // bpm, quality 0..1, age_s, moving (1 = paused while the head turns). Unknown: a placeholder
+      // bpm (heart_rate.unknown_bpm, never -1) with age_s -1, so the age says whether bpm is real.
+      const [bpm, quality, age, moving] = v.map(Number);
+      const known = age >= 0 && bpm > 0;
       $("ppg").className = known ? "on" : "wait";
       $("ppg").style.setProperty("--beat", known ? `${(60 / bpm).toFixed(2)}s` : "1s");
       $("bpm").textContent = known ? String(Math.round(bpm)) : "";

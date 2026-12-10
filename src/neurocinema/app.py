@@ -27,7 +27,17 @@ from .eeg import (
     EegState,
 )
 from .engine import Engine, Output, State
-from .heartrate import HeartRate, HeartReading
+from .heartrate import (
+    ACCEPTED,
+    MOVING,
+    NO_DATA,
+    SHORT,
+    STALE,
+    HeartFeed,
+    HeartRate,
+    HeartReading,
+)
+from .heartrate import CHANNELS as PPG_CHANNELS
 from .osc import OscCommandServer
 from .oscwatch import CMD, OscWatch
 from .setups import SelectionSetup
@@ -149,11 +159,18 @@ class App:
         self._next_status = 0.0
         self._next_heartbeat = 0.0
         # Heart rate from the headset PPG (muse_direct only: the source has poll_ppg).
+        # The /heart page gets the raw PPG and every attempt through heart_feed.
         self.heart: HeartRate | None = None
+        self.heart_feed: HeartFeed | None = None
         if cfg.heart_rate.enabled and hasattr(source, "poll_ppg"):
             self.heart = HeartRate(cfg.heart_rate)
+            self.heart_feed = HeartFeed(self.heart.rate_hz)
         self._heart_headset: str | None = None
         self._heart_reading: HeartReading | None = None
+        self._heart_attempts = 0
+        self._heart_last_arrival: float | None = None
+        self._heart_arrivals: deque[tuple[float, int]] = deque()  # (arrival, samples), last EEG_RATE_WINDOW_S
+        self._next_heart_live = 0.0
         # EEG (muse_direct only: the source has poll_eeg): signal, quality,
         # bands and blinks on /nc/eeg/*, and the /eeg page. Never logged or
         # written anywhere.
@@ -324,6 +341,7 @@ class App:
         """Forget the EEG and pulse windows (a visitor's session ended)."""
         if self.heart is not None:
             self.heart.reset()
+            self.heart_feed.reset()
             self._heart_reading = None
         if self.eeg is not None:
             self.eeg.reset()
@@ -336,14 +354,143 @@ class App:
             self.out.send(f"{self.p}/worn", *self._worn)
 
     def _step_heart(self, now: float, connected: bool) -> None:
+        cfg = self.cfg.heart_rate
+        feed = self.heart_feed
         headset = self.source.headset_id() if connected else None
         if headset != self._heart_headset:
             self._heart_headset = headset
             self.heart.reset()  # never mix two heads (or a gap) in one window
-        for r in self.source.poll_ppg():
+            feed.reset()
+            feed.clear_channel()  # a channel switched on the page was for the last headset
+            self._heart_arrivals.clear()
+            self._heart_last_arrival = None
+        switched = feed.channel()
+        want = switched or cfg.channel
+        if want != self.heart.channel:
+            log.info("heart rate from the %s channel (%s)", want,
+                     "switched on the /heart page" if switched else "config")
+            self.heart.set_channel(want)
+        motion = self.engine.fusion.stillness.gyro_range()
+        gyro = -1.0 if motion is None else float(motion)
+        readings = self.source.poll_ppg()
+        if readings:
+            self._heart_last_arrival = now
+            self._heart_arrivals.append((now, len(readings)))
+        while self._heart_arrivals and now - self._heart_arrivals[0][0] > EEG_RATE_WINDOW_S:
+            self._heart_arrivals.popleft()
+        for r in readings:
             self.heart.add(r.t, r.ambient, r.infrared, r.red)
-        self.heart.motion(now, self.engine.fusion.stillness.gyro_range())
+            feed.push(r.t, r.ambient, r.infrared, r.red, gyro)
+        self.heart.motion(now, motion)
         self._heart_reading = self.heart.update(now)
+        if self.heart.attempts != self._heart_attempts:
+            self._heart_attempts = self.heart.attempts
+            a = self.heart.last_attempt
+            feed.add_attempt(self._heart_history_entry(a))
+            feed.publish(self._heart_page_state(a))
+        if now >= self._next_heart_live:
+            self._next_heart_live = now + 1.0 / HeartFeed.LIVE_HZ
+            feed.publish_live(self._heart_live(now))
+
+    def _heart_values(self, h: HeartReading) -> tuple:
+        """/heart: bpm, quality, age_s, moving. Unknown: a placeholder bpm, never -1; age_s -1 marks it."""
+        if h.bpm is None:
+            return self.cfg.heart_rate.unknown_bpm, 0.0, -1.0, int(h.moving)
+        age = -1.0 if h.age_s is None else round(h.age_s, 1)
+        return round(h.bpm, 1), round(h.quality, 2), age, int(h.moving)
+
+    @staticmethod
+    def _pulse_word(worn: bool | None) -> str:
+        return "waiting" if worn is None else ("worn" if worn else "not_worn")
+
+    def _heart_history_entry(self, a) -> dict:
+        h = self._heart_reading
+        return {
+            "t": round(a.t, 2),
+            "outcome": a.outcome,
+            "bpm": None if a.bpm is None else round(a.bpm, 1),
+            "quality": round(a.quality, 3),
+            "sent": None if h is None or h.bpm is None else round(h.bpm, 1),  # the heart rate reported after it
+            "pulse": self._pulse_word(a.worn),
+        }
+
+    def _heart_page_state(self, a) -> dict:
+        """The latest attempt in full, for the /heart page (once per attempt)."""
+        cfg = self.cfg.heart_rate
+        attempt = None
+        if a is not None:
+            an = a.analysis
+
+            def r(x, digits):
+                return [round(float(v), digits) for v in x]
+
+            attempt = {
+                "t": round(a.t, 3), "outcome": a.outcome, "channel": a.channel,
+                "bpm": None if a.bpm is None else round(a.bpm, 1), "quality": round(a.quality, 3),
+                "pulse": self._pulse_word(a.worn),
+                "filtered": r(an.filtered, 1) if an is not None else None,
+                "lags_s": r(an.lags_s, 4) if an is not None else None,
+                "corr": r(an.corr, 3) if an is not None else None,
+                "peak_lag_s": None if an is None or an.peak_lag_s is None else round(an.peak_lag_s, 4),
+                "highest_lag_s": None if an is None or an.highest_lag_s is None else round(an.highest_lag_s, 4),
+            }
+        return {
+            "channels": list(PPG_CHANNELS),
+            "rate_hz": self.heart.rate_hz,
+            "plot_s": HeartFeed.PLOT_S,
+            "history_s": HeartFeed.HISTORY_S,
+            "config": {"channel": cfg.channel, "window_s": cfg.window_s, "update_every_s": cfg.update_every_s,
+                       "min_bpm": cfg.min_bpm, "max_bpm": cfg.max_bpm, "min_quality": cfg.min_quality,
+                       "motion_dps": cfg.motion_dps, "hold_s": cfg.hold_s, "unknown_bpm": cfg.unknown_bpm},
+            "attempt": attempt,
+        }
+
+    def _heart_live(self, now: float) -> dict:
+        """The fast-changing part of the /heart page: link, reading, what /heart sends."""
+        cfg = self.cfg.heart_rate
+        h = self._heart_reading
+        last = self._heart_last_arrival
+        streaming = last is not None and now - last <= STALE_S
+        samples = sum(k for _, k in list(self._heart_arrivals)[1:])
+        span = self._heart_arrivals[-1][0] - self._heart_arrivals[0][0] if len(self._heart_arrivals) > 1 else 0.0
+        rate = samples / span if streaming and span >= EEG_RATE_WINDOW_S / 2 else 0.0
+        motion = self.engine.fusion.stillness.gyro_range()
+        a = self.heart.last_attempt
+        if h is None or not streaming:
+            phase = "no_data"
+        elif h.moving:
+            phase = "paused"
+        elif a is not None and a.outcome == ACCEPTED and h.age_s is not None and h.age_s < 1.5 * cfg.update_every_s:
+            phase = "measuring"
+        elif h.bpm is not None:
+            phase = "held"
+        elif a is None or a.outcome in (SHORT, NO_DATA, MOVING):
+            phase = "filling"
+        elif a.outcome == STALE:
+            phase = "no_data"
+        else:
+            phase = "rejected"
+        return {
+            "now": round(now, 3),
+            "address": f"{self.p}/heart",
+            "label": self._heart_headset or "",
+            "streaming": int(streaming),
+            "rate_hz": round(rate, 1),
+            "packet_age_ms": -1 if last is None else int((now - last) * 1000),
+            "gyro_dps": None if motion is None else round(motion, 1),
+            "moving": bool(h and h.moving),
+            "resume_in_s": round(self.heart.resume_in(now), 1),
+            "channel": self.heart.channel,
+            "channel_switched": self.heart_feed.channel() is not None,
+            "phase": phase,
+            "bpm": None if h is None or h.bpm is None else round(h.bpm, 1),
+            "quality": 0.0 if h is None else round(h.quality, 3),
+            "age_s": None if h is None or h.age_s is None else round(h.age_s, 1),
+            "osc": None if h is None else list(self._heart_values(h)),
+            "osc_sent": h is not None and not self._muted,
+            "pulse": None if h is None else self._pulse_word(h.worn),
+            "worn": self._worn_status(),
+        }
 
     def _step_eeg(self, now: float, connected: bool) -> None:
         cfg = self.cfg.eeg
@@ -506,13 +653,7 @@ class App:
                 -1.0 if motion is None else round(motion, 2),
             )
             if self._heart_reading is not None and not self._muted:
-                h = self._heart_reading
-                if h.bpm is None:  # unknown: a placeholder bpm, never -1; age_s -1 marks it
-                    bpm, quality, age = self.cfg.heart_rate.unknown_bpm, 0.0, -1.0
-                else:
-                    bpm, quality = round(h.bpm, 1), round(h.quality, 2)
-                    age = -1.0 if h.age_s is None else round(h.age_s, 1)
-                self.out.send(f"{self.p}/heart", bpm, quality, age, int(h.moving))
+                self.out.send(f"{self.p}/heart", *self._heart_values(self._heart_reading))
             if self.eeg is not None:
                 self.out.send(f"{self.p}/eeg/status", *self._eeg_status(now))
             snapshot = getattr(self.source, "snapshot", None)

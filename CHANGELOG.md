@@ -6,6 +6,31 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.21.0] - 2026-12-10
+### Added
+- `/heart` staff page (http://127.0.0.1:8081/heart), like `/eeg`, for the PPG
+  heart rate: the bpm and what is happening (measuring, held, paused by head
+  movement, filling, rejected, no data) with countdowns, the quality against
+  `min_quality`, and the `/nc/heart` values as sent; 10 s of raw ambient,
+  infrared and red with the gyro range; the last estimate's band-passed
+  window and its autocorrelation (chosen and highest peak); 5 minutes of
+  history (accepted, rejected and would-be estimates, reported bpm, head
+  moving, pulse check); `[heart_rate]` read-only.
+- While the head moves, the window is still analysed every second for the
+  page only ("would-be" estimates), to show whether `motion_dps` pauses more
+  than it needs to. Nothing sent or decided changes.
+- Channel switch on `/heart`, for testing: click ambient, infrared or red to
+  estimate from it until the headset in use changes (logged).
+  `POST /api/heart/channel`; the page reads `GET /api/heart`.
+- Heart tab on every status page, and a "heart" link in the viewer's headset
+  card.
+### Fixed
+- Viewer: the heart in the headset card showed the unknown placeholder
+  (60 bpm, `age_s` -1, since v0.18.0) as a real heart rate. It now needs
+  `age_s` >= 0.
+### OSC / config
+- None. `/nc/heart` is unchanged.
+
 ## [0.20.1] - 2026-12-10
 ### Changed
 - EEG: the signal band-pass now includes a notch at the mains frequency

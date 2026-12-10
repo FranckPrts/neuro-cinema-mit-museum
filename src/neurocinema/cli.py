@@ -217,7 +217,8 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             page = StatusPage(source if managed else None, cfg.status_page.host, cfg.status_page.port,
-                              engine=app.page, osc=watch, eeg=app.eeg_feed, notify=notifier)
+                              engine=app.page, osc=watch, eeg=app.eeg_feed, notify=notifier,
+                              heart=app.heart_feed)
         except OSError as e:
             log.error("cannot serve the status page on %s:%d (%s)", cfg.status_page.host, cfg.status_page.port, e)
             if managed:

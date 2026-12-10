@@ -305,6 +305,10 @@ powers and blinks ([The /eeg page](#the-eeg-page)). The in-use headset's card
 on the status page also shows the four verdicts as chips (hover for the pooled
 SD).
 
+**Heart page**: http://127.0.0.1:8081/heart shows the PPG heart-rate
+estimator at work: raw light levels, the window and autocorrelation behind the
+last estimate, and five minutes of history ([The /heart page](#the-heart-page)).
+
 **State diagram**: http://127.0.0.1:8081/diagram draws the engine's states with
 the current one highlighted, the progress tags filling and command tags flashing
 as TouchDesigner (or a status page button) sends them. Clicking a purple command
@@ -779,6 +783,67 @@ Not verified on hardware yet:
   AUX (`aux = true`);
 - the quality and blink thresholds on our headsets;
 - how often packets are lost.
+
+## The /heart page
+
+http://127.0.0.1:8081/heart, for staff (also linked from every status page
+and the viewer's headset card; works offline, plain canvas). It shows how
+`/nc/heart` is made (`src/neurocinema/heartrate.py`, `[heart_rate]` in the
+config): every `update_every_s` (1 s) the last `window_s` (8 s) of one PPG
+channel is band-passed 0.6–4 Hz and autocorrelated; the beat period is the
+shortest-lag peak within 85 % of the highest one between 60/`max_bpm` and
+60/`min_bpm` s, and its lag-corrected height is the quality. Each of these is
+an **attempt**. From top to bottom:
+
+- **Header**: headset, a streaming dot, PPG rate (64 Hz expected), packet age,
+  head still or moving (gyro °/s), the pulse check (worn, not worn, waiting).
+- **Not worn banner**, as on `/eeg`.
+- **Now**: the heart rate in large type (amber while held, grey when unknown),
+  and what is happening:
+
+  | Phase | Meaning |
+  |---|---|
+  | measuring | the last attempt was accepted (quality ≥ `min_quality`) |
+  | held | the last good bpm is kept, up to `hold_s` (15 s); the page counts it down |
+  | paused | head turning faster than `motion_dps`: no estimate for one window; the page counts down |
+  | filling | the window is not full yet, or has a gap over 0.5 s |
+  | rejected | the last attempt's quality was too low, or it found no pulse peak |
+  | no data | no PPG for over 1 s |
+
+  Below it, the last attempt's quality against `min_quality`, the channel in
+  use, and the `/nc/heart` values as sent (with a note when the bpm is the
+  `age_s` -1 placeholder, or when it is muted).
+- **Raw PPG**: the last 10 s of ambient, infrared and red, each lane scaled
+  to its own range, the channel in use highlighted and the last attempt's
+  window shaded; under them the gyro range with the `motion_dps` line.
+- **What the estimator saw**: the last attempt's band-passed window, with a tick
+  every estimated beat period.
+- **Autocorrelation**: its height against bpm, the chosen beat period (its
+  height is the quality), the highest peak when it is a different one (two
+  beats), and the `min_quality` line.
+- **History** (5 min): each attempt's bpm (filled: accepted; red ring:
+  rejected; grey ring: worked out while the head moved, never used), the
+  heart rate reported after each one, head-moving stretches, the quality with
+  `min_quality`, and a strip with the pulse check.
+- **Settings**: `[heart_rate]`, read-only.
+
+While the head moves, the page still gets a **would-be** estimate every
+second, for the page only: nothing sent or decided changes. It shows whether
+`motion_dps` pauses more than it needs to.
+
+**Trying another channel.** Click ambient, infrared or red to estimate from it,
+for testing (the switch is not polished: it is meant for the first hardware
+checks). It holds until "back to config channel" or until the headset in use
+changes; the engine log notes each switch. The page posts
+`POST /api/heart/channel` with `{"channel": "red"}` (`null`: the config's).
+
+The page reads `GET /api/heart?since=<seq>&session=<n>&state=<k>` ten times a
+second: new PPG samples, a small live part (phase, bpm, what `/nc/heart`
+sends), and, once per attempt, the attempt with its window, autocorrelation and
+the history (`null` when unchanged since `k`). Like `/eeg` it holds a few
+seconds and the last five minutes of attempts in memory only, and stops polling
+while paused or in a background tab. A visitor's session ending or the headset
+changing clears it.
 
 ## Interaction
 

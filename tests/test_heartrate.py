@@ -7,7 +7,7 @@ from neurocinema.app import App
 from neurocinema.ble import PPG_PRESET, BleWorker, FakeDriver
 from neurocinema.config import Config, ConfigError, HeartRateConfig, HeadsetsConfig
 from neurocinema.headsets import HeadsetManager, Phase
-from neurocinema.heartrate import HeartRate, estimate_bpm
+from neurocinema.heartrate import HeartRate, analyse, estimate_bpm
 
 from helpers import RecordingOutput
 
@@ -216,3 +216,128 @@ def test_page_status_without_ppg_has_no_pulse():
     cfg.heart_rate.enabled = False
     app = App(cfg, manager, RecordingOutput())
     assert app._page_status(clock.t)["pulse"] is None
+
+
+# --- the /heart page: attempts, would-be estimates, channel switch, feed -----------------------
+
+
+def test_each_attempt_is_kept_with_what_it_was_found_from():
+    hr = HeartRate(HeartRateConfig())
+    t, v = pulse(72, seconds=4.0)
+    now = feed(hr, t, v)
+    hr.update(now)
+    assert hr.attempts == 1 and hr.last_attempt.outcome == "short"
+    assert hr.last_attempt.analysis is None
+    t, v = pulse(72, seconds=10.0)
+    now = feed(hr, t, v, start=now + 1.0 / RATE)
+    hr.update(now + 1.0)
+    a = hr.last_attempt
+    assert hr.attempts == 2 and a.outcome == "accepted" and a.channel == "infrared"
+    assert a.bpm == pytest.approx(72, abs=2.0) and a.worn is True
+    an = a.analysis
+    assert len(an.filtered) == pytest.approx(8.0 * RATE, abs=2)
+    assert len(an.lags_s) == len(an.corr) > 10
+    assert 60.0 / an.peak_lag_s == pytest.approx(an.bpm)
+    assert an.corr.max() == pytest.approx(a.quality, abs=0.05)
+
+
+def test_noise_is_rejected_and_two_beats_are_not_chosen():
+    rng = np.random.default_rng(0)
+    a = analyse(rng.normal(0, 1, 512), RATE, 40.0, 180.0)
+    assert a.quality < HeartRateConfig().min_quality
+    _, v = pulse(60)
+    a = analyse(v, RATE, 40.0, 180.0)
+    assert 60.0 / a.peak_lag_s == pytest.approx(60, abs=2.0)  # not 30 (two beats, out of range anyway)
+
+
+def test_moving_attempts_are_worked_out_but_never_used():
+    cfg = HeartRateConfig(hold_s=30.0)
+    hr = HeartRate(cfg)
+    t, v = pulse(80, seconds=10.0)
+    now = feed(hr, t, v)
+    hr.update(now)
+    quality = hr.update(now).quality
+    t, v = pulse(110, seconds=3.0, seed=2)
+    hr.motion(now + 0.5, 90.0)
+    now2 = feed(hr, t, v, start=now + 1.0 / RATE)
+    reading = hr.update(now2)
+    a = hr.last_attempt
+    assert a.outcome == "moving" and a.analysis is not None and a.bpm is not None
+    assert reading.moving and reading.bpm == pytest.approx(80, abs=2.0)  # held, the would-be not used
+    assert reading.quality == quality and reading.worn is True
+    assert 0.0 < hr.resume_in(now2) <= cfg.window_s
+
+
+def test_the_channel_can_be_switched_for_the_next_attempt():
+    hr = HeartRate(HeartRateConfig())
+    t, v = pulse(72, seconds=10.0)
+    for ti, vi in zip(t, v):
+        hr.add(ti, 0.0, 120_000.0, vi)  # the pulse is on red only
+    now = t[-1]
+    assert hr.update(now).bpm is None and hr.last_attempt.channel == "infrared"
+    hr.set_channel("red")
+    reading = hr.update(now + 1.0)
+    assert hr.last_attempt.channel == "red" and reading.bpm == pytest.approx(72, abs=2.0)
+    with pytest.raises(ValueError):
+        hr.set_channel("green")
+
+
+def test_heart_feed_sends_new_samples_and_the_state_once():
+    from neurocinema.heartrate import HeartFeed
+
+    f = HeartFeed()
+    for i in range(10):
+        f.push(i / RATE, 1.0, 2.0, 3.0, -1.0)
+    f.add_attempt({"t": 0.0, "outcome": "short"})
+    f.publish({"attempt": None})
+    f.publish_live({"phase": "filling"})
+    first = f.since(-1)
+    assert first["restart"] and first["seq"] == 10 and first["x"][1][0] == 2.0 and first["x"][3][0] == -1.0
+    assert first["state"]["history"] == [{"t": 0.0, "outcome": "short"}] and first["live"]["phase"] == "filling"
+    f.push(10 / RATE, 1.0, 2.0, 3.0, 4.0)
+    nxt = f.since(first["seq"], first["session"], first["state_seq"])
+    assert not nxt["restart"] and len(nxt["t"]) == 1 and nxt["state"] is None
+    f.add_attempt({"t": 400.0, "outcome": "accepted"})  # 400 s later: the first falls out of the history
+    f.publish({"attempt": None})
+    assert f.since(nxt["seq"], nxt["session"], nxt["state_seq"])["state"]["history"] == [
+        {"t": 400.0, "outcome": "accepted"}]
+    f.set_channel("red")
+    f.reset()
+    after = f.since(nxt["seq"], nxt["session"], nxt["state_seq"])
+    assert after["restart"] and after["seq"] == 0 and after["state"] == {"history": []}
+    assert f.channel() == "red"  # kept over a session reset; the headset changing clears it
+    f.clear_channel()
+    assert f.channel() is None
+    with pytest.raises(ValueError):
+        f.set_channel("green")
+
+
+def test_engine_publishes_the_heart_page_and_follows_the_channel_switch():
+    clock, driver, worker, manager = harness()
+    app = App(Config(), manager, RecordingOutput())
+    manager.submit("select", "A")
+    end = clock.t + 12.0
+    while clock.t < end:
+        clock.t += 0.02
+        for _ in range(2):
+            worker.step()
+        app.step()
+    got = app.heart_feed.since(-1)
+    assert got["seq"] > 8 * RATE and len(got["x"]) == 4
+    live, state = got["live"], got["state"]
+    assert live["streaming"] == 1 and live["phase"] in ("measuring", "held")
+    assert live["bpm"] == pytest.approx(driver.heart_bpm["Muse-AAAA"], abs=3.0)
+    assert live["osc"][0] == live["bpm"] and live["address"] == "/nc/heart" and live["channel"] == "infrared"
+    assert state["attempt"]["outcome"] == "accepted" and len(state["attempt"]["corr"]) > 10
+    assert state["config"]["min_quality"] == Config().heart_rate.min_quality
+    assert any(e["outcome"] == "accepted" for e in state["history"])
+    app.heart_feed.set_channel("red")
+    clock.t += 0.02
+    app.step()
+    assert app.heart.channel == "red"
+    manager.submit("release")
+    for _ in range(20):
+        clock.t += 0.02
+        worker.step()
+        app.step()
+    assert app.heart_feed.channel() is None and app.heart.channel == "infrared"

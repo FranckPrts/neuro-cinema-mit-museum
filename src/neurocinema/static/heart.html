@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neurocinema Heart</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1d1b; --quiet: #6b6a66; --line: #dddbd5;
+    --ok: #1f7a4d; --ok-bg: #e3f3ea; --warn: #9a5b00; --bad: #a8261b; --accent: #2457c5;
+    --window: rgba(36, 87, 197, .08); --held: #b8860b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --card: #20201f; --ink: #f1f0ec; --quiet: #a3a29d; --line: #3a3936;
+      --ok: #5cc98f; --ok-bg: #173526; --warn: #f0b54d; --bad: #f2786c; --accent: #7aa2ff;
+      --window: rgba(122, 162, 255, .10); --held: #f0c94d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 16px 16px 48px; }
+  main > header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 8px; }
+  main > header h1 { font-size: 22px; margin: 0; }
+  /* /nc/worn 0 or -1: what is drawn here is not from a head. */
+  #unworn { display: none; margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; font-weight: 600;
+            background: var(--card); border: 1px solid var(--warn); color: var(--warn); }
+  body.unworn .dim { opacity: .45; }
+  .stat { font-size: 14px; color: var(--quiet); white-space: nowrap; }
+  .stat b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--line); margin-right: 5px; }
+  .dot.on { background: var(--ok); }
+  .dot.off { background: var(--bad); }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--quiet); margin: 22px 0 8px;
+       display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  h2 .tools { text-transform: none; letter-spacing: 0; font-weight: 400; display: flex; gap: 6px; align-items: center; }
+  button { font: inherit; font-size: 13px; padding: 3px 10px; border-radius: 7px; border: 1px solid var(--line);
+           background: var(--card); color: var(--ink); cursor: pointer; }
+  button.on { border-color: var(--accent); color: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .small { color: var(--quiet); font-size: 13px; }
+  #conn { color: var(--bad); display: none; }
+
+  /* Now */
+  .now { display: grid; grid-template-columns: auto 1fr; gap: 6px 24px; align-items: center; padding: 12px 14px; }
+  .bpm { font-size: 56px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+  .bpm small { font-size: 18px; font-weight: 500; color: var(--quiet); margin-left: 4px; }
+  .bpm.unknown { color: var(--quiet); }
+  .bpm.held { color: var(--held); }
+  .phase { display: inline-block; font-weight: 700; text-transform: uppercase; font-size: 12px; letter-spacing: .05em;
+           padding: 2px 8px; border-radius: 6px; border: 1px solid currentColor; }
+  .ph-measuring { color: var(--ok); } .ph-held { color: var(--held); } .ph-paused { color: var(--warn); }
+  .ph-filling, .ph-no_data { color: var(--quiet); } .ph-rejected { color: var(--bad); }
+  #why { margin-left: 8px; }
+  canvas.meter { width: 100%; max-width: 420px; height: 22px; display: block; margin: 6px 0 2px; }
+  .osc { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  .osc .muted { color: var(--quiet); }
+
+  /* Raw lanes */
+  .lane { display: grid; grid-template-columns: 96px 1fr 110px; gap: 10px; align-items: center;
+          border-bottom: 1px solid var(--line); padding: 4px 0; }
+  .lane:last-child { border-bottom: none; }
+  .lane .name { font-weight: 700; font-size: 14px; text-align: left; width: 100%; padding: 4px 6px; }
+  .lane .name small { display: block; font-weight: 400; color: var(--quiet); font-size: 11px; }
+  .lane button.name:hover { border-color: var(--accent); }
+  .lane.used .name { border-color: var(--accent); color: var(--accent); }
+  .lane canvas { width: 100%; height: 70px; display: block; }
+  .lane .span { font-size: 12px; color: var(--quiet); font-variant-numeric: tabular-nums; }
+  canvas.plot { width: 100%; display: block; }
+  #filtered { height: 120px; } #corr { height: 200px; } #hbpm { height: 190px; } #hq { height: 110px; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--quiet); margin-top: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  .legend i.line { width: 14px; height: 3px; border-radius: 0; vertical-align: 3px; }
+  dl.cfg { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 16px; margin: 0; font-size: 13px; }
+  dl.cfg div { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dotted var(--line); padding: 2px 0; }
+  dl.cfg dt { color: var(--quiet); } dl.cfg dd { margin: 0; font-variant-numeric: tabular-nums; }
+  @media (max-width: 640px) {
+    .now { grid-template-columns: 1fr; }
+    .lane { grid-template-columns: 1fr; }
+  }
+  /* Top bar shared with the status page (/): plain CSS and links, no script, no requests. */
+  .topbar { position: sticky; top: 0; z-index: 10; background: var(--card); border-bottom: 1px solid var(--line); }
+  .topbar nav { max-width: 1200px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 4px 14px;
+                white-space: nowrap; overflow-x: auto; font-size: 15px; }
+  .topbar a { color: var(--accent); text-decoration: none; }
+  .topbar .brand { font-weight: 700; color: var(--ink); }
+  .topbar .tab { border: 1px solid var(--line); border-radius: 8px; padding: 3px 9px; }
+  .topbar .ver { color: var(--quiet); font-size: 13px; font-weight: 400; }
+  .topbar [aria-current] { color: var(--ink); border-color: var(--ink); font-weight: 600; }
+  @media (max-width: 560px) { .topbar nav { gap: 4px 10px; font-size: 14px; } }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <nav aria-label="Pages">
+    <a href="/" class="brand" title="Status page">Neurocinema</a>
+    <a href="/">Status</a>
+    <span class="ver" title="Engine version (CHANGELOG.md)">v{{NC_VERSION}}</span>
+    <span style="flex:1"></span>
+    <a href="/osc" target="_blank" rel="noopener" class="tab" title="New tab: every OSC address in and out, with its last value">OSC ↗</a>
+    <a href="/eeg" target="_blank" rel="noopener" class="tab" title="New tab: live traces, signal quality, spectrum and blinks">EEG ↗</a>
+    <a href="/heart" class="tab" aria-current="page">Heart</a>
+    <a href="/diagram" target="_blank" rel="noopener" class="tab" title="New tab: the engine's state diagram, current state highlighted">Diagram ↗</a>
+    <a href="http://127.0.0.1:8080/" target="_blank" rel="noopener" class="tab" title="New tab: the 3D viewer (nc-viewer, port 8080). Opens on the engine computer only">Viewer ↗</a>
+  </nav>
+</header>
+<main>
+  <header>
+    <h1>Heart</h1>
+    <span class="stat"><span id="dot" class="dot"></span><b id="label">no headset</b></span>
+    <span class="stat">PPG <b id="rate">–</b> Hz</span>
+    <span class="stat">packet age <b id="age">–</b> ms</span>
+    <span class="stat">head <b id="moving">–</b></span>
+    <span class="stat">pulse <b id="pulse">–</b></span>
+  </header>
+  <p id="conn">Cannot reach the engine.</p>
+  <p id="unworn"></p>
+
+  <h2>Now</h2>
+  <div class="card now dim">
+    <div class="bpm unknown" id="bpm">–<small>bpm</small></div>
+    <div>
+      <span class="phase ph-no_data" id="phase">no data</span><span class="small" id="why"></span>
+      <canvas class="meter" id="meter"></canvas>
+      <div class="small" id="qtext"></div>
+      <div class="osc" id="osc"></div>
+    </div>
+  </div>
+
+  <h2>Raw PPG <span class="tools"><span class="small" id="chnote"></span><button id="chreset" style="display:none">back to config channel</button>
+    <button id="pause">pause</button></span></h2>
+  <p class="small">Light levels at the forehead, each lane scaled to its own range (span at the right). The highlighted
+    channel is the one the heart rate is estimated from; click another channel's name to try it
+    (for testing: it goes back to the config's channel when the headset changes). The shaded stretch is the
+    window of the last attempt. Gyro: head turning speed, with the line above which estimates pause.</p>
+  <div class="card dim" id="lanes"></div>
+
+  <h2>What the estimator saw <span class="tools small" id="fcap"></span></h2>
+  <div class="card dim">
+    <canvas class="plot" id="filtered"></canvas>
+    <div class="small">The last attempt's window, band-passed 0.6–4 Hz. Ticks: one estimated beat period apart, from the newest sample back.</div>
+  </div>
+
+  <h2>Autocorrelation <span class="tools small" id="ccap"></span></h2>
+  <div class="card dim">
+    <canvas class="plot" id="corr"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--accent)"></i>chosen beat period: its height is the quality</span>
+      <span><i style="border:2px solid var(--warn)"></i>highest peak, when it differs (often two beats)</span>
+      <span><i class="line" style="background:var(--bad)"></i>min quality</span>
+    </div>
+  </div>
+
+  <h2>History <span class="tools small" id="hcap"></span></h2>
+  <div class="card dim">
+    <canvas class="plot" id="hbpm"></canvas>
+    <canvas class="plot" id="hq"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--ok)"></i>accepted</span>
+      <span><i style="border:2px solid var(--bad)"></i>rejected (low quality)</span>
+      <span><i style="border:2px solid var(--quiet)"></i>would-be, head moving (not used)</span>
+      <span><i class="line" style="background:var(--ink)"></i>heart rate reported</span>
+      <span><i class="line" style="background:var(--window)"></i>head moving</span>
+      <span>strip: pulse <span style="color:var(--ok)">worn</span> /
+        <span style="color:var(--bad)">not worn</span> / waiting</span>
+    </div>
+  </div>
+
+  <h2>Settings <span class="tools small">[heart_rate] in the config, read-only here</span></h2>
+  <div class="card"><dl class="cfg" id="cfg"></dl></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const ROWS = ["ambient", "infrared", "red", "gyro"];
+const ABOUT = { ambient: "no LED", infrared: "IR LED", red: "red LED", gyro: "°/s" };
+const PHASE = {
+  measuring: "measuring", held: "held", paused: "paused", filling: "filling", rejected: "rejected", no_data: "no data",
+};
+const OUTCOME = {
+  accepted: "accepted", low_quality: "rejected: quality too low", no_pulse: "rejected: no pulse peak",
+  short: "window not full yet (or a gap)", no_data: "no PPG yet", stale: "no PPG coming in",
+  moving: "would-be: head moving, not used",
+};
+
+let session = null, seq = -1, stateSeq = null, state = null, live = null;
+let paused = false, failures = 0, dirty = true;
+let N = 768, ring = null;   // ring: {t, rows[4], seqs}
+
+function resetRing(n) {
+  N = n;
+  ring = { t: new Float64Array(N), seqs: new Float64Array(N).fill(-1), rows: ROWS.map(() => new Float32Array(N)) };
+}
+
+function fit(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+  ctx.font = "11px -apple-system, sans-serif";
+  return [ctx, canvas.clientWidth, canvas.clientHeight];
+}
+
+function ingest(data) {
+  if (data.restart || session !== data.session || !ring) {
+    session = data.session;
+    resetRing(Math.round(((data.state && data.state.plot_s) || 10) * ((data.state && data.state.rate_hz) || 64) + 128));
+  }
+  const k = data.t.length, first = data.seq - k;
+  for (let j = 0; j < k; j++) {
+    const s = first + j, slot = s % N;
+    ring.t[slot] = data.t[j]; ring.seqs[slot] = s;
+    for (let r = 0; r < ROWS.length; r++) ring.rows[r][slot] = data.x[r][j];
+  }
+  seq = data.seq;
+  live = data.live && Object.keys(data.live).length ? data.live : null;
+  if (data.state) { stateSeq = data.state_seq; state = Object.keys(data.state).length ? data.state : null; }
+  dirty = true;
+}
+
+async function poll() {
+  // Nothing to fetch while paused or in a background tab (the page may stay open for hours).
+  if (paused || document.hidden) { setTimeout(poll, 500); return; }
+  try {
+    const q = session === null ? "" : `?since=${seq}&session=${session}&state=${stateSeq}`;
+    const res = await fetch("/api/heart" + q, { cache: "no-store" });
+    const data = await res.json();
+    if (!paused) ingest(data);
+    failures = 0;
+    $("conn").style.display = "none";
+  } catch (e) {
+    if (++failures > 3) $("conn").style.display = "block";
+  }
+  setTimeout(poll, 100);
+}
+
+async function setChannel(channel) {
+  try {
+    await fetch("/api/heart/channel", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel }),
+    });
+  } catch (e) { /* the poll shows the connection problem */ }
+}
+
+// ---- lanes --------------------------------------------------------------------------------
+let lanes = [];
+function setupLanes() {
+  const box = $("lanes");
+  box.innerHTML = "";
+  lanes = ROWS.map((name) => {
+    const el = document.createElement("div");
+    el.className = "lane";
+    const ppg = name !== "gyro";
+    const tag = ppg ? `button class="name" title="Estimate the heart rate from ${name}"` : `div class="name"`;
+    el.innerHTML = `<${tag}>${name}<small>${ABOUT[name]}</small></${tag.split(" ")[0]}>
+      <canvas></canvas><div class="span"></div>`;
+    box.appendChild(el);
+    if (ppg) el.querySelector(".name").addEventListener("click", () => setChannel(name));
+    return { el, name, canvas: el.querySelector("canvas"), span: el.querySelector(".span") };
+  });
+}
+
+function drawLanes() {
+  if (!ring || !state) return;
+  const plot = state.plot_s, cfg = state.config;
+  let newest = -1, tNew = 0;
+  for (let i = 0; i < N; i++) if (ring.seqs[i] > newest) { newest = ring.seqs[i]; tNew = ring.t[i]; }
+  const t0 = tNew - plot;
+  const att = state.attempt;
+  lanes.forEach((lane, r) => {
+    lane.el.classList.toggle("used", live && lane.name === live.channel);
+    const [ctx, w, h] = fit(lane.canvas);
+    const X = (t) => (t - t0) / plot * w;
+    if (att && newest >= 0) {  // the last attempt's window
+      ctx.fillStyle = css("--window");
+      ctx.fillRect(X(att.t - cfg.window_s), 0, X(att.t) - X(att.t - cfg.window_s), h);
+    }
+    if (newest < 0) { lane.span.textContent = ""; return; }
+    const pts = [];
+    for (let i = 0; i < N; i++) {
+      const s = ring.seqs[i];
+      if (s < 0 || s <= newest - N || ring.t[i] < t0) continue;
+      pts.push([s, ring.t[i], ring.rows[r][i]]);
+    }
+    pts.sort((a, b) => a[0] - b[0]);
+    const gyro = lane.name === "gyro";
+    let lo = Infinity, hi = -Infinity;
+    pts.forEach(([, , v]) => { if (!gyro || v >= 0) { lo = Math.min(lo, v); hi = Math.max(hi, v); } });
+    if (gyro) { lo = 0; hi = Math.max(2 * cfg.motion_dps, isFinite(hi) ? hi : 0); }
+    if (!isFinite(lo)) { lane.span.textContent = "no data"; return; }
+    const pad = (hi - lo) * 0.08 || 1;
+    const Y = (v) => h - 3 - (v - lo + pad) / (hi - lo + 2 * pad) * (h - 6);
+    if (gyro) {
+      ctx.strokeStyle = css("--warn"); ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(0, Y(cfg.motion_dps)); ctx.lineTo(w, Y(cfg.motion_dps)); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = css("--warn"); ctx.fillText(`${cfg.motion_dps} °/s`, 4, Y(cfg.motion_dps) - 3);
+    }
+    const used = live && lane.name === live.channel;
+    ctx.lineWidth = used ? 1.6 : 1.1;
+    let pen = false, lastT = null;
+    ctx.beginPath();
+    ctx.strokeStyle = used ? css("--accent") : css("--quiet");
+    for (const [, t, v] of pts) {
+      if (gyro && v < 0) { pen = false; continue; }
+      if (lastT !== null && t - lastT > 0.5) pen = false;  // a gap in the stream
+      lastT = t;
+      if (pen) ctx.lineTo(X(t), Y(v)); else { ctx.moveTo(X(t), Y(v)); pen = true; }
+    }
+    ctx.stroke();
+    if (gyro) {  // above the line in the warning colour
+      ctx.fillStyle = css("--warn");
+      for (const [, t, v] of pts) if (v > cfg.motion_dps) ctx.fillRect(X(t) - 1, Y(v) - 1, 2, 2);
+      lane.span.textContent = live && live.gyro_dps !== null ? `now ${live.gyro_dps.toFixed(1)} °/s` : "";
+    } else {
+      lane.span.textContent = `span ${Math.round(hi - lo).toLocaleString()}`;
+    }
+  });
+}
+
+// ---- now ----------------------------------------------------------------------------------
+function drawNow() {
+  const L = live, cfg = state && state.config;
+  const ph = L ? L.phase : "no_data";
+  $("phase").textContent = PHASE[ph] || ph;
+  $("phase").className = "phase ph-" + ph;
+  const bpm = $("bpm");
+  bpm.innerHTML = (L && L.bpm !== null ? Math.round(L.bpm) : "–") + "<small>bpm</small>";
+  bpm.className = "bpm" + (!L || L.bpm === null ? " unknown" : ph === "measuring" ? "" : " held");
+  let why = "";
+  if (L && cfg) {
+    const att = state.attempt;
+    if (ph === "measuring") why = `measured ${L.age_s.toFixed(0)} s ago`;
+    else if (ph === "held") why = `last good estimate ${L.age_s.toFixed(0)} s ago, dropped in ${Math.max(0, cfg.hold_s - L.age_s).toFixed(0)} s`
+      + (att ? ` (last attempt: ${OUTCOME[att.outcome] || att.outcome})` : "");
+    else if (ph === "paused") why = `head moving (over ${cfg.motion_dps} °/s): estimates start again in ${L.resume_in_s.toFixed(0)} s`
+      + (L.bpm !== null ? `, holding ${Math.round(L.bpm)} bpm` : "");
+    else if (ph === "filling") why = `filling the ${cfg.window_s} s window: it must be complete, with no gap over 0.5 s`;
+    else if (ph === "rejected") why = att && att.outcome === "no_pulse"
+      ? `no pulse peak between ${cfg.min_bpm} and ${cfg.max_bpm} bpm`
+      : `last attempt quality ${att ? att.quality.toFixed(2) : "?"} below ${cfg.min_quality.toFixed(2)}`;
+    else why = "no PPG coming in";
+  }
+  $("why").textContent = why;
+  // Quality meter: the last attempt's quality against min_quality.
+  const [ctx, w, h] = fit($("meter"));
+  if (cfg) {
+    const q = L ? L.quality : 0;
+    ctx.fillStyle = css("--line"); ctx.fillRect(0, h / 2 - 3, w, 6);
+    ctx.fillStyle = q >= cfg.min_quality ? css("--ok") : css("--bad");
+    ctx.fillRect(0, h / 2 - 3, q * w, 6);
+    ctx.fillStyle = css("--ink"); ctx.fillRect(cfg.min_quality * w - 1, 1, 2, h - 2);
+  }
+  $("qtext").textContent = L && cfg ? `quality ${L.quality.toFixed(2)} (last attempt) · needed ${cfg.min_quality.toFixed(2)} · `
+    + `channel ${L.channel}${L.channel_switched ? " (switched here)" : ""}` : "";
+  if (L && L.osc) {
+    const [b, q, a, m] = L.osc;
+    const note = a < 0 ? ` <span class="muted">← placeholder: age_s −1 means unknown</span>` : "";
+    const sent = L.osc_sent ? "" : ` <span class="muted">(not sent: muted while not worn)</span>`;
+    $("osc").innerHTML = `${L.address} ${b.toFixed(1)} ${q.toFixed(2)} ${a.toFixed(1)} ${m}${note}${sent}`;
+  } else $("osc").textContent = "";
+}
+
+// ---- filtered window ----------------------------------------------------------------------
+function drawFiltered() {
+  const [ctx, w, h] = fit($("filtered"));
+  const att = state && state.attempt;
+  $("fcap").textContent = att ? `${att.channel} · ${OUTCOME[att.outcome] || att.outcome}` : "";
+  if (!att || !att.filtered || !att.filtered.length) {
+    ctx.fillStyle = css("--quiet"); ctx.fillText(att ? OUTCOME[att.outcome] || att.outcome : "no attempt yet", 8, 16);
+    return;
+  }
+  const y = att.filtered, n = y.length, rate = state.rate_hz, dur = n / rate;
+  let m = 0; y.forEach((v) => { m = Math.max(m, Math.abs(v)); });
+  m = m || 1;
+  const pad = { l: 8, r: 8, t: 8, b: 18 };
+  const X = (i) => pad.l + i / (n - 1) * (w - pad.l - pad.r);
+  const Y = (v) => pad.t + (1 - (v / m + 1) / 2) * (h - pad.t - pad.b);
+  ctx.strokeStyle = css("--line"); ctx.beginPath(); ctx.moveTo(pad.l, Y(0)); ctx.lineTo(w - pad.r, Y(0)); ctx.stroke();
+  if (att.peak_lag_s) {  // a line per beat period, from the newest sample back, with a tick below
+    ctx.lineWidth = 1;
+    for (let tt = dur; tt >= 0; tt -= att.peak_lag_s) {
+      const x = X(tt * rate);
+      ctx.strokeStyle = css("--line"); ctx.beginPath(); ctx.moveTo(x, pad.t); ctx.lineTo(x, h - pad.b); ctx.stroke();
+      ctx.strokeStyle = css("--ok"); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, h - pad.b); ctx.lineTo(x, h - pad.b + 6); ctx.stroke();
+      ctx.lineWidth = 1;
+    }
+  }
+  ctx.strokeStyle = att.outcome === "accepted" ? css("--accent") : css("--quiet"); ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  y.forEach((v, i) => (i ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v))));
+  ctx.stroke();
+  ctx.fillStyle = css("--quiet"); ctx.textAlign = "left"; ctx.fillText(`−${dur.toFixed(0)} s`, pad.l, h - 2);
+  ctx.textAlign = "right"; ctx.fillText("attempt", w - pad.r, h - 2);
+}
+
+// ---- autocorrelation ----------------------------------------------------------------------
+function drawCorr() {
+  const [ctx, w, h] = fit($("corr"));
+  const att = state && state.attempt, cfg = state && state.config;
+  if (!att || !att.lags_s || !att.lags_s.length) {
+    $("ccap").textContent = "";
+    ctx.fillStyle = css("--quiet"); ctx.fillText("no attempt with a full window yet", 8, 16);
+    return;
+  }
+  const pad = { l: 34, r: 12, t: 22, b: 22 };
+  const X = (bpm) => pad.l + (bpm - cfg.min_bpm) / (cfg.max_bpm - cfg.min_bpm) * (w - pad.l - pad.r);
+  const Y = (c) => pad.t + (1 - (c + 0.5) / 1.5) * (h - pad.t - pad.b);  // −0.5 .. 1
+  ctx.strokeStyle = css("--line"); ctx.fillStyle = css("--quiet"); ctx.lineWidth = 1;
+  [-0.5, 0, 0.5, 1].forEach((c) => {
+    ctx.beginPath(); ctx.moveTo(pad.l, Y(c)); ctx.lineTo(w - pad.r, Y(c)); ctx.stroke();
+    ctx.textAlign = "right"; ctx.fillText(c.toFixed(1), pad.l - 4, Y(c) + 4);
+  });
+  ctx.textAlign = "center";
+  for (let b = Math.ceil(cfg.min_bpm / 20) * 20; b <= cfg.max_bpm; b += 20) ctx.fillText(b, X(b), h - 6);
+  ctx.textAlign = "left"; ctx.fillText("bpm", 2, h - 6);
+  ctx.strokeStyle = css("--bad"); ctx.setLineDash([5, 4]);
+  ctx.beginPath(); ctx.moveTo(pad.l, Y(cfg.min_quality)); ctx.lineTo(w - pad.r, Y(cfg.min_quality)); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = att.outcome === "moving" ? css("--quiet") : css("--accent"); ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  att.lags_s.forEach((lag, i) => {
+    const x = X(60 / lag), y = Y(Math.max(-0.5, att.corr[i]));
+    i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.stroke();
+  const at = (lag) => {  // the curve's height at a lag
+    let best = 0;
+    att.lags_s.forEach((l, i) => { if (Math.abs(l - lag) < Math.abs(att.lags_s[best] - lag)) best = i; });
+    return att.corr[best];
+  };
+  if (att.highest_lag_s && att.peak_lag_s && Math.abs(att.highest_lag_s - att.peak_lag_s) > 1.5 / state.rate_hz) {
+    ctx.strokeStyle = css("--warn"); ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(X(60 / att.highest_lag_s), Y(at(att.highest_lag_s)), 6, 0, 2 * Math.PI); ctx.stroke();
+  }
+  if (att.peak_lag_s) {
+    const x = X(60 / att.peak_lag_s), y = Y(att.quality);
+    ctx.fillStyle = css("--accent"); ctx.beginPath(); ctx.arc(x, y, 5, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = css("--ink"); ctx.textAlign = x > w - 140 ? "right" : "left";
+    ctx.fillText(`${att.bpm.toFixed(1)} bpm · q ${att.quality.toFixed(2)}`, x + (x > w - 140 ? -9 : 9), y - 6);
+  }
+  let text = OUTCOME[att.outcome] || att.outcome;
+  if (att.highest_lag_s && att.peak_lag_s && Math.abs(att.highest_lag_s - att.peak_lag_s) > 1.5 / state.rate_hz)
+    text += ` · highest peak at ${(60 / att.highest_lag_s).toFixed(0)} bpm, a shorter period chosen`;
+  $("ccap").textContent = text;
+}
+
+// ---- history ------------------------------------------------------------------------------
+function drawHistory() {
+  const hist = (state && state.history) || [], cfg = state && state.config;
+  const [cb, w, hb] = fit($("hbpm"));
+  const [cq, , hq] = fit($("hq"));
+  if (!cfg || !live) return;
+  const H = state.history_s, now = live.now, pad = { l: 34, r: 10 };
+  const X = (t) => pad.l + (t - (now - H)) / H * (w - pad.l - pad.r);
+  $("hcap").textContent = `last ${Math.round(H / 60)} min · ${hist.length} attempts · `
+    + `${hist.filter((e) => e.outcome === "accepted").length} accepted`;
+  // bpm range from what is there.
+  let lo = Infinity, hi = -Infinity;
+  hist.forEach((e) => { [e.bpm, e.sent].forEach((b) => { if (b !== null) { lo = Math.min(lo, b); hi = Math.max(hi, b); } }); });
+  if (!isFinite(lo)) { lo = 50; hi = 100; }
+  const mid = (lo + hi) / 2, half = Math.max(15, (hi - lo) / 2 + 5);
+  lo = Math.max(cfg.min_bpm, mid - half); hi = Math.min(cfg.max_bpm, mid + half);
+  const top = 8, bot = 20;
+  const Yb = (b) => top + (hi - b) / (hi - lo) * (hb - top - bot);
+  // Head-moving stretches behind both plots.
+  const step = cfg.update_every_s;
+  [[cb, hb], [cq, hq]].forEach(([ctx, h]) => {
+    ctx.fillStyle = css("--window");
+    hist.forEach((e) => { if (e.outcome === "moving") ctx.fillRect(X(e.t - step / 2), 0, X(e.t + step / 2) - X(e.t - step / 2) + 0.5, h); });
+  });
+  // bpm grid
+  cb.strokeStyle = css("--line"); cb.fillStyle = css("--quiet"); cb.lineWidth = 1; cb.textAlign = "right";
+  const gs = hi - lo > 60 ? 20 : 10;
+  for (let b = Math.ceil(lo / gs) * gs; b <= hi; b += gs) {
+    cb.beginPath(); cb.moveTo(pad.l, Yb(b)); cb.lineTo(w - pad.r, Yb(b)); cb.stroke();
+    cb.fillText(b, pad.l - 4, Yb(b) + 4);
+  }
+  cb.textAlign = "center";
+  for (let m = 0; m <= H / 60; m++) cb.fillText(m ? `−${m} min` : "now", X(now - m * 60), hb - 4);
+  // Reported heart rate (what /heart said after each attempt).
+  cb.strokeStyle = css("--ink"); cb.lineWidth = 1.5; cb.beginPath();
+  let pen = false;
+  hist.forEach((e) => {
+    if (e.sent === null) { pen = false; return; }
+    if (pen) cb.lineTo(X(e.t), Yb(e.sent)); else { cb.moveTo(X(e.t), Yb(e.sent)); pen = true; }
+  });
+  cb.stroke();
+  hist.forEach((e) => {
+    if (e.bpm === null || e.bpm < lo || e.bpm > hi) return;
+    const x = X(e.t), y = Yb(e.bpm);
+    cb.beginPath(); cb.arc(x, y, 3.2, 0, 2 * Math.PI);
+    if (e.outcome === "accepted") { cb.fillStyle = css("--ok"); cb.fill(); }
+    else { cb.strokeStyle = e.outcome === "moving" ? css("--quiet") : css("--bad"); cb.lineWidth = 1.3; cb.stroke(); }
+  });
+  // Quality with the threshold, and the pulse strip under it.
+  const strip = 8, Yq = (q) => 6 + (1 - q) * (hq - 6 - strip - 6);
+  cq.strokeStyle = css("--line"); cq.fillStyle = css("--quiet"); cq.textAlign = "right";
+  [0, 0.5, 1].forEach((q) => { cq.beginPath(); cq.moveTo(pad.l, Yq(q)); cq.lineTo(w - pad.r, Yq(q)); cq.stroke(); cq.fillText(q.toFixed(1), pad.l - 4, Yq(q) + 4); });
+  cq.strokeStyle = css("--bad"); cq.setLineDash([5, 4]);
+  cq.beginPath(); cq.moveTo(pad.l, Yq(cfg.min_quality)); cq.lineTo(w - pad.r, Yq(cfg.min_quality)); cq.stroke();
+  cq.setLineDash([]);
+  cq.textAlign = "left"; cq.fillStyle = css("--quiet"); cq.fillText("quality", pad.l + 4, 14);
+  cq.strokeStyle = css("--accent"); cq.lineWidth = 1.2; cq.beginPath();
+  hist.forEach((e, i) => (i ? cq.lineTo(X(e.t), Yq(e.quality)) : cq.moveTo(X(e.t), Yq(e.quality))));
+  cq.stroke();
+  const colour = { worn: css("--ok"), not_worn: css("--bad"), waiting: css("--line") };
+  hist.forEach((e) => {
+    cq.fillStyle = colour[e.pulse] || css("--line");
+    cq.fillRect(X(e.t - step / 2), hq - strip, X(e.t + step / 2) - X(e.t - step / 2) + 0.5, strip);
+  });
+}
+
+// ---- header and settings ------------------------------------------------------------------
+function drawHeader() {
+  const L = live;
+  $("dot").className = "dot " + (L && L.streaming ? "on" : "off");
+  $("label").textContent = L && L.label ? `headset ${L.label}` : "no headset";
+  $("rate").textContent = L && L.rate_hz ? L.rate_hz.toFixed(1) : "–";
+  $("age").textContent = !L || L.packet_age_ms < 0 ? "–" : L.packet_age_ms;
+  $("moving").textContent = !L ? "–" : (L.moving ? "moving" : "still")
+    + (L.gyro_dps !== null ? ` (${L.gyro_dps.toFixed(0)} °/s)` : "");
+  $("pulse").textContent = L && L.pulse ? L.pulse.replace("_", " ") : "–";
+  $("chnote").textContent = L ? `estimating from ${L.channel}` + (L.channel_switched ? " (switched here)" : "") : "";
+  $("chreset").style.display = L && L.channel_switched ? "" : "none";
+  const wv = L && L.worn, off = !!(wv && (wv.value === 0 || wv.value === -1));
+  document.body.classList.toggle("unworn", off);
+  $("unworn").style.display = off ? "block" : "none";
+  if (off) {
+    $("unworn").textContent = `Not worn (${wv.reason}): ` + (wv.muted
+      ? "/heart is not sent to TouchDesigner until the headset is picked up."
+      : "/heart is still sent to TouchDesigner, but it is not from a head: gate on /nc/worn.");
+  }
+  const cfg = state && state.config, box = $("cfg");
+  if (cfg && !box.dataset.done) {
+    const rows = [["channel", cfg.channel], ["window", `${cfg.window_s} s`], ["estimate every", `${cfg.update_every_s} s`],
+      ["range", `${cfg.min_bpm}–${cfg.max_bpm} bpm`], ["min quality", cfg.min_quality.toFixed(2)],
+      ["pause above", `${cfg.motion_dps} °/s`], ["hold", `${cfg.hold_s} s`], ["unknown sends", `${cfg.unknown_bpm} bpm, age −1`]];
+    box.innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+    box.dataset.done = "1";
+  }
+}
+
+function frame() {
+  if (dirty) {
+    drawHeader(); drawNow(); drawLanes(); drawFiltered(); drawCorr(); drawHistory();
+    dirty = false;
+  }
+  requestAnimationFrame(frame);
+}
+
+$("pause").onclick = () => { paused = !paused; $("pause").classList.toggle("on", paused);
+                             if (!paused) session = null; dirty = true; };
+$("chreset").onclick = () => setChannel(null);
+window.addEventListener("resize", () => { dirty = true; });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { session = null; dirty = true; } });
+setupLanes();
+poll();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

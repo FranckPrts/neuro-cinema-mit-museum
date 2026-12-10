@@ -337,3 +337,53 @@ def test_notify_test_is_409_when_test_messages_are_off():
         assert code == 409 and "test = false" in body["error"]
     finally:
         page.close()
+
+
+def test_heart_page_api_and_channel_switch():
+    from neurocinema.heartrate import HeartFeed
+
+    feed = HeartFeed()
+    for i in range(5):
+        feed.push(i / 64, 1.0, 2.0, 3.0, 0.5)
+    feed.publish({"attempt": None})
+    page = StatusPage(None, "127.0.0.1", 0, engine=PageLink(), heart=feed)
+    page.start()
+    try:
+        html = urllib.request.urlopen(page.address + "/heart", timeout=5).read()
+        assert b"<canvas" in html and b"/api/heart" in html and b"{{NC_VERSION}}" not in html
+        for link in (b'href="/"', b'href="/osc"', b'href="/eeg"', b'href="/diagram"'):
+            assert link in html
+        first = _get(page.address + "/api/heart")
+        assert first["restart"] and first["seq"] == 5 and first["state"]["history"] == []
+        q = f"since={first['seq']}&session={first['session']}&state={first['state_seq']}"
+        assert _get(page.address + "/api/heart?" + q)["state"] is None
+        with pytest.raises(urllib.error.HTTPError):
+            _get(page.address + "/api/heart?state=x")
+        assert _post(page.address + "/api/heart/channel", b'{"channel": "red"}') == {"ok": True, "channel": "red"}
+        assert feed.channel() == "red"
+        _post(page.address + "/api/heart/channel", b'{"channel": null}')
+        assert feed.channel() is None
+        for bad in (b'{"channel": "green"}', b"{}", b"[]"):
+            with pytest.raises(urllib.error.HTTPError):
+                _post(page.address + "/api/heart/channel", bad)
+    finally:
+        page.close()
+
+
+def test_every_page_links_to_heart():
+    from importlib.resources import files
+
+    static = files("neurocinema").joinpath("static")
+    for name in ("status.html", "osc.html", "eeg.html", "diagram.html", "heart.html"):
+        assert b'href="/heart"' in static.joinpath(name).read_bytes(), name
+
+
+def test_heart_page_is_absent_without_ppg():
+    page = StatusPage(None, "127.0.0.1", 0, engine=PageLink())
+    page.start()
+    try:
+        for path in ("/heart", "/api/heart"):
+            with pytest.raises(urllib.error.HTTPError):
+                urllib.request.urlopen(page.address + path, timeout=5)
+    finally:
+        page.close()

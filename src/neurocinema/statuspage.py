@@ -5,6 +5,12 @@
     GET  /api/osc      the same as JSON
     GET  /diagram      the engine's state diagram, current state highlighted live; its command
                        tags send POST /api/engine/<command> after a confirm on the page
+    GET  /heart        heart rate: raw PPG, the estimator's window and autocorrelation, history
+                       (heart_rate.enabled, muse_direct)
+    GET  /api/heart?since=<seq>&session=<n>&state=<k>   new PPG samples since seq, the live
+                       reading, and the latest attempt with the history (null when still k)
+    POST /api/heart/channel  {"channel": "red"}   estimate from another channel (null: the
+                       config's) until the headset changes; for testing
     GET  /eeg          EEG: live traces, quality, spectrum, bands, blinks (eeg.enabled, muse_direct)
     GET  /api/eeg?since=<seq>&session=<n>&state=<k>   new samples since seq, and the
                        latest EEG state (null when it is still state k)
@@ -46,6 +52,7 @@ from . import __version__
 from .app import PAGE_COMMANDS, PageLink
 from .eeg import EegFeed
 from .headsets import HeadsetManager
+from .heartrate import HeartFeed
 from .notify import Notifier
 from .oscwatch import OscWatch
 
@@ -63,14 +70,17 @@ def _page(static, name: str) -> bytes:
 
 class StatusPage:
     def __init__(self, manager: HeadsetManager | None, host: str, port: int, engine: PageLink | None = None,
-                 osc: OscWatch | None = None, eeg: EegFeed | None = None, notify: Notifier | None = None):
+                 osc: OscWatch | None = None, eeg: EegFeed | None = None, notify: Notifier | None = None,
+                 heart: HeartFeed | None = None):
         self.manager = manager
         static = files("neurocinema").joinpath("static")
         page = _page(static, "status.html")
         osc_page = _page(static, "osc.html")
         eeg_page = _page(static, "eeg.html")
         diagram_page = _page(static, "diagram.html")
-        handler = _make_handler(manager, engine, page, osc, osc_page, eeg, eeg_page, notify, diagram_page)
+        heart_page = _page(static, "heart.html")
+        handler = _make_handler(manager, engine, page, osc, osc_page, eeg, eeg_page, notify, diagram_page,
+                                heart, heart_page)
         self.server = ThreadingHTTPServer((host, port), handler)
         self.server.daemon_threads = True
         self.address = f"http://{host}:{self.server.server_address[1]}"
@@ -87,7 +97,8 @@ class StatusPage:
 
 def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page: bytes,
                   osc: OscWatch | None = None, osc_page: bytes = b"", eeg: EegFeed | None = None,
-                  eeg_page: bytes = b"", notify: Notifier | None = None, diagram_page: bytes = b""):
+                  eeg_page: bytes = b"", notify: Notifier | None = None, diagram_page: bytes = b"",
+                  heart: HeartFeed | None = None, heart_page: bytes = b""):
     last_test = [float("-inf")]  # monotonic time of the last test message
     test_lock = threading.Lock()
 
@@ -126,7 +137,8 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
 
         def do_GET(self):
             url = urlsplit(self.path)
-            if url.path == "/api/eeg" and eeg is not None:
+            feed = {"/api/eeg": eeg, "/api/heart": heart}.get(url.path)
+            if feed is not None:
                 query = parse_qs(url.query)
                 try:
                     since = int(query.get("since", ["-1"])[0])
@@ -135,7 +147,9 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
                 except ValueError:
                     self._json(400, {"error": "since, session and state must be integers"})
                     return
-                self._json(200, eeg.since(since, session, state_seq))
+                self._json(200, feed.since(since, session, state_seq))
+            elif self.path in ("/heart", "/heart/") and heart is not None:
+                self._send(200, heart_page, "text/html; charset=utf-8")
             elif self.path in ("/eeg", "/eeg/") and eeg is not None:
                 self._send(200, eeg_page, "text/html; charset=utf-8")
             elif self.path in ("/diagram", "/diagram/") and diagram_page:
@@ -177,6 +191,15 @@ def _make_handler(manager: HeadsetManager | None, engine: PageLink | None, page:
                     self._json(400, {"error": str(e)})
                     return
                 self._json(200, {"ok": True, "disabled": list(disabled)})
+                return
+            if self.path == "/api/heart/channel" and heart is not None:
+                channel = body.get("channel", "missing") if isinstance(body, dict) else "missing"
+                try:
+                    heart.set_channel(channel)
+                except ValueError:
+                    self._json(400, {"error": "expected {\"channel\": \"ambient\" | \"infrared\" | \"red\" | null}"})
+                    return
+                self._json(200, {"ok": True, "channel": channel})
                 return
             if self.path == "/api/notify/test" and notify is not None:
                 self._json(*notify_test(body))
