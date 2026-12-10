@@ -6,6 +6,16 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.19.1] - 2026-12-10
+### Changed
+- `interaction.idle_floor_factor` 2.0 -> 1.8, the default and in
+  `config/installation.toml`. The "as quiet as the stand" line sits closer
+  to the headset's stand noise (0.13 deg/s floor: 0.23 deg/s, was 0.26), and
+  further below the 0.45 deg/s cap.
+### OSC / config
+- `interaction.idle_floor_factor` 2.0 -> 1.8. No address, argument or value
+  changes.
+
 ## [0.19.0] - 2026-12-09
 ### Changed
 - Head pose and aim stream whenever the headset is connected, in every state

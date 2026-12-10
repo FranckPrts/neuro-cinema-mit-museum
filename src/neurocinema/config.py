@@ -384,7 +384,7 @@ class InteractionConfig:
     # 0.08 on another; with a 0.27 floor the 0.45 cap, not the factor, keeps
     # the line below that head). 0 for the cap turns the rule off.
     idle_still_s: float = 10.0
-    idle_floor_factor: float = 2.0  # 1.6 until 0.17.3: missed a put-down (bench/eeg stand check S01)
+    idle_floor_factor: float = 1.8  # 1.6 until 0.17.3 (missed a put-down, bench/eeg stand check S01), 2.0 until 0.19.1
     idle_floor_min_s: float = 10.0
     idle_gyro_std_max_dps: float = 0.45
     # Where each headset's stand noise is kept across engine starts (JSON, by

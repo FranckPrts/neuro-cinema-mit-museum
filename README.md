@@ -253,7 +253,7 @@ and shows on the OSC monitor under that address (the page names it on hover):
   uncalibrated, until the next calibration.
 - **Headset is on its stand**: the engine goes idle. It notices by itself when
   the headset is as quiet as a stand for 10 s: gyro standard deviation over
-  2 s below 2x that headset's own noise on the stand (learned while idle,
+  2 s below 1.8x that headset's own noise on the stand (learned while idle,
   10 s minimum; headsets differ several-fold, about 0.08 to 0.3 °/s, and the
   same headset's stand noise can double from one put-down to the next; the
   line never goes above 0.45 °/s, below a still head). Each headset's stand noise is saved in
@@ -993,7 +993,7 @@ always belongs to a wall.
 | Headset drops out / out of range | no samples for `headsets.stale_after_s` (2 s) → `disconnected`, `/nc/headset` phase `reconnecting` → the same headset is retried every `headsets.reconnect_interval_s` (5 s) → on return mid-session, `in_hands` until TouchDesigner recalibrates |
 | No headset in use for 60 s | status page and `/nc/headset` alert `offline` (staff notification if `[notify]` is on) |
 | Engine crashes | the Bluetooth link closes with the process; on restart the engine reconnects to the registry's headsets |
-| Headset taken off | as quiet as on its stand (gyro std < 2x its stand noise, at most 0.45 °/s) for 10 s → `idle`; picking it up → `in_hands` |
+| Headset taken off | as quiet as on its stand (gyro std < 1.8x its stand noise, at most 0.45 °/s) for 10 s → `idle`; picking it up → `in_hands` |
 | Headset knocked or straightened on its stand | → `in_hands`, then back to `idle` after 10 s as quiet as the stand. Calibrating on pickup: the calibration settles as quiet as the stand → rejected, back to `idle`, so the stand pose is never taken for "straight ahead" (needs the stand noise, saved per headset) |
 
 Restarting the engine itself after a crash, starting at login and nightly
