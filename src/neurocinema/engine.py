@@ -604,7 +604,11 @@ class Engine:
         for name, value in self.progress(now).items():
             self.out.send(f"{self.p}/progress/{name}", 1.0 if name in self._completed else value)
         self._completed.clear()
-        if self.state == State.ACTIVE:
+        # Pose and aim stream whenever the headset is connected, in every state:
+        # receivers gate on /state (only `active` is calibrated for this visitor).
+        # Before the first calibration pitch and roll read 0 and yaw counts from
+        # wherever the headset connected; after a session, the last visitor's frame.
+        if self.connected:
             f = self.fusion
             self.out.send(f"{self.p}/pose", round(wrap_deg(f.yaw_deg), 2), round(f.pitch_deg, 2), round(f.roll_deg, 2))
             tile, u, v = aim_args(self.room, f.yaw_deg, f.pitch_deg)

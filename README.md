@@ -778,7 +778,7 @@ Not verified on hardware yet:
 | `idle` | headset not worn (attract mode) | strong motion (someone picks it up: `in_hands`), or `/cmd/start` / `/cmd/recalibrate` (`calibrating`) |
 | `in_hands` | off its stand and moving, nobody calibrated (visitors pass it on between chapters) | `/cmd/recalibrate` or `/cmd/start` (`calibrating`); lying on its stand for `idle_still_s`, 10 s (`idle`, with `/progress/putdown`) |
 | `calibrating` | "look at the middle screen and keep still" | 2 s of stillness (→ `active`). Only for a calibration the engine started by itself (calibrating on pickup): back to `idle` if that stillness was as quiet as the headset's stand (handled on the stand, then left there) |
-| `active` | tracking: `/aimTile`, `/aimUv`, `/state/target` and `/progress/dwell` update | headset off (`idle`), `/cmd/handover` (`in_hands`), `/cmd/recalibrate` or `/cmd/start` (`calibrating`, a new visitor). `/cmd/reset` zeroes yaw and stays `active` |
+| `active` | tracking: `/aimTile`, `/aimUv` and `/pose` are calibrated for this visitor; `/state/target` and `/progress/dwell` update | headset off (`idle`), `/cmd/handover` (`in_hands`), `/cmd/recalibrate` or `/cmd/start` (`calibrating`, a new visitor). `/cmd/reset` zeroes yaw and stays `active` |
 
 - Calibration starts only when TouchDesigner says so (`/nc/cmd/recalibrate`
   or `/nc/cmd/start`), never because the headset moved: visitors hand it on
@@ -897,9 +897,9 @@ split (`.0` top, `.1` bottom): `"1"`, `"2.1"`. `"-1"` = none.
 
 | Address | Arguments | When |
 |---|---|---|
-| `/nc/aimTile` | tile (int: `0` left, `1` front = middle screen, `2` right, `-1` off the screens) | 30 Hz while `active` (with each `/nc/pose`, just before `/nc/aimUv`). See [aimTile, aimUv](#aimtile-aimuv) |
-| `/nc/aimUv` | u, v (floats; u 0..1 across all three screens as one strip, v 0..1 up a screen) | 30 Hz while `active` (with each `/nc/pose`). See [aimTile, aimUv](#aimtile-aimuv) |
-| `/nc/pose` | yaw, pitch, roll (degrees) | 30 Hz while `active`. + = right / up / right ear down. yaw is -180 to 180, 0 = middle screen |
+| `/nc/aimTile` | tile (int: `0` left, `1` front = middle screen, `2` right, `-1` off the screens) | 30 Hz whenever connected, in every state (calibrated for this visitor only while `/nc/state` is `active`: gate on it) (with each `/nc/pose`, just before `/nc/aimUv`). See [aimTile, aimUv](#aimtile-aimuv) |
+| `/nc/aimUv` | u, v (floats; u 0..1 across all three screens as one strip, v 0..1 up a screen) | 30 Hz whenever connected, in every state (calibrated for this visitor only while `/nc/state` is `active`: gate on it) (with each `/nc/pose`). See [aimTile, aimUv](#aimtile-aimuv) |
+| `/nc/pose` | yaw, pitch, roll (degrees) | 30 Hz whenever connected, in every state (calibrated for this visitor only while `/nc/state` is `active`: gate on it). Before the first calibration pitch and roll are 0 and yaw counts from connection. + = right / up / right ear down. yaw is -180 to 180, 0 = middle screen |
 | `/nc/state` | `disconnected` `idle` `in_hands` `calibrating` `active` | on change, and every second (`resetting` was removed in 0.16.0) |
 | `/nc/state/target` | surface (string, `"-1"` = none) | on change, and every second. The target aimed at, with hysteresis. Since 0.16.0 no age argument, and no `/nc/state/selected`: the engine does not select |
 | `/nc/progress/calibration` | 0.0 to 1.0 | 30 Hz, always (0 unless `calibrating`): calibrating → active |

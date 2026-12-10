@@ -141,8 +141,10 @@ def test_yaw_is_wrapped():
 def test_engine_sends_aim_with_the_pose_while_tracking():
     rig = Rig(seed=4)
     rig.run(0.5)
-    assert rig.out.last("/aimUv") is None  # nothing before calibration
-    assert rig.out.last("/aimTile") is None
+    assert rig.state != State.ACTIVE
+    _yaw, pitch, roll = rig.out.last("/pose")  # streams before calibration: yaw from wherever it connected
+    assert (pitch, roll) == (0.0, 0.0)  # no "up" before calibration
+    assert rig.out.last("/aimTile") is not None and rig.out.last("/aimUv") is not None
     rig.start_session()
     rig.head.look(yaw=-60, pitch=-20)
     rig.run(1.5)
@@ -159,15 +161,25 @@ def test_engine_sends_aim_with_the_pose_while_tracking():
     assert all(addrs[i + 1].endswith("/aimUv") for i, a in enumerate(addrs) if a.endswith("/aimTile"))
 
 
-def test_engine_aim_stops_with_tracking():
+def test_engine_pose_and_aim_carry_on_after_tracking():
     rig = Rig(seed=5)
     rig.start_session()
     rig.run(0.5)
     rig.engine.command("idle", (), rig.t)
     assert rig.state == State.IDLE
-    n = len([1 for _, a, _ in rig.out.messages if a.endswith(("/aimUv", "/aimTile"))])
+    n = len([1 for _, a, _ in rig.out.messages if a.endswith(("/pose", "/aimUv", "/aimTile"))])
     rig.run(1.0)
-    assert len([1 for _, a, _ in rig.out.messages if a.endswith(("/aimUv", "/aimTile"))]) == n
+    assert len([1 for _, a, _ in rig.out.messages if a.endswith(("/pose", "/aimUv", "/aimTile"))]) > n
+
+
+def test_engine_pose_stops_when_disconnected():
+    rig = Rig(seed=6)
+    rig.start_session()
+    rig.engine.on_connection(False, rig.t)
+    assert rig.state == State.DISCONNECTED
+    n = sum(a.endswith("/pose") for _, a, _ in rig.out.messages)
+    rig.engine.tick(rig.t + 1.0)
+    assert sum(a.endswith("/pose") for _, a, _ in rig.out.messages) == n
 
 
 def test_aim_room_is_the_configured_room():

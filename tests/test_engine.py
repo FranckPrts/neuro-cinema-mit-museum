@@ -795,10 +795,11 @@ def test_handover_from_active_ends_the_session():
     assert rig.out.last("/state") == ("in_hands",)
     assert rig.out.last("/state/target") == ("-1",)
     n_pose = sum(a.endswith("/pose") for _, a, _ in rig.out.messages)
-    rig.head.shake(rig.t)  # visitors handling it: no tracking in in_hands
+    rig.head.shake(rig.t)  # visitors handling it: no target in in_hands, but the pose still streams
     rig.run(2.0)
     assert rig.state == State.IN_HANDS
-    assert sum(a.endswith("/pose") for _, a, _ in rig.out.messages) == n_pose  # not tracking
+    assert rig.out.last("/state/target") == ("-1",)
+    assert sum(a.endswith("/pose") for _, a, _ in rig.out.messages) > n_pose  # streams in every state
     rig.calibrate()
     assert rig.state == State.ACTIVE
 

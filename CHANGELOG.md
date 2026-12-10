@@ -6,6 +6,19 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.19.0] - 2026-12-09
+### Changed
+- Head pose and aim stream whenever the headset is connected, in every state
+  (idle, in_hands, calibrating, active), instead of only while active. Only
+  `active` is calibrated for the current visitor.
+### OSC / config
+- `/nc/pose`, `/nc/aimTile`, `/nc/aimUv`: 30 Hz whenever connected (was: while
+  `active`); nothing while disconnected. Outside `active` the values are not
+  calibrated for the visitor: before the first calibration pitch and roll are
+  0 and yaw counts from the connection; after a session ends they use the last
+  visitor's calibration. Receivers that need a calibrated pose gate on
+  `/nc/state` = `active`.
+
 ## [0.18.0] - 2026-12-09
 ### Changed
 - EEG head average: with no electrode at ok or good, it is now the mean of
