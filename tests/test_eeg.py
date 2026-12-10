@@ -182,14 +182,53 @@ def test_aux_is_an_extra_row_when_on():
     assert f.state().verdict.__len__() == 4  # quality and bands: the four electrodes only
 
 
-def test_a_lost_chunk_restarts_the_spectrum():
+def test_a_long_loss_restarts_the_spectrum():
     f = Feeder(processor()).feed(OFFSET_UV + noise(5.0, 4 * 256))
     assert f.state().relative is not None
-    f.feed(OFFSET_UV + noise(5.0, 120), lost=3)
+    f.feed(OFFSET_UV + noise(5.0, 120), lost=4)  # one more than max_fill_chunks
     st = f.state()
     assert st.relative is None and st.why == "lost_chunk"
+    assert f.proc.filled_chunks == 0
     f.feed(OFFSET_UV + noise(5.0, 2 * 256))
     assert f.state().relative is not None
+
+
+def test_short_losses_are_bridged_and_the_bands_keep_flowing():
+    # 10% of chunks lost one at a time, as on a weak link: before, the spectrum
+    # never filled; now every update has bands, still peaking at 10 Hz.
+    f = Feeder(processor()).feed(OFFSET_UV + sine(10.0, 20.0, 4 * 256) + noise(1.0, 4 * 256))
+    n = 0
+    for i in range(60):
+        x = OFFSET_UV + sine(10.0, 20.0, 120, start=f.i) + noise(1.0, 120, seed=i + 1)
+        f.feed(x, lost=1 if i % 2 else 0)  # one chunk lost every 20
+        st = f.state()
+        assert st.relative is not None and st.why is None
+        assert np.argmax(st.relative[0]) == band("alpha")
+        n += i % 2
+    assert f.proc.filled_chunks == n
+
+
+def test_bridging_can_be_switched_off():
+    f = Feeder(processor(max_fill_chunks=0)).feed(OFFSET_UV + noise(5.0, 4 * 256))
+    f.feed(OFFSET_UV + noise(5.0, 120), lost=1)
+    assert f.state().why == "lost_chunk"
+
+
+def test_a_bridge_is_a_straight_line_between_the_two_sides():
+    p = processor()
+    f = Feeder(p).feed(np.full((4, 24), 100.0))
+    f.feed(np.full((4, 12), 200.0), lost=1)  # 12 missing samples between 100 and 200
+    x = np.roll(p._buf, -p._pos, axis=1)[:, p.span_n - p._filled:]
+    assert x.shape[1] == 48
+    np.testing.assert_allclose(x[0, 24:36], 100.0 + 100.0 * np.arange(1, 13) / 13)
+    assert (x[:, 36:] == 200.0).all()
+
+
+def test_max_fill_chunks_is_checked():
+    cfg = Config()
+    cfg.eeg.max_fill_chunks = 11
+    with pytest.raises(ConfigError, match="max_fill_chunks"):
+        cfg.validate()
 
 
 def test_unknown_when_eeg_stops_arriving():

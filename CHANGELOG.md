@@ -6,6 +6,23 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.20.0] - 2026-12-10
+### Changed
+- EEG: up to 3 chunks lost in a row on the Bluetooth link (about 140 ms) are
+  bridged with a straight line in the spectrum buffer, instead of restarting
+  the spectrum. On a link losing ~10% of chunks the /eeg spectrum flashed and
+  the band powers sat at 0 almost all the time; now they keep flowing. Longer
+  losses, or over 1 s without EEG, still restart it (2 s of unknown). The
+  bridge only feeds the spectrum and bands: the signal, quality verdicts and
+  blinks see real samples only. Bridged chunks carry no 13-44 Hz power, so
+  beta and gamma read slightly low on a lossy link.
+### OSC / config
+- New `eeg.max_fill_chunks` (default 3, 0 = never bridge, 0..10), also in
+  `config/installation.toml`.
+- `/nc/eeg/bands`, `/nc/eeg/bands/<electrode>` (and `/db`), `/nc/eeg/delta`
+  ... `/nc/eeg/gamma`: all 0 (unknown) far less often on a lossy link. No
+  address, argument or rate changes.
+
 ## [0.19.1] - 2026-12-10
 ### Changed
 - `interaction.idle_floor_factor` 2.0 -> 1.8, the default and in

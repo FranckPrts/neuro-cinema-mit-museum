@@ -63,7 +63,7 @@ VERDICT_WORDS = {UNKNOWN: "waiting", OFF: "off", BAD: "bad", OK: "ok", GOOD: "go
 PSD_MAX_HZ = 64.0  # spectrum kept up to here (mains at 60 Hz stays visible)
 # No EEG this long: everything is unknown.
 STALE_S = 1.0
-# More than this between two chunks' arrival: treated as lost chunks. Bluetooth
+# More than this between two chunks' arrival: treated as a long loss. Bluetooth
 # delivers in bursts with pauses of a few hundred ms, so this is well above that.
 MAX_ARRIVAL_GAP_S = 1.0
 # Band total below this (uV^2) is a flat line: no relative powers (NaN, -1 on OSC),
@@ -461,6 +461,7 @@ class EegProcessor:
         self._filled = 0
         self._last_t: float | None = None
         self._after_loss = False
+        self.filled_chunks = 0  # lost chunks bridged in the spectrum since the last reset
         self._decimate_phase = 0
         self._blinks: list[Blink] = []
         self.last_filtered: Signal | None = None  # band-passed, full rate: the /eeg page
@@ -487,12 +488,19 @@ class EegProcessor:
         data = np.asarray(c.data, dtype=float)
         k = data.shape[1]
         t = c.t - (k - 1 - np.arange(k)) / self.rate_hz
-        if self._last_t is not None and (c.lost_before > 0 or c.t - self._last_t > MAX_ARRIVAL_GAP_S):
-            # A hole on every electrode: never splice the two sides into one spectrum.
-            self._filled = 0
-            self._after_loss = True
-            if self.blink is not None:
-                self.blink.reset()
+        if self._last_t is not None:
+            gap = c.t - self._last_t > MAX_ARRIVAL_GAP_S
+            if not gap and 0 < c.lost_before <= self.cfg.max_fill_chunks and self._filled > 0:
+                # A short hole: bridge it in the spectrum buffer with a straight
+                # line, so the spectrum and bands carry on through a lossy link.
+                self._fill(c.lost_before * k, data[:len(CHANNELS), 0])
+                self.filled_chunks += c.lost_before
+            elif gap or c.lost_before > 0:
+                # A long hole on every electrode: never splice the two sides into one spectrum.
+                self._filled = 0
+                self._after_loss = True
+                if self.blink is not None:
+                    self.blink.reset()
         self._last_t = c.t
         if self.aux:
             aux = c.aux if c.aux is not None else np.zeros(k)
@@ -509,6 +517,17 @@ class EegProcessor:
             self._blinks += self.blink.add(t, data[[AF7, AF8]], (q.verdict[AF7], q.verdict[AF8]),
                                            (q.pooled[AF7], q.pooled[AF8]))
         return t, data, filtered
+
+    def _fill(self, n: int, nxt: np.ndarray) -> None:
+        """`n` samples per electrode in the spectrum buffer, on a straight line
+        from the last stored sample to `nxt` (the next chunk's first sample).
+        Only the spectrum sees them: the signal, quality and blinks don't."""
+        prev = self._buf[:, (self._pos - 1) % self.span_n]
+        frac = np.arange(1, n + 1) / (n + 1)
+        idx = (self._pos + np.arange(n)) % self.span_n
+        self._buf[:, idx] = prev[:, None] + (nxt - prev)[:, None] * frac[None, :]
+        self._pos = (self._pos + n) % self.span_n
+        self._filled = min(self.span_n, self._filled + n)
 
     def _decimate(self, t: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         d = self.cfg.raw_decimate

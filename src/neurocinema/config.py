@@ -185,6 +185,10 @@ class EegConfig:
     psd_window_s: float = 2.0  # Welch segment (0.5 Hz bins at 2 s)...
     psd_span_s: float = 4.0  # ...over this much signal...
     update_hz: float = 4.0  # ...redone and sent (quality, bands) this often
+    # Up to this many EEG chunks (12 samples, 47 ms each) lost in a row are bridged
+    # in the spectrum with a straight line, so spectrum and bands keep flowing on a
+    # lossy link; more (or over 1 s without EEG) restarts the spectrum. 0 = never bridge.
+    max_fill_chunks: int = 3
     plot_window_s: float = 3.0  # /eeg page sweep length
     line_hz: float = 60.0  # mains frequency, marked on the /eeg spectrum
     motion_dps: float = 15.0  # head turning faster than this: `moving` = 1 on /nc/eeg/status
@@ -486,6 +490,8 @@ class Config:
             raise ConfigError("eeg: expected 0.5 <= psd_window_s <= psd_span_s")
         if not 0 < eeg.update_hz <= 20:
             raise ConfigError("eeg.update_hz must be between 0 and 20")
+        if not 0 <= eeg.max_fill_chunks <= 10:
+            raise ConfigError("eeg.max_fill_chunks must be between 0 and 10")
         if eeg.plot_window_s <= 0 or eeg.plot_window_s > 30:
             raise ConfigError("eeg.plot_window_s must be between 0 and 30")
         if eeg.line_hz not in (50.0, 60.0):
