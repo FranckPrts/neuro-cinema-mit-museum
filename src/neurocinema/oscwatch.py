@@ -38,8 +38,8 @@ STALE_S = 2.0  # the page shows a row as live up to this age
 STAND = "on its stand (/worn 0) noise: gate on /worn"
 MUTED = "osc.mute_when_not_worn: {} once, then nothing, while /worn is 0 or -1"
 SIGNAL_NOTE = f"{STAND}; /worn -1: 0.0 once, then nothing; " + MUTED.format("0.0")
-BANDS_NOTE = ("-1 = unknown; on its stand they look like real data (sum to 1): gate on /worn and "
-              "/eeg/quality; " + MUTED.format("-1"))
+BANDS_NOTE = ("all 0 = unknown; on its stand they look like real data (sum to 1): gate on /worn and "
+              "/eeg/quality; " + MUTED.format("0"))
 
 # (address after the prefix, argument names, what it is). Argument names label
 # the values on the page; extra values are shown unlabelled.
@@ -55,7 +55,8 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
         ("/worn", ["worn", "reason"],
          "on change + every second: -1 no data, 0 on its stand, 1 on a head, 2 in hands"),
         ("/heart", ["bpm", "quality", "age_s", "moving"],
-         "2 Hz, muse_direct + heart_rate; bpm -1 = unknown (also with no data); " + MUTED.format("bpm -1")),
+         "2 Hz, muse_direct + heart_rate; age_s -1 = unknown: bpm is then the placeholder (heart_rate.unknown_bpm, 60) (also with no data); "
+         + MUTED.format("bpm 60, age_s -1")),
         *((f"/eeg/{el}", ["uV"], "64 Hz (eeg.raw_decimate), muse_direct + eeg; " + SIGNAL_NOTE)
           for el in EEG_ELECTRODES),
         ("/eeg/aux", ["uV"], "64 Hz, eeg.aux = true only; " + SIGNAL_NOTE),
@@ -65,9 +66,9 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
         *((f"/eeg/bands/{el}/db", list(EEG_BANDS), "4 Hz, absolute dB; " + BANDS_NOTE)
           for el in EEG_ELECTRODES),
         ("/eeg/bands", list(EEG_BANDS),
-         "4 Hz, relative, mean of ok/good electrodes; -1 = unknown or no ok/good electrode; " + MUTED.format("-1")),
-        *((f"/eeg/{band}", ["relative"], "4 Hz, head average; -1 = unknown or no ok/good electrode; "
-           + MUTED.format("-1"))
+         "4 Hz, relative, mean of ok/good electrodes (all when none is); all 0 = unknown (no data, filling); " + MUTED.format("0")),
+        *((f"/eeg/{band}", ["relative"], "4 Hz, head average; all five 0 = unknown (no data, filling); "
+           + MUTED.format("0"))
           for band in EEG_BANDS),
         ("/eeg/blink", ["amplitude_uv"], "each detected blink, eeg.blink.enabled; only meaningful while /worn is 1 "
          "(handling can fake one); none while muted (osc.mute_when_not_worn)"),
@@ -171,7 +172,7 @@ def health(suffix: str, args: tuple) -> dict | None:
             unknown(1, "battery")
             unknown(2, "time left")
     elif suffix == "/heart":
-        unknown(0, "heart rate")
+        unknown(2, "heart rate")  # age_s -1: the bpm is the placeholder (heart_rate.unknown_bpm)
         if _num(at(3)) == 1:
             issues.append((WARN, "head moving, paused", 3))
     elif suffix == "/eeg/quality":
@@ -191,7 +192,7 @@ def health(suffix: str, args: tuple) -> dict | None:
         if _num(at(4)) == 1:
             issues.append((WARN, "head moving", 4))
     elif suffix.startswith("/eeg/bands") or suffix.removeprefix("/eeg/") in EEG_BANDS:
-        if a and all(_num(v) == -1 for v in a):
+        if a and all(_num(v) == 0 for v in a):  # unknown bands are all 0 (a known row sums to 1)
             issues.append((WARN, "EEG " + suffix.removeprefix("/eeg/") + " unknown", 0))
     elif suffix == "/state":
         if at(0) == "disconnected":

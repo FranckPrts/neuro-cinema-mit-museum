@@ -6,12 +6,32 @@ from neurocinema.monitor import Monitor
 def test_eeg_bands_fold_into_the_live_line(capsys):
     mon = Monitor("/nc", raw=False)
     mon.tty = True
-    for band, v in (("delta", 0.42), ("theta", 0.18), ("alpha", 0.25), ("beta", 0.11), ("gamma", -1.0)):
+    for band, v in (("delta", 0.42), ("theta", 0.18), ("alpha", 0.25), ("beta", 0.11)):  # gamma not yet
         mon.handle(f"/nc/eeg/{band}", v)
     mon._draw(force=True)
     out = capsys.readouterr().out
     assert "\n" not in out  # never printed as lines
     assert "eeg d 0.42 t 0.18 a 0.25 b 0.11 g --" in out.split("\r")[-1]
+
+
+def test_placeholder_heart_rate_shows_as_unknown(capsys):
+    mon = Monitor("/nc", raw=False)
+    mon.tty = True
+    mon.handle("/nc/heart", 60.0, 0.0, -1.0, 0)  # age_s -1: the placeholder, not a measured 60
+    mon._draw(force=True)
+    assert "heart --" in capsys.readouterr().out.split("\r")[-1]
+    mon.handle("/nc/heart", 60.0, 0.9, 1.5, 0)  # a measured 60
+    mon._draw(force=True)
+    assert "heart 60 bpm" in capsys.readouterr().out.split("\r")[-1]
+
+
+def test_eeg_bands_all_zero_show_as_unknown(capsys):
+    mon = Monitor("/nc", raw=False)
+    mon.tty = True
+    for band in ("delta", "theta", "alpha", "beta", "gamma"):
+        mon.handle(f"/nc/eeg/{band}", 0.0)  # the engine's "nothing computed"
+    mon._draw(force=True)
+    assert "eeg d -- t -- a -- b -- g --" in capsys.readouterr().out.split("\r")[-1]
 
 
 def test_eeg_signal_is_counted_not_printed(capsys):

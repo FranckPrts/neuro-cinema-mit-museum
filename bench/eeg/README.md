@@ -128,10 +128,10 @@ once with that headset on its stand, then analyse again. Per phase, and then per
 - `/worn`: share of time at each value, and why;
 - raw signal sent (`/nc/eeg/tp9` …): min, 1st and 99th percentile, max, RMS in µV;
 - quality (`/nc/eeg/quality`): good / ok / bad / off / waiting per electrode;
-- bands per electrode (`/nc/eeg/bands/<electrode>`): how often -1, the median
+- bands per electrode (`/nc/eeg/bands/<electrode>`): how often unknown (all 0), the median
   of each band otherwise, and their sum (1 means real-looking shares, even
   from a floating electrode);
-- head average (`/nc/eeg/bands`): how often -1 (no ok or good electrode);
+- head average (`/nc/eeg/bands`): how often unknown (all 0: no data, filling or all flat; with no ok or good electrode it falls back to all of them);
 - blinks per minute (`/nc/eeg/blink`): any off a head are false;
 - `/nc/heart`: how often -1, and the bpm sent otherwise. Off a head it
   separates bpm **measured** there (false) from a head's last bpm still

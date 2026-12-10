@@ -255,8 +255,9 @@ def test_streams_on_the_stand_and_on_a_head(stand_check):
     assert on.worn.get("head", 0) > 0.9
     # On the stand: floating electrodes still give per-electrode bands that sum to 1...
     assert stand.bands_unknown["AF8"] < 0.2 and stand.bands_sum["AF8"] == pytest.approx(1.0, abs=0.01)
-    # ...but no electrode reads ok or good, so the head average is -1.
-    assert stand.head_unknown > 0.9
+    # ...and no electrode reads ok or good: the head average falls back to all
+    # of them, so it streams (noise) instead of -1. Gate on /worn.
+    assert stand.head_unknown < 0.2 and sum(stand.head_med.values()) == pytest.approx(1.0, abs=0.05)
     assert stand.raw["AF8"]["rms"] > 3 * on.raw["AF8"]["rms"]  # floating: wide noise
     assert stand.quality["AF8"].get("good", 0) == 0.0
     # Heart: unknown off the head, 72 bpm on it.

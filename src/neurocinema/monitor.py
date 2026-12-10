@@ -31,7 +31,8 @@ SNAPSHOT = ("state", "phase", "auto_calibrate", "worn", "state/target", "setup",
 # /worn values.
 WORN_WORDS = {-1: "no data", 0: "not worn", 1: "on a head", 2: "in hands"}
 # /worn 0 or -1: EEG and heart rate still stream by default (stand noise, or
-# 0.0 / -1 with no data); with osc.mute_when_not_worn they send 0.0 / -1 once
+# unknown with no data: signal 0.0, bands 0, heart 60 with age_s -1); with
+# osc.mute_when_not_worn they send those once
 # and stop. Either way they are not from a head: receivers gate on /worn.
 NOT_WORN_NOTE = "EEG and heart rate not from a head (gate on /worn)"
 # /aimTile tile -> name.
@@ -118,7 +119,7 @@ class Monitor:
         parts = []
         worn = self.live.get("worn")
         unworn = bool(worn) and float(worn[0]) in (-1, 0)
-        if unworn:  # EEG and heart rate below are stand noise, unknown (-1) or muted: say so
+        if unworn:  # EEG and heart rate below are stand noise, unknown (bands 0, heart age_s -1) or muted: say so
             parts.append(f"NOT WORN ({' '.join(map(str, worn[1:]))}): {NOT_WORN_NOTE}")
         if "pose" in self.live:
             y, p, r = self.live["pose"]
@@ -139,11 +140,13 @@ class Monitor:
             label, battery = self.live["headset"][:2]
             parts.append(f"headset {label} " + ("--" if float(battery) < 0 else f"{float(battery):.0f} %"))
         if "heart" in self.live:
-            bpm = float(self.live["heart"][0])
-            parts.append("heart " + ("--" if bpm < 0 else f"{bpm:.0f} bpm"))
+            heart = self.live["heart"]
+            bpm, age = float(heart[0]), float(heart[2]) if len(heart) > 2 else -1.0
+            parts.append("heart " + ("--" if bpm < 0 or age < 0 else f"{bpm:.0f} bpm"))  # age_s -1: placeholder
         if any(f"eeg/{b}" in self.live for b in EEG_BANDS):
-            vals = [float(self.live.get(f"eeg/{b}", (-1.0,))[0]) for b in EEG_BANDS]
-            parts.append("eeg " + " ".join(f"{b[0]} {'--' if v < 0 else f'{v:.2f}'}"
+            vals = [float(self.live[f"eeg/{b}"][0]) if f"eeg/{b}" in self.live else None for b in EEG_BANDS]
+            unknown = not any(vals)  # all 0 (or not received): nothing computed
+            parts.append("eeg " + " ".join(f"{b[0]} {'--' if unknown or v is None else f'{v:.2f}'}"
                                            for b, v in zip(EEG_BANDS, vals)))
         if "eeg/quality" in self.live:
             parts.append("quality " + " ".join(QUALITY.get(int(v), "?") for v in self.live["eeg/quality"]))

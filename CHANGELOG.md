@@ -6,6 +6,34 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.18.0] - 2026-12-09
+### Changed
+- EEG head average: with no electrode at ok or good, it is now the mean of
+  every electrode that is on (bad and off included), instead of unknown. In
+  log 99 (headset D, 2026-12-09) EEG arrived cleanly the whole session (21.3
+  chunks/s, 0 lost), yet the head average was -1 nearly all the time, because
+  the headset was handled, not worn: only one moment of 2+ good electrodes in
+  90 min. Off a head the head average is now noise that sums to 1: gate on
+  `/nc/worn`.
+- A band total under 1e-12 uV^2 (a perfectly flat electrode, simulation only)
+  gives no relative powers instead of ratios of rounding noise.
+- Unknown values no longer use -1 on the band addresses or `/nc/heart`
+  (collaborators' receivers took -1 as a value). `/osc` page warnings,
+  `nc-monitor` and the bench stream report follow the new markers.
+### OSC / config
+- `/nc/eeg/bands`, `/nc/eeg/delta` ... `/nc/eeg/gamma`,
+  `/nc/eeg/bands/<electrode>` (and `/db`): unknown is now **all five 0**,
+  never -1 (no data, the first 2 s after a connect, every electrode flat, and
+  the one-off message with `osc.mute_when_not_worn`). A known relative row sums
+  to 1, so five zeros only mean unknown. The head average no longer goes
+  unknown for bad contact.
+- `/nc/heart`: bpm is never -1. While unknown it sends a placeholder,
+  `heart_rate.unknown_bpm` (new key, default 60), with quality 0 and
+  **`age_s` -1**. `age_s` -1 is the flag: a measured 60 has `age_s` 0 or more.
+  The not-worn / no-data message is now `60 0 -1 0` (was `-1 0 -1 0`).
+- New config key `heart_rate.unknown_bpm = 60.0` in `config/installation.toml`
+  (must be 0 or more).
+
 ## [0.17.4] - 2026-12-08
 ### Added
 - Page shortcuts everywhere: the top bar of the status (`/`), `/osc`, `/eeg`

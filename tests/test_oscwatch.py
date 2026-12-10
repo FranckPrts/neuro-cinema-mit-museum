@@ -81,9 +81,10 @@ def test_health_flags_values_not_freshness():
     assert h["level"] == BAD and h["args"] == [3]
     assert health("/headset", ("A", 80.0, 120.0, "active", "ok")) is None
     assert health("/headset", ("A", 15.0, 20.0, "active", "swap_soon"))["level"] == WARN
-    assert health("/heart", (-1.0, 0.0, -1.0, 0)) == {"level": WARN, "why": "heart rate unknown", "args": [0]}
+    assert health("/heart", (60.0, 0.0, -1.0, 0)) == {"level": WARN, "why": "heart rate unknown", "args": [2]}
+    assert health("/heart", (60.0, 0.9, 2.0, 0)) is None  # a real 60 bpm: age_s >= 0
     assert health("/heart", (72.0, 0.9, 1.0, 0)) is None
-    assert health("/eeg/alpha", (-1.0,)) == {"level": WARN, "why": "EEG alpha unknown", "args": [0]}
+    assert health("/eeg/alpha", (0.0,)) == {"level": WARN, "why": "EEG alpha unknown", "args": [0]}
     assert health("/eeg/gamma", (0.04,)) is None
     assert health("/state", ("disconnected",))["level"] == BAD
     assert health("/cam/event", ("camera_lost",))["level"] == BAD
@@ -123,7 +124,8 @@ def test_eeg_addresses_are_listed_and_their_health_read():
                                                     "args": [2]}
     assert health("/eeg/status", (0, 0.0, -1, 0, 0, ""))["level"] == BAD
     assert health("/eeg/status", (1, 256.0, 20, 3, 0, "A"))["why"] == "3 of 4 electrodes ok"
-    assert health("/eeg/bands/tp9", (-1.0,) * 5)["level"] == WARN
+    assert health("/eeg/bands/tp9", (0.0,) * 5)["level"] == WARN
+    assert health("/eeg/bands/tp9/db", (-3.2, -5.0, -8.1, -9.4, -12.0)) is None  # negative dB is real power
     assert health("/eeg/tp9", (12.5,)) is None
 
 
@@ -139,8 +141,8 @@ def test_rate_of_a_256_hz_address_is_right():
 def test_streams_quiet_while_not_worn_show_as_paused_without_warnings():
     t = [0.0]
     w = OscWatch(clock=lambda: t[0], mute_when_not_worn=True)
-    w.record(OUT, "/nc/eeg/alpha", (-1.0,))
-    w.record(OUT, "/nc/heart", (-1.0, 0.0, -1.0, 0))
+    w.record(OUT, "/nc/eeg/alpha", (0.0,))
+    w.record(OUT, "/nc/heart", (60.0, 0.0, -1.0, 0))
     w.record(OUT, "/nc/status", (0, -1, 0.0, -1.0))
     w.record(OUT, "/nc/worn", (0, "on its stand"))
     t[0] = 5.0
@@ -157,7 +159,7 @@ def test_without_muting_only_the_signal_is_quiet_on_purpose_and_only_with_no_dat
     t = [0.0]
     w = OscWatch(clock=lambda: t[0])
     w.record(OUT, "/nc/eeg/tp9", (0.0,))
-    w.record(OUT, "/nc/heart", (-1.0, 0.0, -1.0, 0))
+    w.record(OUT, "/nc/heart", (60.0, 0.0, -1.0, 0))
     w.record(OUT, "/nc/worn", (0, "on its stand"))
     t[0] = 5.0
     rows = {r["address"]: r for r in w.snapshot()[OUT]["rows"]}

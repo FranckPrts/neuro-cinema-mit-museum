@@ -38,6 +38,7 @@ def test_later_files_override(tmp_path):
     "[imu]\nbackend = 'kalman'\n",
     "[imu]\nvqf_bias_from = 'magic'\n",
     "[targets]\nareas = 'grid'\n",
+    "[heart_rate]\nunknown_bpm = -1\n",          # the placeholder replaces -1
 ])
 def test_bad_config_is_rejected(tmp_path, text):
     p = tmp_path / "bad.toml"

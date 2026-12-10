@@ -34,6 +34,7 @@ max_bpm = 180.0
 min_quality = 0.7             # pulse autocorrelation at the beat period (0..1) needed to trust an estimate
 motion_dps = 15.0             # head moving above this: pause estimates for one window
 hold_s = 15.0                 # keep the last good estimate this long, then report unknown
+unknown_bpm = 60.0            # bpm sent while unknown (never -1); age_s -1 marks it as a placeholder
 
 [eeg]
 # Only used with source.kind = "muse_direct". Muse 2 EEG on /nc/eeg/* while a headset is in use,
@@ -204,7 +205,7 @@ pose_rate_hz = 30.0
 status_rate_hz = 2.0
 snapshot_rate_hz = 1.0
 mute_when_not_worn = false    # false: EEG + /heart always stream, gate on /worn (stand = noise); /worn -1: signal 0.0 once
-                              # true: /worn 0 or -1: raw EEG 0.0 once, bands and /heart -1 once, then silent (blinks too)
+                              # true: /worn 0 or -1: raw EEG 0.0 once, bands 0 and /heart -1 once, then silent (blinks too)
 
 [camera]
 # The camera bench sends /nc/cam/* here (camera_bench.py --osc 127.0.0.1:7004);

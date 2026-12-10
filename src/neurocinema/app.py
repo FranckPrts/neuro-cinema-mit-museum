@@ -75,11 +75,17 @@ def worn_verdict(state: State, connected: bool, pulse: bool | None, eeg_good: in
     return WORN_ON, "calibrating" if state == State.CALIBRATING else "tracking"
 
 
+# What the band addresses send when nothing can be computed (no data, window
+# filling, flat line): 0, not -1, which receivers would take as a real value.
+# A known relative row sums to 1, so all zeros is unmistakable.
+BAND_UNKNOWN = 0.0
+
+
 def _values(row, n: int, digits: int) -> list[float]:
-    """n floats for OSC, -1 for unknown (None or not finite)."""
+    """n floats for the band addresses, BAND_UNKNOWN for unknown (None or not finite)."""
     if row is None:
-        return [-1.0] * n
-    return [round(float(v), digits) if math.isfinite(v) else -1.0 for v in row]
+        return [BAND_UNKNOWN] * n
+    return [round(float(v), digits) if math.isfinite(v) else BAND_UNKNOWN for v in row]
 
 
 class PageLink:
@@ -282,8 +288,9 @@ class App:
 
     def _send_unworn(self) -> None:
         """Once, as EEG and /heart go quiet: TouchDesigner's CHOPs keep the last
-        value they got, so leave them on 0.0 (signal) and -1 (unknown) rather
-        than on whatever came last. /worn says what the flat line means."""
+        value they got, so leave them on 0.0 (signal and bands) and the
+        placeholder bpm with age_s -1 (heart rate unknown) rather than on
+        whatever came last. /worn says what the flat line means."""
         p = self.p
         if self.eeg is not None:
             n_bands = len(self.eeg.band_names)
@@ -298,15 +305,15 @@ class App:
                     self.out.send(f"{p}/eeg/bands/{name}/db", *_values(None, n_bands, 2))
             self.out.send(f"{p}/eeg/bands", *_values(None, n_bands, 4))
             for band in self.eeg.band_names:
-                self.out.send(f"{p}/eeg/{band}", -1.0)
+                self.out.send(f"{p}/eeg/{band}", BAND_UNKNOWN)
         if self.heart is not None:
-            self.out.send(f"{p}/heart", -1.0, 0.0, -1.0, 0)
+            self.out.send(f"{p}/heart", self.cfg.heart_rate.unknown_bpm, 0.0, -1.0, 0)
 
     def _send_disconnected(self) -> None:
         """Once, as /worn goes to -1 with nothing muted: no samples arrive
         while disconnected, so leave the signal on 0.0 rather than frozen on
-        the last real value. The bands and /heart carry on by themselves, as
-        -1 (their windows are cleared when the headset goes)."""
+        the last real value. The bands (0) and /heart (placeholder bpm, age_s -1) carry on by
+        themselves (their windows are cleared when the headset goes)."""
         if self.eeg is not None and self.cfg.eeg.send_raw:
             disabled = self.eeg.disabled
             for r, address in enumerate(self._eeg_addresses):
@@ -388,7 +395,7 @@ class App:
         self.eeg_feed.publish(self._eeg_page_state(now, r))
 
     def _send_eeg(self, r: EegState) -> None:
-        """Quality and bands; -1 for whatever is unknown (no headset, filling).
+        """Quality and bands; unknown: -1 in quality, 0 in the bands (no headset, filling).
         Quality goes out even while muted: staff need contact while putting it on."""
         p = self.p
         n_bands = len(self.eeg.band_names)
@@ -500,13 +507,12 @@ class App:
             )
             if self._heart_reading is not None and not self._muted:
                 h = self._heart_reading
-                self.out.send(
-                    f"{self.p}/heart",
-                    -1.0 if h.bpm is None else round(h.bpm, 1),
-                    round(h.quality, 2),
-                    -1.0 if h.age_s is None else round(h.age_s, 1),
-                    int(h.moving),
-                )
+                if h.bpm is None:  # unknown: a placeholder bpm, never -1; age_s -1 marks it
+                    bpm, quality, age = self.cfg.heart_rate.unknown_bpm, 0.0, -1.0
+                else:
+                    bpm, quality = round(h.bpm, 1), round(h.quality, 2)
+                    age = -1.0 if h.age_s is None else round(h.age_s, 1)
+                self.out.send(f"{self.p}/heart", bpm, quality, age, int(h.moving))
             if self.eeg is not None:
                 self.out.send(f"{self.p}/eeg/status", *self._eeg_status(now))
             snapshot = getattr(self.source, "snapshot", None)

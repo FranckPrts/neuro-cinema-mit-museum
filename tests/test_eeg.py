@@ -217,6 +217,33 @@ def test_head_average_uses_ok_and_good_electrodes_only():
     assert st.good_count == 3
 
 
+def test_head_average_falls_back_to_every_electrode_when_none_is_ok_or_good():
+    n = 6 * 256
+    x = OFFSET_UV + noise(40.0, n)  # all four noisy: bad
+    x[0] = OFFSET_UV  # TP9 flat: off, no power, left out
+    st = Feeder(processor()).feed(x).state()
+    assert st.verdict[0] == OFF and all(v == BAD for v in st.verdict[1:])
+    assert st.good_count == 0
+    assert st.head is not None  # streams instead of -1
+    assert st.head == pytest.approx(tuple(st.relative[1:].mean(axis=0)))
+    assert sum(st.head) == pytest.approx(1.0)
+
+
+def test_head_average_fallback_leaves_out_switched_off_electrodes():
+    n = 6 * 256
+    proc = processor()
+    proc.set_disabled((False, False, False, True))
+    st = Feeder(proc).feed(OFFSET_UV + noise(40.0, n)).state()
+    assert st.good_count == 0
+    assert st.head == pytest.approx(tuple(st.relative[:3].mean(axis=0)))
+
+
+def test_head_average_unknown_when_every_electrode_is_flat():
+    st = Feeder(processor()).feed(np.full((4, 6 * 256), OFFSET_UV)).state()
+    assert all(v == OFF for v in st.verdict)
+    assert st.head is None
+
+
 def test_a_switched_off_electrode_leaves_the_head_average_and_the_good_count():
     n = 6 * 256
     proc = processor()
@@ -659,7 +686,7 @@ def test_no_signal_without_a_headset_and_unknowns_instead():
     # No data: each signal address gets one 0.0 (nothing to send after it), muted or not.
     assert all(eeg_messages(out, f"/{n}") == [(0.0,)] for n in OSC_NAMES)
     assert eeg_messages(out, "/quality")[-1] == (UNKNOWN,) * 4
-    assert eeg_messages(out, "/bands")[-1] == (-1.0,) * 5
+    assert eeg_messages(out, "/bands")[-1] == (0.0,) * 5  # unknown bands: 0, never -1
     assert eeg_messages(out, "/status")[-1][0] == 0
 
 
@@ -670,7 +697,10 @@ def test_headset_off_the_head_reads_off():
         driver.head.set_worn(False, clock.t)
     run_app(clock, worker, app, 3.0)
     assert eeg_messages(out, "/quality")[-1] == (OFF,) * 4
-    assert out.last("/eeg/alpha") == (-1.0,)
+    # No ok or good electrode: the head average falls back to all of them and
+    # keeps streaming (noise; /worn says not to trust it) instead of -1.
+    assert 0.0 <= out.last("/eeg/alpha")[0] <= 1.0
+    assert sum(out.last("/eeg/bands")) == pytest.approx(1.0, abs=0.01)
     assert app._page_status(clock.t)["eeg_contact"] == dict.fromkeys(CHANNELS, "off")
 
 

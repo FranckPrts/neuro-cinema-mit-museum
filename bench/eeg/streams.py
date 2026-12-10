@@ -12,9 +12,9 @@ headset, and reports per phase:
   raw        the signal sent on /nc/eeg/tp9 ... (uV): range (min, 1st and 99th
              percentile, max) and RMS
   quality    /nc/eeg/quality per electrode: good, ok, bad, off, waiting
-  bands      /nc/eeg/bands/<electrode>: share of updates at -1, the median of
+  bands      /nc/eeg/bands/<electrode>: share of updates unknown (all 0), the median of
              each band otherwise, and the median sum (1 when it is real)
-  head       /nc/eeg/bands (head average): share at -1, median bands otherwise
+  head       /nc/eeg/bands (head average): share unknown (all 0), median bands otherwise
   blinks     /nc/eeg/blink per minute
   heart      /nc/heart bpm: share at -1, and the bpm it sends otherwise; off a
              head, the ones measured there (false) apart from a head's last
@@ -153,7 +153,7 @@ class Sample:
     reason: str
     state: str
     quality: tuple[str, ...]  # per electrode, VERDICT_WORDS
-    bands: list[list[float]]  # per electrode, as /nc/eeg/bands/<name> (-1 = unknown)
+    bands: list[list[float]]  # per electrode, as /nc/eeg/bands/<name> (all 0 = unknown)
     head: list[float]  # as /nc/eeg/bands
     bpm: float  # as /nc/heart (-1 = unknown)
     heart_quality: float
@@ -252,7 +252,7 @@ class StreamStats:
     reasons: dict[str, float] = field(default_factory=dict)
     raw: dict[str, dict[str, float]] = field(default_factory=dict)  # electrode -> min p1 p99 max rms
     quality: dict[str, dict[str, float]] = field(default_factory=dict)  # electrode -> word -> share
-    bands_unknown: dict[str, float] = field(default_factory=dict)  # electrode -> share at -1
+    bands_unknown: dict[str, float] = field(default_factory=dict)  # electrode -> share unknown (all 0)
     bands_med: dict[str, dict[str, float]] = field(default_factory=dict)  # electrode -> band -> median
     bands_sum: dict[str, float] = field(default_factory=dict)  # electrode -> median sum when known
     head_unknown: float = float("nan")
@@ -294,13 +294,13 @@ def _stats(label: str, samples: list[Sample], spans: list[tuple[float, float]], 
                           "rms": float(np.sqrt(np.mean(v ** 2)))}
         st.quality[ch] = _share([s.quality[i] for s in samples], QUALITY_ORDER)
         rows = np.array([s.bands[i] for s in samples])
-        known = rows[(rows >= 0).all(axis=1)]
+        known = rows[rows.sum(axis=1) > 0]  # unknown: all 0
         st.bands_unknown[ch] = 1.0 - len(known) / len(rows)
         if len(known):
             st.bands_med[ch] = dict(zip(names, map(float, np.median(known, axis=0))))
             st.bands_sum[ch] = float(np.median(known.sum(axis=1)))
     head = np.array([s.head for s in samples])
-    known = head[(head >= 0).all(axis=1)]
+    known = head[head.sum(axis=1) > 0]
     st.head_unknown = 1.0 - len(known) / len(head)
     if len(known):
         st.head_med = dict(zip(names, map(float, np.median(known, axis=0))))
@@ -386,7 +386,7 @@ def report(stats: list[StreamStats], rep: Replayed, title: str) -> str:
             lines.append(f"{s.label:12s} {ch:5s}   " + " ".join(f"{_pct(q.get(w, float('nan'))):>7s}"
                                                              for w in QUALITY_ORDER))
     lines.append("")
-    lines.append("bands per electrode   " + f"{'-1':>5s} " + " ".join(f"{b:>6s}" for b in names) + f" {'sum':>5s}")
+    lines.append("bands per electrode   " + f"{'unk':>5s} " + " ".join(f"{b:>6s}" for b in names) + f" {'sum':>5s}")
     for s in stats:
         for ch in CHANNELS:
             med = s.bands_med.get(ch, {})
@@ -394,7 +394,7 @@ def report(stats: list[StreamStats], rep: Replayed, title: str) -> str:
             lines.append(f"{s.label:12s} {ch:5s}  {_pct(s.bands_unknown.get(ch, float('nan'))):>5s} {vals} "
                          f"{_f(s.bands_sum.get(ch, float('nan')), '5.2f'):>5s}")
     lines.append("")
-    lines.append("head average          " + f"{'-1':>5s} " + " ".join(f"{b:>6s}" for b in names))
+    lines.append("head average          " + f"{'unk':>5s} " + " ".join(f"{b:>6s}" for b in names))
     for s in stats:
         vals = " ".join(f"{_f(s.head_med.get(b, float('nan')), '6.2f'):>6s}" for b in names)
         lines.append(f"{s.label:12s}        {_pct(s.head_unknown):>5s} {vals}")
@@ -429,8 +429,8 @@ def summary(phases: list[StreamStats], rep: Replayed) -> str:
         for s in group:
             raw = [r["rms"] for r in s.raw.values()]
             parts = [f"raw RMS {min(raw):.0f}-{max(raw):.0f} uV" if raw else "no raw",
-                     f"head avg -1 {_pct(s.head_unknown)}",
-                     "bands -1 " + "/".join(_pct(s.bands_unknown.get(ch, float("nan"))) for ch in CHANNELS),
+                     f"head avg unknown {_pct(s.head_unknown)}",
+                     "bands unknown " + "/".join(_pct(s.bands_unknown.get(ch, float("nan"))) for ch in CHANNELS),
                      f"blinks {_f(s.blinks_per_min, '.1f')}/min"]
             if rep.has_ppg:
                 parts.append(f"heart -1 {_pct(s.heart_unknown)}" + (

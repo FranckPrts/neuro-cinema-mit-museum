@@ -30,7 +30,8 @@ turns them into:
 - **Band powers** per electrode: sum of the spectrum bins in [lo, hi) times
   the bin width, in uV^2 and dB, and relative to the bands' total (1-44 Hz).
   The head average is the mean of the relative powers over the electrodes
-  rated ok or good.
+  rated ok or good; with none of them, over every electrode that is on (so
+  it keeps streaming off a head: noise, gate on /worn).
 - **Blinks** on AF7 + AF8 (`BlinkDetector`).
 
 No artifact gating: blinks and eye movements mostly raise delta, jaw and
@@ -65,6 +66,9 @@ STALE_S = 1.0
 # More than this between two chunks' arrival: treated as lost chunks. Bluetooth
 # delivers in bursts with pauses of a few hundred ms, so this is well above that.
 MAX_ARRIVAL_GAP_S = 1.0
+# Band total below this (uV^2) is a flat line: no relative powers (NaN, -1 on OSC),
+# not ratios of rounding noise. Any real electrode, even off a head, is far above.
+MIN_POWER_UV2 = 1e-12
 # muselsl's 12-bit EEG spans -1000..+999.5 uV; this close to either end is railed.
 RAIL_UV = 995.0
 # Anti-alias low-pass before keeping every 4th sample (64 Hz, Nyquist 32 Hz).
@@ -394,7 +398,7 @@ class EegState:
     pooled_sd: tuple[float, ...]  # uV, NaN = unknown
     relative: np.ndarray | None = None  # (4, bands) 0..1, NaN = no power
     db: np.ndarray | None = None  # (4, bands) 10*log10(uV^2)
-    head: tuple[float, ...] | None = None  # relative, mean over ok/good electrodes; None = unknown
+    head: tuple[float, ...] | None = None  # relative, mean over ok/good electrodes (all on ones if none); None = unknown
     freqs: np.ndarray | None = None  # spectrum, up to PSD_MAX_HZ
     psd: np.ndarray | None = None  # (4, freqs) uV^2/Hz
     # Why the bands are None: "no_data", "filling", "lost_chunk".
@@ -540,10 +544,16 @@ class EegProcessor:
         bp = np.stack([psd[:, (freqs >= lo) & (freqs < hi)].sum(axis=1) * df for _, lo, hi in self.bands], axis=1)
         total = bp.sum(axis=1, keepdims=True)
         with np.errstate(invalid="ignore", divide="ignore"):
-            rel = np.where(total > 0, bp / total, np.nan)
+            rel = np.where(total > MIN_POWER_UV2, bp / total, np.nan)
             db = 10.0 * np.log10(bp)
-        usable = (np.array([v >= OK for v in verdict]) & ~np.array(self.disabled)
-                  & np.all(np.isfinite(rel), axis=1))
+        # Head average over the ok and good electrodes; with none of them, over
+        # every electrode that is on and has power (bad, off), so the bands
+        # keep streaming instead of going to -1. /worn and /quality say whether
+        # to trust them.
+        present = ~np.array(self.disabled) & np.all(np.isfinite(rel), axis=1)
+        usable = np.array([v >= OK for v in verdict]) & present
+        if not usable.any():
+            usable = present
         head = tuple(float(v) for v in rel[usable].mean(axis=0)) if usable.any() else None
         keep = freqs <= PSD_MAX_HZ
         return EegState(verdict, pooled, rel, db, head, freqs[keep], psd[:, keep], disabled=self.disabled)
