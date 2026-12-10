@@ -28,6 +28,7 @@ from neurocinema.eeg import (
     EegFeed,
     EegProcessor,
     Signal,
+    display_filter,
 )
 from neurocinema.headsets import HeadsetManager, Phase
 
@@ -140,6 +141,23 @@ def test_the_band_pass_removes_dc_and_60_hz_while_the_spectrum_still_shows_mains
     st = f.state()
     psd = st.psd[0]
     assert psd[st.freqs == 60.0][0] > 100 * psd[st.freqs == 50.0][0]  # the room's mains, visible
+
+
+@pytest.mark.parametrize("line_hz", [50.0, 60.0])
+def test_the_mains_notch_follows_line_hz(line_hz):
+    # Europe (50 Hz): the low-pass alone takes only ~10 dB off; with the notch, at least 30.
+    n = 8 * 256
+    raw = OFFSET_UV + sine(line_hz, 30.0, n) + sine(10.0, 10.0, n)
+    _, out = Feeder(processor(line_hz=line_hz)).feed(np.tile(raw, (4, 1))).signal()
+    settled = out[:, 2 * 256:]
+    spec = np.abs(np.fft.rfft(settled[0] * np.hanning(settled.shape[1])))
+    freqs = np.fft.rfftfreq(settled.shape[1], 1 / RATE)
+    at = lambda hz: spec[np.argmin(abs(freqs - hz))]  # noqa: E731
+    assert 20 * np.log10(3 * at(10.0) / at(line_hz)) >= 30.0
+    cfg = EegConfig()
+    cfg.line_hz = line_hz
+    _, h = signal.sosfreqz(display_filter(cfg), worN=[10.0, 40.0], fs=RATE)
+    assert np.all(20 * np.log10(np.abs(h)) > -1.0)  # the bands are untouched
 
 
 def test_no_start_up_transient_from_the_offset():

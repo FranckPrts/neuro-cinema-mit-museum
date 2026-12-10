@@ -544,7 +544,7 @@ _PINK_A = (1.0, -2.494956002, 2.017265875, -0.522189400)
 _PINK_SCALE = 140.0
 _EEG_OFFSET_UV = 780.0
 _BLINK_S = 0.3
-# Mains pickup on a well-fitted head: small next to the EEG, still a clear line at 60 Hz.
+# Mains pickup on a well-fitted head: small next to the EEG, still a clear line at line_hz.
 _MAINS_UV = 3.0
 
 
@@ -558,7 +558,7 @@ class FakeDriver:
     (`heart_bpm`), with some noise. With EEG on, it streams 256 Hz EEG on the
     four electrodes and AUX, as a worn Muse 2 reads: an ~800 uV offset, pink
     noise (~8 uV SD in 1-45 Hz), a 10 Hz alpha rhythm waxing and waning (its
-    size per headset, `eeg_alpha_uv`, strongest at TP9/TP10), 60 Hz mains
+    size per headset, `eeg_alpha_uv`, strongest at TP9/TP10), mains at `line_hz`
     pickup, and a blink every few seconds (a ~250 ms, 100-200 uV bump of the
     same sign on AF7 and AF8 together). Off a head the electrodes sit flat at
     the top of the converter's range (no contact). `first_data_after_s` delays
@@ -580,6 +580,7 @@ class FakeDriver:
         lifted_after_s: float | None = 3.0,
         battery_every_s: float = 10.0,
         first_data_after_s: float = 0.0,
+        line_hz: float = 60.0,
     ):
         from .sim.head import VirtualHead
 
@@ -591,6 +592,7 @@ class FakeDriver:
         self.lifted_after_s = lifted_after_s
         self.battery_every_s = battery_every_s
         self.first_data_after_s = first_data_after_s
+        self.line_hz = line_hz
         self.fail_connect: set[str] = set()
         self._head_cls = VirtualHead
         self._name: str | None = None
@@ -736,7 +738,7 @@ class FakeDriver:
         alpha_gain = np.array([1.0, 0.5, 0.5, 1.0, 0.3])[:, None]
         phase = np.arange(n_rows)[:, None] * 0.7  # each electrode a little out of step
         sig = (_EEG_OFFSET_UV + pink + alpha_gain * alpha_uv * np.sin(2 * np.pi * 10.0 * t + phase)
-               + _MAINS_UV * np.sin(2 * np.pi * 60.0 * t))
+               + _MAINS_UV * np.sin(2 * np.pi * self.line_hz * t))
         sig[1:3] += self._blinks(t)
         return np.clip(sig, -1000.0, 999.5)
 

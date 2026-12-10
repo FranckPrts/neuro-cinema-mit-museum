@@ -85,7 +85,7 @@ def make_headset_manager(cfg: Config, simulated: bool, keyboard: bool = False):
         # With the keyboard, staff "pick up" the chosen headset with `o`; without
         # it, the fake headset lifts itself 3 s after connecting.
         driver = FakeDriver({f"Muse-SIM{label}": pct for label, pct in SIM_BATTERY.items()},
-                            lifted_after_s=None if keyboard else 3.0)
+                            lifted_after_s=None if keyboard else 3.0, line_hz=cfg.eeg.line_hz)
     else:
         if not cfg.headsets.registry:
             log.error("source.kind = 'muse_direct' needs headsets.registry, e.g. "

@@ -6,6 +6,22 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.20.1] - 2026-12-10
+### Changed
+- EEG: the signal band-pass now includes a notch at the mains frequency
+  (`eeg.line_hz`). The 1-45 Hz band-pass alone took 27 dB off 60 Hz but only
+  10 dB off 50 Hz, so in Europe mains leaked into the signal, the /eeg traces
+  and the quality verdicts. With the notch, either frequency is removed almost
+  entirely; the bands (1-44 Hz) lose under 0.5 dB.
+- Simulated headsets put their mains pickup at `line_hz` (was always 60 Hz).
+- README: how to set the mains frequency for a machine in Europe.
+### OSC / config
+- `eeg.line_hz` (60 or 50, default 60) now sets the notch as well as the
+  line marked on /eeg. Europe: `[eeg] line_hz = 50.0` in `config/local.toml`.
+- `/nc/eeg/tp9` ... `/nc/eeg/tp10` (and `/nc/eeg/aux`): less mains in the
+  signal, at 60 Hz as well. No address, type or range changes. Quality
+  verdicts may rate a little better where mains was strong.
+
 ## [0.20.0] - 2026-12-10
 ### Changed
 - EEG: up to 3 chunks lost in a row on the Bluetooth link (about 140 ms) are

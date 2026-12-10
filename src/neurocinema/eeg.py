@@ -5,11 +5,13 @@ input when `eeg.aux` is on) at 256 Hz, stamped by arrival. `EegProcessor`
 turns them into:
 
 - **Signal** for TouchDesigner and the /eeg page: each electrode through one
-  causal Butterworth band-pass, `band_lo_hz`..`band_hi_hz` (1-45 Hz), its
-  state carried from chunk to chunk. It removes the ~800 uV offset, slow drift,
-  60 Hz mains and its harmonics; the highest band stops at 44 Hz, so nothing of
-  interest is lost. No notch. High-pass order 4, low-pass order 8: a 4th-order
-  low-pass only takes 14 dB off 60 Hz, the 8th-order one 27 dB. With
+  causal Butterworth band-pass, `band_lo_hz`..`band_hi_hz` (1-45 Hz), plus a
+  notch at the mains (`line_hz`: 60 Hz Americas, 50 Hz Europe), its state
+  carried from chunk to chunk. It removes the ~800 uV offset, slow drift,
+  mains and its harmonics; the highest band stops at 44 Hz, so nothing of
+  interest is lost. High-pass order 4, low-pass order 8: a 4th-order low-pass
+  only takes 14 dB off 60 Hz, the 8th-order one 27 dB, but only 10 dB off
+  50 Hz, hence the notch. With
   `raw_filter = "none"` the true raw microvolts go out instead (quality and
   blinks still use the band-passed signal). On OSC it is thinned by
   `raw_decimate` (default 4: 64 Hz, behind a 28 Hz anti-alias low-pass; 2:
@@ -26,7 +28,7 @@ turns them into:
   as flat (our addition).
 - **Spectrum** (Welch) of the unfiltered signal, linearly detrended, Hann
   window of `psd_window_s` (512 samples, 0.5 Hz bins), 50 % overlap, over the
-  last `psd_span_s`. Kept up to 64 Hz so mains shows on the /eeg page.
+  last `psd_span_s`. Kept up to 64 Hz so mains (50 or 60 Hz) shows on the /eeg page.
 - **Band powers** per electrode: sum of the spectrum bins in [lo, hi) times
   the bin width, in uV^2 and dB, and relative to the bands' total (1-44 Hz).
   The head average is the mean of the relative powers over the electrodes
@@ -60,7 +62,7 @@ AF7, AF8 = CHANNELS.index("AF7"), CHANNELS.index("AF8")
 UNKNOWN, OFF, BAD, OK, GOOD = -1, 0, 1, 2, 3
 VERDICT_WORDS = {UNKNOWN: "waiting", OFF: "off", BAD: "bad", OK: "ok", GOOD: "good"}
 
-PSD_MAX_HZ = 64.0  # spectrum kept up to here (mains at 60 Hz stays visible)
+PSD_MAX_HZ = 64.0  # spectrum kept up to here (mains at 50 or 60 Hz stays visible)
 # No EEG this long: everything is unknown.
 STALE_S = 1.0
 # More than this between two chunks' arrival: treated as a long loss. Bluetooth
@@ -73,14 +75,19 @@ MIN_POWER_UV2 = 1e-12
 RAIL_UV = 995.0
 # Anti-alias low-pass before keeping every 4th sample (64 Hz, Nyquist 32 Hz).
 DECIMATE_4_LOWPASS_HZ = 28.0
+# Mains notch quality factor: -3 dB width line_hz / Q (1.7 Hz at 50 Hz).
+LINE_NOTCH_Q = 30.0
 
 
 def display_filter(cfg: EegConfig, rate_hz: float = EEG_RATE_HZ) -> np.ndarray:
     """The band-pass for the signal, quality and the /eeg traces, as SOS:
-    high-pass order 4 at band_lo_hz, low-pass order 8 at band_hi_hz."""
+    high-pass order 4 at band_lo_hz, low-pass order 8 at band_hi_hz, and a
+    notch at the mains (line_hz). The low-pass alone takes 27 dB off 60 Hz
+    but only 10 dB off 50 Hz (Europe); the notch takes either well past that."""
     hp = signal.butter(4, cfg.band_lo_hz, btype="highpass", fs=rate_hz, output="sos")
     lp = signal.butter(8, cfg.band_hi_hz, btype="lowpass", fs=rate_hz, output="sos")
-    return np.vstack([hp, lp])
+    notch = signal.tf2sos(*signal.iirnotch(cfg.line_hz, LINE_NOTCH_Q, fs=rate_hz))
+    return np.vstack([hp, lp, notch])
 
 
 class Sos:

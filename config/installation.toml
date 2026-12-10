@@ -45,14 +45,14 @@ aux = false                   # also send the right AUX input on /nc/eeg/aux
 send_raw = true               # each electrode's signal on /nc/eeg/tp9 ... (at 256 / raw_decimate Hz); false = none
 raw_filter = "bandpass"       # "bandpass" (band_lo_hz..band_hi_hz, centred on 0) or "none" (true raw, ~800 uV offset)
 band_lo_hz = 1.0              # band-pass low edge: raise to calm slow drift on the traces
-band_hi_hz = 45.0             # band-pass high edge: keep below the 60 Hz mains
+band_hi_hz = 45.0             # band-pass high edge: keep below the mains (line_hz)
 raw_decimate = 4              # OSC signal rate: 4 = 64 Hz (28 Hz low-pass first), 2 = 128 Hz, 1 = 256 Hz. The engine always uses 256 Hz
 psd_window_s = 2.0            # spectrum segment: longer = finer bins (0.5 Hz at 2 s), slower to react
 psd_span_s = 4.0              # spectrum and bands look at this much signal: longer = steadier, slower
 update_hz = 4.0               # quality and bands recomputed and sent this often
 max_fill_chunks = 3           # up to this many lost EEG chunks in a row (47 ms each) bridged in the spectrum; more restarts it (2 s blank). 0 = never
 plot_window_s = 3.0           # /eeg page sweep length
-line_hz = 60.0                # mains frequency marked on the /eeg spectrum: 60 (US) or 50 (Europe)
+line_hz = 60.0                # mains frequency, notched out and marked on /eeg: 60 (Americas) or 50 (Europe). Europe: line_hz = 50.0 under [eeg] in local.toml
 motion_dps = 15.0             # head turning faster than this: moving = 1 on /nc/eeg/status
 
 [eeg.bands]

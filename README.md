@@ -507,15 +507,25 @@ suffer (`docs/layer-c-plan.md`, step 2): if they do, set `enabled = false` in
 Try it without hardware: `nc-engine --sim-headsets`, pick a headset on
 http://127.0.0.1:8081 and open http://127.0.0.1:8081/eeg. The simulated
 headsets stream an EEG-like signal: pink noise, a 10 Hz alpha rhythm, a little
-60 Hz mains, and a blink every few seconds.
+mains at `line_hz`, and a blink every few seconds.
 
 **How the values are made** (`src/neurocinema/eeg.py`, scipy.signal):
 
 1. **Signal**: each electrode through one causal Butterworth band-pass,
    1–45 Hz (`band_lo_hz`, `band_hi_hz`; high-pass order 4, low-pass order 8 so
-   60 Hz loses 27 dB), its state carried from packet to packet. No notch. It
-   removes the ~800 µV offset, slow drift and mains; the highest band stops at
-   44 Hz, so nothing of interest is lost.
+   60 Hz loses 27 dB) and a notch at the mains (`line_hz`), its state carried
+   from packet to packet. It removes the ~800 µV offset, slow drift and mains;
+   the highest band stops at 44 Hz, so nothing of interest is lost. The
+   low-pass alone takes only 10 dB off 50 Hz, hence the notch.
+   - **Mains frequency**: `line_hz` is 60 (Americas, the default) or 50
+     (Europe and most of the rest of the world). Set it per machine in
+     `config/local.toml` and restart the engine:
+     ```toml
+     [eeg]
+     line_hz = 50.0
+     ```
+     It moves the notch, the line marked on the /eeg spectrum and the
+     simulated headsets' mains.
    - `raw_filter = "none"` sends the true raw microvolts instead, with the
      offset; quality and blinks still use the band-passed signal.
    - On OSC the signal is thinned to 64 Hz (`raw_decimate = 4`) behind a

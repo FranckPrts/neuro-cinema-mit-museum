@@ -190,7 +190,7 @@ class EegConfig:
     # lossy link; more (or over 1 s without EEG) restarts the spectrum. 0 = never bridge.
     max_fill_chunks: int = 3
     plot_window_s: float = 3.0  # /eeg page sweep length
-    line_hz: float = 60.0  # mains frequency, marked on the /eeg spectrum
+    line_hz: float = 60.0  # mains frequency: notched out of the signal, marked on the /eeg spectrum
     motion_dps: float = 15.0  # head turning faster than this: `moving` = 1 on /nc/eeg/status
     bands: EegBandsConfig = field(default_factory=EegBandsConfig)
     quality: EegQualityConfig = field(default_factory=EegQualityConfig)
