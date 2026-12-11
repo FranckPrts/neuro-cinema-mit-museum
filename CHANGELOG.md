@@ -6,6 +6,22 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.23.0] - 2026-12-11
+Head-average band power in dB back on OSC. TouchDesigner: check the
+"Engine | OSC io" sheet and `docs/osc-contract.csv` (new rows marked NEW).
+### Added
+- The /eeg page's dB head average now falls back to every electrode that is on
+  when none is ok or good, as the relative one does (it went blank on bad
+  contact). Its heading says so.
+### OSC / config
+- New `/nc/eeg/delta_db` `/nc/eeg/theta_db` `/nc/eeg/alpha_db`
+  `/nc/eeg/beta_db` `/nc/eeg/gamma_db`: absolute power in dB (10 log10 uV^2,
+  can be negative), head average over the same electrodes as `/nc/eeg/delta`
+  ...; all five 0 = unknown. 4 Hz with the relative bands, same gating and
+  muting (gate on `/nc/worn`). It does not sum to 1, so it rises with bad
+  contact and muscle: read it with `/nc/eeg/quality`. The per-electrode
+  `/nc/eeg/bands/<electrode>/db` stays removed.
+
 ## [0.22.0] - 2026-12-10
 OSC cleanup. TouchDesigner: check the "Engine | OSC io"
 sheet and `docs/osc-contract.csv` (removed and parked rows are marked).

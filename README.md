@@ -505,7 +505,8 @@ noise: gate on `/nc/worn`, see [Not worn](#not-worn-nc-worn)):
 - each electrode's **signal** (band-passed 1–45 Hz, microvolts, 64 Hz);
 - a **quality verdict** per electrode (0 off, 1 bad, 2 ok, 3 good);
 - the **head average** of the relative band powers, one address per band
-  (`/nc/eeg/delta` ... `/nc/eeg/gamma`).
+  (`/nc/eeg/delta` ... `/nc/eeg/gamma`), and of the absolute powers in dB
+  (`/nc/eeg/delta_db` ... `/nc/eeg/gamma_db`).
 
 Per-electrode band powers (relative and in dB) and detected **blinks** are on
 the [/eeg page](#the-eeg-page) only (their OSC addresses were removed in
@@ -590,7 +591,8 @@ say little about brain state. Those artifacts are deliberately not filtered out
   not dropped (they come in bursts at the engine's loop rate). Then a
   **Trail CHOP** of 3 s for a waveform. 64 values a second per electrode.
 - **Quality and bands** (`/nc/eeg/quality`, `/nc/eeg/delta` ...
-  `/nc/eeg/gamma`): an OSC In CHOP; each value becomes a channel.
+  `/nc/eeg/gamma`, `/nc/eeg/delta_db` ... `/nc/eeg/gamma_db`): an OSC In
+  CHOP; each value becomes a channel.
 - **Worn** (`/nc/worn`): gate the EEG and heart rate on it. While it is 0 the
   signal and bands still stream, but they are the stand's noise; while it is
   -1 the signal CHOP holds a flat 0.0 and the bands all 0: "no data", not a flat
@@ -637,7 +639,7 @@ sending what it measures there:
 
 - the EEG signal (`/nc/eeg/tp9` ... `/nc/eeg/tp10`, `/nc/eeg/aux`) sends **0.0
   once** per address, then nothing;
-- the bands (`/nc/eeg/delta` ... `/nc/eeg/gamma`) send **0 once** and
+- the bands (`/nc/eeg/delta` ... `/nc/eeg/gamma`, and their `_db`) send **0 once** and
   `/nc/heart` its placeholder **once** (`60 0 -1 0`), then nothing.
 
 An OSC In CHOP keeps the last value it got, so TouchDesigner then holds a flat
@@ -952,6 +954,7 @@ Engine → TouchDesigner (default `127.0.0.1:7000`):
 | `/nc/eeg/tp9` `/nc/eeg/af7` `/nc/eeg/af8` `/nc/eeg/tp10` (`/nc/eeg/aux` with `eeg.aux`) | µV (float), band-passed 1–45 Hz unless `eeg.raw_filter = "none"` | 64 Hz each (`eeg.raw_decimate` = 4; 2 or 1: 128 or 256 Hz), in bursts at the loop rate, while a headset is in use; on the stand (`/nc/worn` 0) it is noise: gate on `/nc/worn`; when `/nc/worn` goes to -1: 0.0 once, then nothing (a flat line in TouchDesigner). With `osc.mute_when_not_worn`: while `/nc/worn` is 0 or -1, 0.0 once, then nothing ([not worn](#not-worn-nc-worn)). `muse_direct` with `eeg.enabled` and `eeg.send_raw`. See [EEG](#eeg-layer-c). |
 | `/nc/eeg/quality` | tp9, af7, af8, tp10 (int each): 0 off, 1 bad, 2 ok, 3 good; all -1 = no headset; one -1 = switched off on /eeg | 4 Hz (`eeg.update_hz`), also while not worn |
 | `/nc/eeg/delta` `/nc/eeg/theta` `/nc/eeg/alpha` `/nc/eeg/beta` `/nc/eeg/gamma` | relative power (float 0..1), head average over the ok and good electrodes, or over every electrode that is on when none is ok or good; one value per address (one CHOP channel per band); all five 0 = unknown (no data, filling, or all flat; never -1) | 4 Hz; streams on the stand too (noise, sums to 1): gate on `/nc/worn` (not on `/nc/eeg/quality`, which reads ok or good on the stand too). With `osc.mute_when_not_worn`: while `/nc/worn` is 0 or -1, 0 once, then nothing ([not worn](#not-worn-nc-worn)). Delta and gamma mostly carry eye and muscle activity on a Muse. Per-electrode bands (`/nc/eeg/bands/*`) and `/nc/eeg/bands` were removed in 0.22.0, `/nc/eeg/blink` too: they are on the /eeg page |
+| `/nc/eeg/delta_db` `/nc/eeg/theta_db` `/nc/eeg/alpha_db` `/nc/eeg/beta_db` `/nc/eeg/gamma_db` | absolute power, dB (float, 10 log10 uV^2, can be negative), head average over the same electrodes as `/nc/eeg/delta` ...; one value per address; all five 0 = unknown (no data, filling, or all flat; never -1) | 4 Hz, with the relative bands; same gating and muting. Unlike the relative values it does not sum to 1: it rises with overall signal (bad contact, muscle, movement), so gate on `/nc/worn` and read it with `/nc/eeg/quality`. New in 0.23.0 (the per-electrode `/nc/eeg/bands/<electrode>/db` stays removed) |
 | `/nc/eeg/status` | streaming (0/1), rate_hz (float, samples per second per electrode), packet_age_ms (int, -1 = never), good_count (int, electrodes ok or good), moving (0/1, head turning faster than `eeg.motion_dps`), label (string, `""` = none) | parked: `osc.send_status` (true: 2 Hz, also while not worn). The /eeg page shows the same |
 
 The engine's output comes in three groups, plus progress and health:

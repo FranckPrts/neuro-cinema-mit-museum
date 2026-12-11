@@ -406,6 +406,7 @@ class EegState:
     relative: np.ndarray | None = None  # (4, bands) 0..1, NaN = no power
     db: np.ndarray | None = None  # (4, bands) 10*log10(uV^2)
     head: tuple[float, ...] | None = None  # relative, mean over ok/good electrodes (all on ones if none); None = unknown
+    head_db: tuple[float, ...] | None = None  # dB, mean over the same electrodes as `head`; None = unknown
     freqs: np.ndarray | None = None  # spectrum, up to PSD_MAX_HZ
     psd: np.ndarray | None = None  # (4, freqs) uV^2/Hz
     # Why the bands are None: "no_data", "filling", "lost_chunk".
@@ -581,8 +582,9 @@ class EegProcessor:
         if not usable.any():
             usable = present
         head = tuple(float(v) for v in rel[usable].mean(axis=0)) if usable.any() else None
+        head_db = tuple(float(v) for v in db[usable].mean(axis=0)) if usable.any() else None
         keep = freqs <= PSD_MAX_HZ
-        return EegState(verdict, pooled, rel, db, head, freqs[keep], psd[:, keep], disabled=self.disabled)
+        return EegState(verdict, pooled, rel, db, head, head_db, freqs[keep], psd[:, keep], disabled=self.disabled)
 
 
 class EegFeed:

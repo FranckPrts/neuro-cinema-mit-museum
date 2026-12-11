@@ -117,6 +117,8 @@ def test_eeg_bands_are_listed_before_they_arrive():
     for band in ("delta", "theta", "alpha", "beta", "gamma"):
         assert out[f"/nc/eeg/{band}"]["names"] == ["relative"]
         assert out[f"/nc/eeg/{band}"]["count"] == 0
+        assert out[f"/nc/eeg/{band}_db"]["names"] == ["dB"]
+        assert out[f"/nc/eeg/{band}_db"]["count"] == 0
 
 
 def test_eeg_addresses_are_listed_and_their_health_read():
@@ -134,6 +136,8 @@ def test_eeg_addresses_are_listed_and_their_health_read():
     assert health("/eeg/status", (0, 0.0, -1, 0, 0, ""))["level"] == BAD
     assert health("/eeg/status", (1, 256.0, 20, 3, 0, "A"))["why"] == "3 of 4 electrodes ok"
     assert health("/eeg/tp9", (12.5,)) is None
+    assert health("/eeg/alpha_db", (-3.2,)) is None  # dB can be negative
+    assert health("/eeg/alpha_db", (0.0,))["why"] == "EEG alpha_db unknown"
 
 
 def test_rate_of_a_256_hz_address_is_right():

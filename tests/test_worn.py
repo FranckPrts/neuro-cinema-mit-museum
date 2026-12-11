@@ -40,11 +40,13 @@ def test_on_its_stand_sends_flat_signal_and_unknowns_once_then_nothing():
     for name in OSC_NAMES:
         assert eeg_messages(out, f"/{name}") == [(0.0,)]  # once: TD holds a flat line
     assert out.last("/eeg/alpha") == (0.0,)  # unknown bands: 0, never -1
+    assert out.last("/eeg/alpha_db") == (0.0,)  # dB too
     assert out.last("/heart") == (60.0, 0.0, -1.0, 0)  # placeholder bpm, never -1; age_s -1 marks it
     out.messages.clear()
     run_app(clock, worker, app, 3.0)
     assert all(eeg_messages(out, f"/{n}") == [] for n in OSC_NAMES)
     assert eeg_messages(out, "/alpha") == [] and out.last("/heart") is None
+    assert eeg_messages(out, "/alpha_db") == []
     assert eeg_messages(out, "/quality")  # contact still shows
     assert app._page_status(clock.t)["worn"] == {
         "value": WORN_OFF, "reason": "waiting for its stand after a swap", "muted": True}

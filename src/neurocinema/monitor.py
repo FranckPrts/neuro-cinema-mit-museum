@@ -25,7 +25,7 @@ EEG_SIGNALS = ("eeg/tp9", "eeg/af7", "eeg/af8", "eeg/tp10", "eeg/aux")
 QUALITY = {0: "off", 1: "bad", 2: "ok", 3: "good", -1: "--"}
 CONTINUOUS = ("pose", "aimTile", "aimUv", "progress/calibration", "progress/dwell", "progress/putdown",
               "status", "engineHeartbeat", "heart",
-              *(f"eeg/{b}" for b in EEG_BANDS))
+              *(f"eeg/{b}" for b in EEG_BANDS), *(f"eeg/{b}_db" for b in EEG_BANDS))
 # Re-sent by the engine (every second or so); only print them when they change.
 SNAPSHOT = ("state", "phase", "worn", "state/target", "headset")
 # /worn values.

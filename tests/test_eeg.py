@@ -271,6 +271,7 @@ def test_head_average_uses_ok_and_good_electrodes_only():
     st = Feeder(processor()).feed(x).state()
     assert st.verdict[0] == OFF and st.verdict[3] in (OK, GOOD)
     assert st.head == pytest.approx(tuple(st.relative[1:].mean(axis=0)))
+    assert st.head_db == pytest.approx(tuple(st.db[1:].mean(axis=0)))
     assert st.good_count == 3
 
 
@@ -283,6 +284,7 @@ def test_head_average_falls_back_to_every_electrode_when_none_is_ok_or_good():
     assert st.good_count == 0
     assert st.head is not None  # streams instead of -1
     assert st.head == pytest.approx(tuple(st.relative[1:].mean(axis=0)))
+    assert st.head_db == pytest.approx(tuple(st.db[1:].mean(axis=0)))  # the dB view too
     assert sum(st.head) == pytest.approx(1.0)
 
 
@@ -293,12 +295,13 @@ def test_head_average_fallback_leaves_out_switched_off_electrodes():
     st = Feeder(proc).feed(OFFSET_UV + noise(40.0, n)).state()
     assert st.good_count == 0
     assert st.head == pytest.approx(tuple(st.relative[:3].mean(axis=0)))
+    assert st.head_db == pytest.approx(tuple(st.db[:3].mean(axis=0)))
 
 
 def test_head_average_unknown_when_every_electrode_is_flat():
     st = Feeder(processor()).feed(np.full((4, 6 * 256), OFFSET_UV)).state()
     assert all(v == OFF for v in st.verdict)
-    assert st.head is None
+    assert st.head is None and st.head_db is None
 
 
 def test_a_switched_off_electrode_leaves_the_head_average_and_the_good_count():
@@ -708,6 +711,10 @@ def test_signal_quality_and_head_bands_are_sent():
     head = [eeg_messages(out, f"/{b}")[-1][0] for b in BANDS]
     assert sum(head) == pytest.approx(1.0, abs=1e-3)
     assert head == [round(v, 4) for v in app._eeg_state.head]
+    for b in BANDS:
+        assert len(eeg_messages(out, f"/{b}_db")) == pytest.approx(8, abs=1)  # 4 Hz too
+    head_db = [eeg_messages(out, f"/{b}_db")[-1][0] for b in BANDS]
+    assert head_db == [round(v, 2) for v in app._eeg_state.head_db]
     assert_no_removed(out)
     streaming, rate, age_ms, good, moving, label = app._eeg_status(clock.t)
     assert streaming == 1 and rate == pytest.approx(256, rel=0.1) and 0 <= age_ms < 200
@@ -753,6 +760,7 @@ def test_no_signal_without_a_headset_and_unknowns_instead():
     assert all(eeg_messages(out, f"/{n}") == [(0.0,)] for n in OSC_NAMES)
     assert eeg_messages(out, "/quality")[-1] == (UNKNOWN,) * 4
     assert [eeg_messages(out, f"/{b}")[-1] for b in BANDS] == [(0.0,)] * 5  # unknown bands: 0, never -1
+    assert [eeg_messages(out, f"/{b}_db")[-1] for b in BANDS] == [(0.0,)] * 5  # dB too
 
 
 def test_headset_off_the_head_reads_off():

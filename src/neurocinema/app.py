@@ -312,6 +312,7 @@ class App:
                         self.out.send(address, 0.0)
             for band in self.eeg.band_names:
                 self.out.send(f"{p}/eeg/{band}", BAND_UNKNOWN)
+                self.out.send(f"{p}/eeg/{band}_db", BAND_UNKNOWN)
         if self.heart is not None:
             self.out.send(f"{p}/heart", self.cfg.heart_rate.unknown_bpm, 0.0, -1.0, 0)
 
@@ -529,8 +530,9 @@ class App:
         self.eeg_feed.publish(self._eeg_page_state(now, r))
 
     def _send_eeg(self, r: EegState) -> None:
-        """Quality and the head-average bands; unknown: -1 in quality, 0 in the
-        bands (no headset, filling). Quality goes out even while muted: staff
+        """Quality and the head-average bands, relative (/eeg/<band>) and dB
+        (/eeg/<band>_db); unknown: -1 in quality, all five 0 in the bands (no
+        headset, filling). Quality goes out even while muted: staff
         need contact while putting it on. The per-electrode bands are on the
         /eeg page only (/eeg/bands/* removed in 0.22.0)."""
         p = self.p
@@ -538,9 +540,10 @@ class App:
         self.out.send(f"{p}/eeg/quality", *(-1 if off else int(v) for v, off in zip(r.verdict, r.disabled)))
         if self._muted:
             return
-        head = _values(r.head, len(self.eeg.band_names), 4)
-        for band, value in zip(self.eeg.band_names, head):
+        n = len(self.eeg.band_names)
+        for band, value, value_db in zip(self.eeg.band_names, _values(r.head, n, 4), _values(r.head_db, n, 2)):
             self.out.send(f"{p}/eeg/{band}", value)
+            self.out.send(f"{p}/eeg/{band}_db", value_db)
 
     def _eeg_status(self, now: float) -> tuple:
         """streaming, rate_hz, packet_age_ms, good_count, moving, label."""
@@ -564,13 +567,6 @@ class App:
             return None if a is None else [[None if not math.isfinite(v) else round(float(v), digits) for v in row]
                                            for row in a]
 
-        head_db = None
-        if r.db is not None:
-            usable = [i for i, v in enumerate(r.verdict)
-                      if v >= 2 and not r.disabled[i] and all(math.isfinite(x) for x in r.db[i])]
-            if usable:
-                head_db = [round(float(sum(r.db[i][b] for i in usable) / len(usable)), 2)
-                           for b in range(len(self.eeg.band_names))]
         psd_db = None
         if r.psd is not None:
             with np.errstate(divide="ignore"):
@@ -591,7 +587,7 @@ class App:
             "relative": rows(r.relative, 4),
             "db": rows(r.db, 2),
             "head": None if r.head is None else [round(v, 4) for v in r.head],
-            "head_db": head_db,
+            "head_db": None if r.head_db is None else [round(v, 2) for v in r.head_db],
             "why": r.why,
             "freqs": None if r.freqs is None else [round(float(f), 2) for f in r.freqs],
             "psd_db": psd_db,

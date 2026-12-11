@@ -30,6 +30,7 @@ SIGNAL = frozenset(("/eeg/aux", *(f"/eeg/{el}" for el in EEG_ELECTRODES)))
 MUTED_WHEN_NOT_WORN = SIGNAL | frozenset((
     "/heart",
     *(f"/eeg/{band}" for band in EEG_BANDS),
+    *(f"/eeg/{band}_db" for band in EEG_BANDS),
 ))
 # Parked (osc.send_status = false, the default since 0.22.0): listed on the
 # /osc page only when the switch is on.
@@ -62,6 +63,9 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
         ("/eeg/quality", list(EEG_ELECTRODES), "4 Hz; 0 off, 1 bad, 2 ok, 3 good, -1 = no headset (or switched off on /eeg)"),
         *((f"/eeg/{band}", ["relative"], "4 Hz, head average of ok/good electrodes (all when none is); "
            "all five 0 = unknown (no data, filling); " + STAND + "; " + MUTED.format("0"))
+          for band in EEG_BANDS),
+        *((f"/eeg/{band}_db", ["dB"], "4 Hz, head average (same electrodes as /eeg/" + band + "), 10 log10 uV^2, "
+           "can be negative; all five 0 = unknown (no data, filling); " + STAND + "; " + MUTED.format("0"))
           for band in EEG_BANDS),
         ("/eeg/status", ["streaming", "rate_hz", "packet_age_ms", "good_count", "moving", "label"],
          "2 Hz; parked: osc.send_status"),
@@ -155,8 +159,8 @@ def health(suffix: str, args: tuple) -> dict | None:
             issues.append((WARN, f"{int(_num(at(3)) or 0)} of {len(EEG_ELECTRODES)} electrodes ok", 3))
         if _num(at(4)) == 1:
             issues.append((WARN, "head moving", 4))
-    elif suffix.removeprefix("/eeg/") in EEG_BANDS:
-        if a and all(_num(v) == 0 for v in a):  # unknown bands are all 0 (a known row sums to 1)
+    elif suffix.removeprefix("/eeg/").removesuffix("_db") in EEG_BANDS:
+        if a and all(_num(v) == 0 for v in a):  # unknown bands are all 0 (a known relative row sums to 1)
             issues.append((WARN, "EEG " + suffix.removeprefix("/eeg/") + " unknown", 0))
     elif suffix == "/state":
         if at(0) == "disconnected":
