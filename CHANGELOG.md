@@ -6,6 +6,12 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.23.1] - 2026-12-16
+### Added
+- Room preset `jhu-room` (`config/rooms/jhu-room.toml`): 3.96 x 5.16 m, screens
+  on the front, left and right walls. Pick it with `[targets] room = "jhu-room"`.
+  No other room or default changes.
+
 ## [0.23.0] - 2026-12-11
 Head-average band power in dB back on OSC. TouchDesigner: check the
 "Engine | OSC io" sheet and `docs/osc-contract.csv` (new rows marked NEW).

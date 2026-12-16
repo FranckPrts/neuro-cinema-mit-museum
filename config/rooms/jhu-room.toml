@@ -1,0 +1,19 @@
+# JHU room geometry (screens on the front, left and right walls).
+# Metres. Picked with [targets] room = "jhu-room".
+
+[room]
+width_m = 3.9624          # A: 156 in
+depth_m = 5.1562          # B: 203 in
+ceiling_m = 3.048         # C: 120 in
+eye_height_m = 1.6002     # E: 63 in
+visitor_inset_m = 0.6096  # D: 24 in
+
+[screens]
+walls = ["front", "left", "right"]
+inset_m = 0.0366          # F: 1.44 in
+
+[gaze]
+cone_deg = 5.0
+
+[selection]
+setup = "room"
