@@ -482,11 +482,16 @@ registry = ["A=Muse-41D2", "B=Muse-0C3A", "C=Muse-....", "D=Muse-...."]  # names
 host = "0.0.0.0"   # reach it from a tablet on the same network
 ```
 
-Swap: switch the old headset off, switch a charged one on, tap its letter on
-the page, pick it up, put it back on its stand. The engine only uses a headset
-once it sees it move, so the wrong one is never locked in, and headsets
-outside `registry` are never connected. After the swap, the engine waits for
-the headset to lie still on its stand for 5 s (it learns its gyro bias there):
+Swap: switch the old headset off, switch a charged one on, tap its row on
+the page, pick it up, put it back on its stand (the page shows these as steps,
+the current one lit). The engine only uses a headset once it sees it move:
+gyro above `headsets.confirm_dps` (40 °/s) for `confirm_hold_s` (0.2 s), not
+counting the first `confirm_ignore_s` (0.5 s) of the link, whose first readings
+can spike. So the wrong one is never locked in, and headsets outside `registry`
+are never connected. After every swap (each "Use this headset" tap, the same
+letter again included; not a reconnect after a dropout), the engine waits for
+the headset to lie still on its stand for `interaction.swap_stand_s` (5 s; 10 s
+for a headset whose stand noise is not known yet) to learn its gyro bias there:
 until then a pickup is ignored, so it neither goes to `in_hands` nor calibrates
 by itself (the page says "Put headset E back on its stand"). Calibrate now still
 works, and after `interaction.swap_stand_timeout_s` (20 s) it stops waiting. Status has three states: all good, swap soon (under 20 % or 30 min

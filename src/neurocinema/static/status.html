@@ -33,18 +33,53 @@
   .action { background: var(--card); border-color: var(--accent); }
   .action h1 { color: var(--accent); }
   h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .04em; color: var(--quiet); margin: 26px 0 10px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; }
-  .hs { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px;
-        container-type: inline-size; }
-  .hs.in-use { border: 2px solid var(--ok); }
-  .hs .top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
-  /* Letter and printed number share one style; both shrink on narrow (phone) cards instead of wrapping. */
-  .hs .label, .hs .code { font-size: min(34px, 21cqi); font-weight: 700; line-height: 1; white-space: nowrap; }
-  .hs .meta { color: var(--quiet); font-size: 14px; margin: 6px 0 10px; min-height: 40px; }
-  .hs .on { display: inline-block; margin-top: 6px; padding: 3px 10px; border-radius: 999px;
-            background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok);
-            font-weight: 700; font-size: 14px; }
-  .hs .on::before { content: "\25CF  "; }
+  /* Swap steps: numbered steps above the headset rows, stuck under the top bar while the section is in view.
+     The step the engine is waiting on is lit (connecting, lift, stand). */
+  .steps { position: sticky; top: var(--topbar-h, 45px); z-index: 5; background: var(--bg);
+           display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 0 0 10px;
+           padding: 8px 0; list-style: none; counter-reset: step; }
+  .steps li { background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+              padding: 9px 10px; font-size: 13px; color: var(--quiet); counter-increment: step;
+              display: grid; grid-template-columns: 24px 1fr; grid-auto-rows: min-content; column-gap: 8px;
+              align-content: start; }
+  .steps li::before { content: counter(step); grid-row: 1 / span 3; display: inline-flex; align-items: center;
+                      justify-content: center; width: 24px; height: 24px; border-radius: 50%;
+                      border: 1px solid var(--line); font-weight: 700; font-size: 13px; color: var(--ink); }
+  .steps li b { color: var(--ink); font-size: 14px; line-height: 24px; }
+  .steps li .live { margin-top: 4px; font-weight: 700; color: var(--accent); }
+  .steps li.key { border-width: 2px; padding: 8px 9px; }
+  .steps li.now { border: 2px solid var(--accent); padding: 8px 9px; }
+  .steps li.now::before { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .steps li.done::before { content: "\2713"; background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+  @media (max-width: 760px) { .steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  /* Phones: keep the stuck steps short, small print only on the lit step. */
+  @media (max-width: 640px) { .steps li:not(.now) > span:not(.live) { display: none; } }
+  /* One headset per row: letter and printed number | state, battery, sensors (+ battery chart) | button. */
+  .hs-list { display: flex; flex-direction: column; gap: 8px; }
+  .hs { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
+        display: grid; grid-template-columns: 120px 1fr auto; align-items: center; gap: 10px 18px; }
+  .hs > button { white-space: nowrap; min-width: 150px; }
+  .hs.in-use { border: 2px solid var(--ok); padding: 11px 13px; }
+  .hs.chosen:not(.in-use) { border: 2px solid var(--accent); padding: 11px 13px; }
+  .hs .top { display: flex; align-items: center; gap: 12px; }
+  .hs .label { width: 44px; height: 44px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line);
+               display: flex; align-items: center; justify-content: center; font-size: 26px; font-weight: 700; }
+  .hs .code { font-size: 22px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .hs .body { min-width: 0; display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; }
+  .hs .info { flex: 1 1 170px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .hs .line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+  .hs .meta { color: var(--quiet); font-size: 14px; }
+  .hs .state { display: inline-block; padding: 3px 10px; border-radius: 999px; font-weight: 700; font-size: 14px;
+               border: 1px solid var(--line); color: var(--quiet); white-space: nowrap; }
+  .hs .state::before { content: "\25CF  "; }
+  .hs .state.off::before { content: "\25CB  "; }
+  .hs .state.in-use, .hs .state.on { background: var(--ok-bg); color: var(--ok); border-color: var(--ok); }
+  .hs .state.chosen { color: var(--accent); border-color: var(--accent); }
+  .hs .sensors { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .hs .sensors > * { margin: 0; }
+  @media (max-width: 640px) {
+    .hs { grid-template-columns: 1fr; }
+  }
   /* Pulse sensor on the in-use headset: on a head or not. Never shows the heart rate. */
   .hs .pulse { display: inline-block; margin: 0 0 10px; padding: 3px 10px; border-radius: 999px;
                font-weight: 600; font-size: 14px; border: 1px solid var(--line); color: var(--quiet); }
@@ -60,7 +95,7 @@
   .hs .eeg .ok, .hs .eeg .bad { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
   .hs .eeg .off { background: var(--bad-bg); color: var(--bad); border-color: var(--bad); }
   /* Battery over the last 2 hours: full width = 2 h, height = 0-100 %. Right edge is now. */
-  .hs .spark { margin: -4px 0 10px; }
+  .hs .spark { margin: 0; flex: 0 1 160px; min-width: 120px; }
   .hs .spark svg { display: block; width: 100%; height: 44px; overflow: visible; }
   .hs .spark .axis { display: flex; justify-content: space-between; color: var(--quiet); font-size: 11px; margin-top: 2px; }
   button { font: inherit; border-radius: 10px; border: 1px solid var(--line); background: var(--card);
@@ -96,7 +131,7 @@
   a { color: var(--accent); }
   [hidden] { display: none !important; }
   /* Rebuilt every second: Firefox must not anchor the scroll position to them, or the page creeps ~4 px a second. */
-  #headsets, #e-facts, #unknown, .topbar { overflow-anchor: none; }
+  #headsets, #steps, #e-facts, #unknown, .topbar { overflow-anchor: none; }
   /* Sticky top bar: plain CSS, no blur or animation, updated by the existing 1 s refresh only. */
   .topbar { position: sticky; top: 0; z-index: 10; background: var(--card); border-bottom: 1px solid var(--line); }
   .topbar nav { max-width: 860px; margin: 0 auto; padding: 8px 16px; display: flex; align-items: center; gap: 4px 14px;
@@ -219,9 +254,13 @@
 
   <section id="hs-section">
   <h2>Headsets</h2>
-  <div id="headsets" class="grid"></div>
-  <p class="small">To swap: wait until nobody wears the headset, switch the old one off and put it on the charger,
-    switch a charged one on, tap its letter here (check the # matches the number printed on the headset), then pick it up.</p>
+  <ol id="steps" class="steps" aria-label="How to swap headsets">
+    <li data-step="on"><b>New one on</b><span>switch a charged headset on</span></li>
+    <li data-step="tap"><b>Tap its row</b><span>check the # matches the number printed on it</span></li>
+    <li data-step="lift" class="key"><b>Lift it</b><span>so the engine knows it is the one</span></li>
+    <li data-step="stand" class="key"><b>Back on its stand, <span id="stand-s">5</span> s</b><span>still, until it says "Ready for a visitor"</span></li>
+  </ol>
+  <div id="headsets" class="hs-list"></div>
   </section>
 
   <h2 id="tools">Tools</h2>
@@ -574,7 +613,7 @@ function render(s) {
   $("headline").textContent = busy ? s.message : s.headline;
   $("detail").textContent = s.phase === "confirming"
     ? "Lifting it shows the engine it is the headset you chose; it is used from then on. " +
-      "Then put it back on its stand for a few seconds, before a visitor picks it up. " +
+      "Then put it back on its stand and leave it still until this says \"Ready for a visitor\". " +
       `Not lifted within ${s.confirm_s_left} s: it is released and you choose again.`
     : busy || s.headline === s.message ? "" : s.message;
 
@@ -582,35 +621,34 @@ function render(s) {
   const box = $("headsets");
   box.replaceChildren(...s.headsets.map((h) => {
     const card = document.createElement("div");
-    card.className = "hs" + (h.in_use ? " in-use" : "");
+    card.className = "hs" + (h.in_use ? " in-use" : h.chosen ? " chosen" : "");
+    const switchedOn = !h.chosen && h.seen_s_ago !== null && h.seen_s_ago < 30;
+    const [stCls, stText] = h.in_use ? ["in-use", "In use"] : h.chosen ? ["chosen", "Chosen"]
+      : switchedOn ? ["on", "Switched on"]
+      : ["off", h.seen_s_ago !== null ? `Seen ${ago(h.seen_s_ago)}` : "Not seen yet"];
     const meta = [];
-    if (h.in_use) meta.push("In use");
-    else if (h.chosen) meta.push("Chosen");
     if (h.battery !== null) meta.push(`${h.battery} %` + (h.in_use ? "" : ` (${ago(h.battery_s_ago)})`));
     if (h.minutes_left !== null && h.in_use) meta.push(`about ${h.minutes_left} min left`);
-    if (!h.chosen && h.seen_s_ago !== null) {
-      if (h.seen_s_ago >= 30) meta.push(`seen ${ago(h.seen_s_ago)}`);
-    }
-    const switchedOn = !h.chosen && h.seen_s_ago !== null && h.seen_s_ago < 30;
-    card.innerHTML = `<div class="top"><div class="label"></div><div class="code"></div></div><div class="meta"></div>`;
+    card.innerHTML = `<div class="top"><div class="label"></div><div class="code"></div></div>` +
+      `<div class="body"><div class="info"><div class="line"><span class="state"></span>` +
+      `<span class="meta"></span></div></div></div>`;
+    const body = card.querySelector(".body");
+    const info = card.querySelector(".info");
     card.querySelector(".label").textContent = h.label;
     // The number printed on the headset: the end of its Bluetooth name (Muse-1E58 -> 1E58).
     card.querySelector(".code").textContent = "#" + hwCode(h.name);
     card.querySelector(".code").title = h.name;
-    const metaEl = card.querySelector(".meta");
-    metaEl.textContent = meta.join(" · ") || (switchedOn ? "" : "Not seen yet");
-    if (switchedOn) {
-      const on = document.createElement("span");
-      on.className = "on";
-      on.textContent = "Switched on";
-      if (meta.length) metaEl.append(document.createElement("br"));
-      metaEl.append(on);
-    }
+    const stEl = card.querySelector(".state");
+    stEl.className = "state " + stCls;
+    stEl.textContent = stText;
+    card.querySelector(".meta").textContent = meta.join(" · ");
+    const sensors = document.createElement("div");
+    sensors.className = "sensors";
     if (h.in_use && pulse && PULSE[pulse]) {
       const p = document.createElement("div");
       p.className = "pulse " + pulse;
       [p.textContent, p.title] = PULSE[pulse];
-      card.appendChild(p);
+      sensors.appendChild(p);
     }
     if (h.in_use && eegContact) {
       const box = document.createElement("div");
@@ -625,9 +663,10 @@ function render(s) {
           (sig && sig.sd_uv !== null ? `\nsignal SD ${sig.sd_uv} µV (median of 250 ms epochs over 3 s)` : "");
         box.appendChild(chip);
       }
-      card.appendChild(box);
+      sensors.appendChild(box);
     }
-    if (h.in_use && h.battery_trace.length >= 2) card.appendChild(sparkline(h.battery_trace, s.swap_soon_percent));
+    if (sensors.children.length) info.appendChild(sensors);
+    if (h.in_use && h.battery_trace.length >= 2) body.appendChild(sparkline(h.battery_trace, s.swap_soon_percent));
     const b = document.createElement("button");
     b.textContent = h.chosen
       ? (h.in_use ? "In use" : s.phase === "confirming" ? "Lift it to confirm" : "Connecting…")
@@ -655,6 +694,41 @@ function render(s) {
   alertSound(s.alert);
 }
 
+// Swap stepper: light the step the engine is waiting on. Step 1 is staff-only (the engine
+// cannot see it); from the tap on, the phase (connecting, confirming) and awaiting_stand say where we are.
+const STEPS = ["on", "tap", "lift", "stand"];
+let wasAwaitingStand = false, standDoneUntil = 0;
+function renderSteps(s, e) {
+  let now = null, live = "";
+  const awaiting = !!(e && e.awaiting_stand);
+  if (wasAwaitingStand && !awaiting && e && e.state === "idle") standDoneUntil = Date.now() + 15000;
+  wasAwaitingStand = awaiting;
+  if (s && s.managed !== false && s.phase === "connecting") {
+    now = "tap"; live = "Connecting…";
+  } else if (s && s.managed !== false && s.phase === "confirming") {
+    now = "lift"; live = `Lift it now (${s.confirm_s_left} s left)`;
+  } else if (awaiting) {
+    now = "stand";
+    live = e.swap_picked_up && !e.swap_stand_s ? "Picked up too early: put it down"
+         : `Still for ${Math.floor(e.swap_stand_s || 0)} of ${e.swap_stand_needed_s} s…`;
+  }
+  // The engine's own wait (interaction.swap_stand_s; longer for a headset whose stand noise is unknown).
+  if (e && e.swap_stand_needed_s && $("stand-s").textContent !== String(e.swap_stand_needed_s))
+    $("stand-s").textContent = e.swap_stand_needed_s;
+  const allDone = !now && Date.now() < standDoneUntil;
+  const at = now ? STEPS.indexOf(now) : allDone ? STEPS.length : -1;
+  for (const li of $("steps").children) {
+    const i = STEPS.indexOf(li.dataset.step);
+    const cls = (li.classList.contains("key") ? "key " : "") + (i === at ? "now" : i < at ? "done" : "");
+    if (li.className !== cls.trim()) li.className = cls.trim();
+    let tag = li.querySelector(".live");
+    const text = i === at ? live : (allDone && i === STEPS.length - 1 ? "Ready for a visitor" : "");
+    if (!text) { if (tag) tag.remove(); continue; }
+    if (!tag) { tag = document.createElement("span"); tag.className = "live"; li.appendChild(tag); }
+    if (tag.textContent !== text) tag.textContent = text;
+  }
+}
+
 async function refresh() {
   try {
     const [hs, eng] = await Promise.all([fetch("/api/status", { cache: "no-store" }),
@@ -666,6 +740,7 @@ async function refresh() {
     const status = await hs.json();
     render(status);
     if (e && e.state) { renderEngine(e); renderCalibration(e.calibration); }
+    renderSteps(status, e);
     if (status.managed === false && lastAlert === "lost") lastAlert = "ok";  // contact is back
     $("conn").style.display = "none";
   } catch (e) {
@@ -676,6 +751,10 @@ async function refresh() {
   }
   syncTopbar();
 }
+
+// The swap steps stick just under the top bar, whose height changes with the window width.
+new ResizeObserver(([e]) => document.documentElement.style.setProperty(
+  "--topbar-h", `${Math.round(e.target.getBoundingClientRect().height)}px`)).observe(document.querySelector(".topbar"));
 
 // The top bar repeats the banner (colour dot + headline) so it stays in view while scrolling.
 // Copied from the banner the refresh above just drew: no extra request, and the DOM is only touched on a change.

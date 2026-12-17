@@ -274,8 +274,12 @@ class Engine:
             self._next_snapshot = now + 1.0 / self.cfg.osc.snapshot_rate_hz
             self.emit_snapshot()
 
-    def on_connection(self, connected: bool, now: float, headset: str | None = None) -> None:
-        """Data started or stopped. `headset` identifies the headset (None = unknown)."""
+    def on_connection(self, connected: bool, now: float, headset: str | None = None,
+                      staff_swap: bool = False) -> None:
+        """Data started or stopped. `headset` identifies the headset (None = unknown).
+        `staff_swap`: staff chose this headset and lifted it (the status page's
+        "Use this headset"), so it waits for the stand even if it is the same one;
+        False for a reconnect after a dropout."""
         if connected == self.connected:
             return
         self.connected = connected
@@ -287,7 +291,7 @@ class Engine:
         # The gap invalidates the orientation: start again. The bias learned
         # off the head belongs to the headset, so it survives if it is the same one.
         same = headset is not None and headset == self.headset
-        swapped = headset is not None and headset != self.headset
+        swapped = headset is not None and (staff_swap or headset != self.headset)
         if headset != self.headset:
             log.info("headset %s -> %s", self.headset or "?", headset or "?")
         self.headset = headset
@@ -546,11 +550,13 @@ class Engine:
 
     def swap_stand_needed_s(self) -> float:
         """Stand time a swapped-in headset needs before a visitor can wake it:
-        enough for the idle bias, and for the stand noise if none is known."""
+        `swap_stand_s`, at least enough for the idle bias, and for the stand
+        noise if none is known for the headset."""
         c, ic = self.cfg.imu, self.cfg.interaction
-        if self.floor.value() is None:
-            return max(c.idle_bias_min_s, ic.idle_floor_min_s)
-        return c.idle_bias_min_s
+        need = max(ic.swap_stand_s, c.idle_bias_min_s)
+        if self.headset is not None and self.floor.value() is None:
+            need = max(need, ic.idle_floor_min_s)
+        return need
 
     def _wait_for_stand(self, now: float, on_stand: bool) -> None:
         if on_stand and self._swap_tick is not None:
@@ -740,7 +746,8 @@ class Engine:
             "awaiting_stand": self._swap_since is not None,
             "swap_picked_up": self._swap_since is not None and self._swap_moved,
             "swap_stand_s": round(self._swap_stand_s, 1) if self._swap_since is not None else None,
-            "swap_stand_needed_s": self.swap_stand_needed_s() if self._swap_since is not None else None,
+            # Always given: the status page's swap steps say how long to leave it on its stand.
+            "swap_stand_needed_s": self.swap_stand_needed_s(),
             "swap_timeout_s_left": (round(max(0.0, ic.swap_stand_timeout_s - (now - self._swap_since)))
                                     if self._swap_since is not None else None),
             "motion_dps": None if motion is None else round(motion, 2),

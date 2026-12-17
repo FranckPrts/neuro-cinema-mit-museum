@@ -730,6 +730,38 @@ def test_the_same_headset_reconnecting_does_not_wait_again(tmp_path):
     assert not rig.engine.status(rig.t)["awaiting_stand"]
 
 
+def test_staff_choosing_the_same_headset_again_waits_for_the_stand(tmp_path):
+    """Stop using headset, then Use this headset on the same letter: a full swap
+    (lift, then the stand), unlike a dropout reconnect (seen 2026-12-17 11:32)."""
+    rig = _confirmed_by_lifting(tmp_path)
+    rig.head.set_worn(False, rig.t)
+    rig.run(rig.cfg.imu.spread_window_s + rig.cfg.imu.idle_bias_min_s + 3.0)
+    assert not rig.engine.status(rig.t)["awaiting_stand"]
+    rig.drop()
+    rig.staff_swap = True  # the manager confirmed the staff lift
+    rig.head.set_worn(True, rig.t)
+    rig.streaming = True
+    rig.run(0.5)
+    assert rig.state == State.IDLE
+    assert rig.engine.status(rig.t)["awaiting_stand"]
+    rig.head.set_worn(False, rig.t)
+    rig.run(rig.cfg.imu.spread_window_s + rig.cfg.interaction.swap_stand_s + 2.0)
+    assert not rig.engine.status(rig.t)["awaiting_stand"]
+
+
+def test_the_stand_wait_is_a_setting(tmp_path):
+    rig = _confirmed_by_lifting(tmp_path)
+    rig.cfg.interaction.swap_stand_s = 8.0
+    assert rig.engine.status(rig.t)["swap_stand_needed_s"] == 8.0
+    rig.head.set_worn(False, rig.t)
+    rig.run(rig.cfg.imu.spread_window_s + 6.0)
+    assert rig.engine.status(rig.t)["awaiting_stand"]  # 5 s would have been enough before
+    rig.run(4.0)
+    assert not rig.engine.status(rig.t)["awaiting_stand"]
+    rig.cfg.interaction.swap_stand_s = 1.0  # never below what the idle bias needs
+    assert rig.engine.swap_stand_needed_s() == rig.cfg.imu.idle_bias_min_s
+
+
 def test_the_stand_wait_can_be_turned_off(tmp_path):
     rig = _confirmed_by_lifting(tmp_path)
     rig.cfg.interaction.swap_stand_timeout_s = 0.0

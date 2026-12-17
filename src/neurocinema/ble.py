@@ -686,6 +686,8 @@ class FakeDriver:
         if (not self._lifted and self.lifted_after_s is not None
                 and now - self._connected_at >= self.lifted_after_s):
             self._lifted = True
+            if self._head.worn:  # chosen again while still "worn": lift it all the same
+                self._head.set_worn(False, now)
             self._head.set_worn(True, now)  # the put-on motion reads as a lift
         while self._t_next <= now:
             acc, gyro = self._head.step(self._t_next)

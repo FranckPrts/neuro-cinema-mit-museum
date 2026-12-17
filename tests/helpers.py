@@ -38,6 +38,7 @@ class Rig:
         self.t = 0.0
         self.streaming = True
         self.headset: str | None = None  # what the source reports as headset identity
+        self.staff_swap = False  # the next connection is a staff tap + lift (muse_direct)
 
     def run(self, seconds: float) -> None:
         dt = 1.0 / RATE_HZ
@@ -46,7 +47,8 @@ class Rig:
             self.out.clock = self.t
             if self.streaming:
                 if not self.engine.connected:
-                    self.engine.on_connection(True, self.t, headset=self.headset)
+                    self.engine.on_connection(True, self.t, headset=self.headset, staff_swap=self.staff_swap)
+                    self.staff_swap = False
                 acc, gyro = self.head.step(self.t)
                 self.engine.process(ImuSample(self.t, "acc", *acc))
                 self.engine.process(ImuSample(self.t, "gyro", *gyro))

@@ -6,6 +6,40 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.24.1] - 2026-12-17
+Headset swaps: the lift and the wait on the stand now happen every time, and the
+status page walks staff through them. No OSC change. Config: three new keys with
+defaults (below); `GET /api/engine` always gives `swap_stand_needed_s`.
+### Fixed
+- The lift that confirms a chosen headset was one gyro reading over 40 °/s:
+  on hardware it came 0.1 s after the lift step opened, in all three swaps on
+  2026-12-17, before anyone lifted it. A lift now lasts `confirm_hold_s`
+  (0.2 s, dips under 0.1 s allowed), and the first `confirm_ignore_s` (0.5 s)
+  of the link are ignored.
+- Choosing the same headset again (Stop using headset, then Use this headset on
+  the same letter) skipped the wait on the stand: the engine only waited when
+  the letter changed. Every staff tap + lift is now a full swap; a reconnect
+  after a dropout still is not, so a visitor mid-session is not interrupted.
+### Changed
+- Headsets are listed one per row instead of a grid of cards: letter badge and
+  printed number, a state pill (In use, Chosen, Switched on, Seen … ago, Not
+  seen yet) with battery, the pulse and EEG chips and battery chart for the one
+  in use, and the button on the right. Rows stack on phones.
+- The swap instructions are a four-step stepper above the list, stuck under the
+  top bar while the section is in view: new one on, tap its row, lift it, back on
+  its stand for N s (the engine's own wait). The step the engine is waiting on
+  is lit with a live line: "Connecting…", "Lift it now (N s left)", "Still for
+  N of M s…" (or "Picked up too early: put it down"), then "Ready for a
+  visitor" for 15 s.
+- The simulated headset lifts itself again when chosen a second time.
+### OSC / config
+- `headsets.confirm_hold_s` = 0.2 and `headsets.confirm_ignore_s` = 0.5 (new):
+  how a lift is told from a spike.
+- `interaction.swap_stand_s` = 5.0 (new): still time on the stand after each
+  swap (at least `imu.idle_bias_min_s`; `idle_floor_min_s` while the headset's
+  stand noise is unknown). Same wait as before by default.
+- No OSC address changed: the "Engine | OSC io" sheet needs no update.
+
 ## [0.24.0] - 2026-12-17
 Head shake re-centres again, as an option, off by default. TouchDesigner: check
 the "Engine | OSC io" sheet and `docs/osc-contract.csv` (new row marked NEW).

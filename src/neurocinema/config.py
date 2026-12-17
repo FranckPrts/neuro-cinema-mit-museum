@@ -49,6 +49,13 @@ class HeadsetsConfig:
     # gyro above this, within the timeout.
     confirm_dps: float = 40.0
     confirm_timeout_s: float = 120.0
+    # A lift is motion that lasts: gyro above `confirm_dps` for this long (dips
+    # under 0.1 s allowed). The first `confirm_ignore_s` after the link comes up
+    # are ignored: the first readings of a fresh link can spike over the
+    # threshold (until 0.24.1 one reading confirmed, 0.1 s after the lift step
+    # opened, before anyone lifted it).
+    confirm_hold_s: float = 0.2
+    confirm_ignore_s: float = 0.5
     # In use: no samples this long = lost; then retry the same headset this often.
     stale_after_s: float = 2.0
     reconnect_interval_s: float = 5.0
@@ -434,12 +441,15 @@ class InteractionConfig:
     # IN_HANDS goes straight on to calibrating (picking it up, a mid-session
     # reconnect, a handover); such a calibration on the stand goes back to IDLE.
     auto_calibrate: bool = False
-    # After a headset swap (a new headset id, e.g. staff confirmed one by
-    # lifting it), IDLE ignores motion until the headset has lain on its stand
-    # for `imu.idle_bias_min_s` (`idle_floor_min_s` while its stand noise is
-    # unknown), so the first visitor calibrates with the bias and stand noise
-    # learned there, not on the staff member's hand. Woken anyway after this
-    # long, for a headset handed straight to a visitor. 0 = off.
+    # After a headset swap (staff chose one on the status page and lifted it,
+    # the same letter as before included; or a new headset id), IDLE ignores
+    # motion until the headset has lain still on its stand for `swap_stand_s`
+    # (at least `imu.idle_bias_min_s`; `idle_floor_min_s` while its stand noise
+    # is unknown), so the first visitor calibrates with the bias and stand
+    # noise learned there, not on the staff member's hand. A reconnect after a
+    # dropout is not a swap. Woken anyway after `swap_stand_timeout_s`, for a
+    # headset handed straight to a visitor. 0 = off.
+    swap_stand_s: float = 5.0
     swap_stand_timeout_s: float = 20.0
     start_phase: str = "choosing"
 

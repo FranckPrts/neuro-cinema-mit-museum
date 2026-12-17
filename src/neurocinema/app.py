@@ -213,7 +213,9 @@ class App:
         now = source.now()
         connected = source.connected()
         if connected != self.engine.connected:
-            self.engine.on_connection(connected, now, headset=source.headset_id() if connected else None)
+            take = getattr(source, "take_staff_swap", None)  # muse_direct: staff tap + lift
+            self.engine.on_connection(connected, now, headset=source.headset_id() if connected else None,
+                                      staff_swap=bool(connected and take and take()))
         self._step_worn(connected)
         if self.heart:
             self._step_heart(now, connected)

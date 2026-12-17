@@ -67,6 +67,66 @@ def test_staff_swap_is_used_only_once_lifted():
     assert h.snap["current"] == "A"
 
 
+def _confirming(**cfg):
+    h = Harness(lifted_after_s=None, **cfg)
+    h.m.submit("select", "A")
+    h.run(1.0)
+    assert h.m.phase == Phase.CONFIRMING
+    return h
+
+
+def _gyro(h, t, dps):
+    from neurocinema.ble import ImuReading
+    return h.m._lifted(ImuReading("A", "gyro", t, dps, 0.0, 0.0), h.clock.t)
+
+
+def test_a_single_gyro_spike_does_not_confirm():
+    # Seen 2026-12-17: confirmed 0.1 s after the lift step opened, on one reading.
+    h = _confirming()
+    h.clock.t += 1.0  # past confirm_ignore_s
+    t = 50.0
+    assert not _gyro(h, t, 300.0)
+    for i in range(1, 30):  # then still on the stand
+        assert not _gyro(h, t + i / 104, 1.0)
+    assert not _gyro(h, t + 0.5, 300.0)  # a new spike starts over
+
+
+def test_a_lift_is_motion_lasting_confirm_hold_s():
+    h = _confirming()
+    h.clock.t += 1.0
+    t, lifted = 50.0, []
+    for i in range(40):
+        dps = 10.0 if i % 7 == 3 else 80.0  # brief dips under the threshold are allowed
+        lifted.append(_gyro(h, t + i / 104, dps))
+    first = lifted.index(True)
+    assert first / 104 >= h.cfg.confirm_hold_s
+    assert first / 104 < h.cfg.confirm_hold_s + 0.05
+
+
+def test_motion_right_after_the_link_comes_up_is_ignored():
+    h = _confirming()
+    h.m.phase_since = h.clock.t  # the link just came up
+    assert all(not _gyro(h, 50.0 + i / 104, 300.0) for i in range(40))  # 0.4 s < confirm_ignore_s
+
+
+def test_staff_swap_is_flagged_once_and_not_for_a_dropout():
+    h = Harness(reconnect_interval_s=2.0)
+    h.use("A")
+    assert h.m.take_staff_swap()  # staff tapped and lifted it
+    assert not h.m.take_staff_swap()  # once
+    h.driver.link_up = False
+    h.driver.switched_on.discard("Muse-AAAA")
+    h.run(6.0)
+    h.driver.switched_on.add("Muse-AAAA")
+    h.run(5.0)
+    assert h.m.phase == Phase.ACTIVE
+    assert not h.m.take_staff_swap()  # a reconnect after a dropout is not a swap
+    h.m.submit("release")
+    h.run(1.0)
+    h.use("A")  # the same letter again
+    assert h.m.take_staff_swap()
+
+
 def test_headset_not_lifted_is_released():
     h = Harness(lifted_after_s=None, confirm_timeout_s=10.0)
     h.m.submit("select", "B")

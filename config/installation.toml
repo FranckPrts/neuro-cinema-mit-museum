@@ -16,6 +16,8 @@ scan_timeout_s = 5.0
 connect_attempts = 3
 confirm_dps = 40.0            # a chosen headset is used once lifted (gyro above this)...
 confirm_timeout_s = 120.0     # ...within this time, otherwise it is released
+confirm_hold_s = 0.2          # a lift = gyro above confirm_dps this long (dips under 0.1 s allowed)...
+confirm_ignore_s = 0.5        # ...not counting the first 0.5 s of the link (its first readings can spike)
 stale_after_s = 2.0           # in use: no samples this long = lost
 reconnect_interval_s = 5.0    # then retry the same headset this often
 offline_after_s = 60.0        # status "offline" after this long without a headset in use
@@ -207,7 +209,8 @@ idle_tilt_deg = 0.0           # or tilted this far from the calibration pose (0 
 idle_tilt_s = 3.0             # ...for this long
 wake_dps = 30.0               # motion that takes IDLE to IN_HANDS (picked up)
 auto_calibrate = false       # mode at startup: true = picking it up calibrates by itself (no TouchDesigner); false = wait for /cmd/recalibrate. Status page / /cmd/auto_calibrate switch it live
-swap_stand_timeout_s = 20.0   # after a swap, stay idle until it lay on its stand (or this long; 0 = off)
+swap_stand_s = 5.0            # after each staff swap (tap + lift, same letter too), still on its stand this long before a visitor can wake it (min imu.idle_bias_min_s; idle_floor_min_s while its stand noise is unknown)...
+swap_stand_timeout_s = 20.0   # ...or until this long after the swap (0 = off: no stand wait)
 start_phase = "choosing"      # "choosing" or "watching"
 
 [osc]

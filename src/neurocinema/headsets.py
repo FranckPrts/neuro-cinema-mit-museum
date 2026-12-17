@@ -124,6 +124,9 @@ class HeadsetManager:
         self._scan_failures = 0
         self._next_connect = now
         self._confirm_deadline = 0.0
+        self._lift_from: float | None = None  # first reading of the lift in progress (confirming)
+        self._lift_last = 0.0  # its latest reading above confirm_dps
+        self._staff_swap = False  # a staff-confirmed headset the engine has not taken yet
         self._last_receive: float | None = None
         self._rate = RateMeter()
         self._commands: queue.Queue[tuple] = queue.Queue()
@@ -278,6 +281,7 @@ class HeadsetManager:
                 self._set_phase(Phase.ACTIVE, now, f"Headset {label} connected.")
             else:
                 self._confirm_deadline = now + self.cfg.confirm_timeout_s
+                self._lift_from = None
                 code = self.headsets[label].name.removeprefix("Muse-")
                 self._set_phase(Phase.CONFIRMING, now, f"Lift headset {label} (#{code}) off its stand to confirm it, then put it back.")
         elif kind == "connect_failed":
@@ -306,7 +310,8 @@ class HeadsetManager:
             if r.label != self.current:
                 continue
             if self.phase == Phase.CONFIRMING:
-                if r.kind == "gyro" and math.sqrt(r.x * r.x + r.y * r.y + r.z * r.z) >= self.cfg.confirm_dps:
+                if r.kind == "gyro" and self._lifted(r, now):
+                    self._staff_swap = True
                     self._set_phase(Phase.ACTIVE, now, f"Headset {r.label} in use.")
                 continue
             if self.phase in (Phase.ACTIVE, Phase.RECONNECTING):
@@ -319,6 +324,28 @@ class HeadsetManager:
             self._last_receive = now
             out.sort(key=lambda s: s.t)
         return out
+
+    def _lifted(self, r, now: float) -> bool:
+        """A gyro reading while confirming: True once the lift has lasted `confirm_hold_s`."""
+        if now - self.phase_since < self.cfg.confirm_ignore_s:
+            return False  # the first readings of a fresh link can spike
+        if math.sqrt(r.x * r.x + r.y * r.y + r.z * r.z) >= self.cfg.confirm_dps:
+            if self._lift_from is None:
+                self._lift_from = r.t
+            self._lift_last = r.t
+            return r.t - self._lift_from >= self.cfg.confirm_hold_s
+        if self._lift_from is not None and r.t - self._lift_last > self._LIFT_GAP_S:
+            self._lift_from = None  # it stopped moving: not a lift yet
+        return False
+
+    _LIFT_GAP_S = 0.1  # a lift may dip under confirm_dps this long
+
+    def take_staff_swap(self) -> bool:
+        """True once per headset staff chose and confirmed by lifting it (the
+        engine then waits for the stand, even for the same letter as before);
+        False for a reconnect after a dropout."""
+        swap, self._staff_swap = self._staff_swap, False
+        return swap
 
     def _lost(self, now: float) -> None:
         self.worker.request_disconnect()
