@@ -56,6 +56,8 @@
   @media (max-width: 640px) { .steps li:not(.now) > span:not(.live) { display: none; } }
   /* One headset per row: letter and printed number | state, battery, sensors (+ battery chart) | button. */
   .hs-list { display: flex; flex-direction: column; gap: 8px; }
+  /* The engine's buttons (calibrate, hand over, stand, re-centre), under the headset rows. */
+  .hs-actions { margin-top: 12px; }
   .hs { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px;
         display: grid; grid-template-columns: 120px 1fr auto; align-items: center; gap: 10px 18px; }
   .hs > button { white-space: nowrap; min-width: 150px; }
@@ -154,8 +156,6 @@
     .topbar #tb-head, .topbar .name { display: none; }
   }
   section, h2[id] { scroll-margin-top: 56px; }
-  /* Room below the last section, so a top-bar link can bring any section, the last one too, up under the bar. */
-  #alerts-section { min-height: calc(100vh - 56px); }
   details.help { margin-top: 12px; }
   details.help summary { cursor: pointer; color: var(--quiet); font-size: 14px; }
   .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12px; font-weight: 700;
@@ -174,11 +174,6 @@
       <span id="tb-head"></span></a>
     <span class="ver" title="Engine version (CHANGELOG.md)">v{{NC_VERSION}}</span>
     <span style="flex:1"></span>
-    <a href="#engine">Engine</a>
-    <a href="#calibration">Calibration</a>
-    <a href="#hs-section" class="hs-only">Headsets</a>
-    <a href="#tools">Tools</a>
-    <a href="#alerts">Alerts</a>
     <a href="/osc" target="_blank" rel="noopener" class="tab"
        title="New tab: every OSC address in and out, with its last value">OSC ↗</a>
     <a href="/eeg" target="_blank" rel="noopener" class="tab"
@@ -194,18 +189,31 @@
   <div id="banner" class="banner"><h1 id="headline">Loading…</h1><p id="detail"></p></div>
   <p id="conn" class="small">Cannot reach the engine. Is the computer on and nc-engine running?</p>
 
+  <section id="hs-section">
+  <h2>Headsets</h2>
+  <div id="hs-managed">
+  <ol id="steps" class="steps" aria-label="How to swap headsets">
+    <li data-step="on"><b>New one on</b><span>switch a charged headset on</span></li>
+    <li data-step="tap"><b>Tap its row</b><span>check the # matches the number printed on it</span></li>
+    <li data-step="lift" class="key"><b>Lift it</b><span>so the engine knows it is the one</span></li>
+    <li data-step="stand" class="key"><b>Back on its stand, <span id="stand-s">5</span> s</b><span>still, until it says "Ready for a visitor"</span></li>
+  </ol>
+  <div id="headsets" class="hs-list"></div>
+  </div>
+    <div class="row hs-actions">
+      <button id="calibrate" class="primary" title="sends /nc/cmd/recalibrate">Calibrate now</button>
+      <button id="handover" title="sends /nc/cmd/handover">Hand over</button>
+      <button id="putdown" title="sends /nc/cmd/idle">Headset is on its stand</button>
+      <button id="recentre" title="sends /nc/cmd/reset">Re-centre</button>
+    </div>
+  </section>
+
   <h2 id="engine">Engine</h2>
   <div class="card">
     <div class="estate"><span id="e-state">…</span> <span id="e-since" class="small"></span></div>
     <div id="e-bar" class="bar"><div></div></div>
     <p id="e-detail" class="small"></p>
     <dl id="e-facts" class="facts"></dl>
-    <div class="row">
-      <button id="calibrate" class="primary" title="sends /nc/cmd/recalibrate">Calibrate now</button>
-      <button id="handover" title="sends /nc/cmd/handover">Hand over</button>
-      <button id="putdown" title="sends /nc/cmd/idle">Headset is on its stand</button>
-      <button id="recentre" title="sends /nc/cmd/reset">Re-centre</button>
-    </div>
     <p class="small">Calibration starts:</p>
     <div class="mode" role="group" aria-label="Calibration starts">
       <button id="mode-td" title="sends /nc/cmd/auto_calibrate 0">When TouchDesigner says so</button>
@@ -244,25 +252,6 @@
     </details>
   </div>
 
-  <section id="calib-section">
-  <h2 id="calibration">Calibration and setup</h2>
-  <div class="card">
-    <dl id="c-facts" class="facts"></dl>
-    <p class="small">Read only. The setup and room come from the config files (restart the engine to change them).</p>
-  </div>
-  </section>
-
-  <section id="hs-section">
-  <h2>Headsets</h2>
-  <ol id="steps" class="steps" aria-label="How to swap headsets">
-    <li data-step="on"><b>New one on</b><span>switch a charged headset on</span></li>
-    <li data-step="tap"><b>Tap its row</b><span>check the # matches the number printed on it</span></li>
-    <li data-step="lift" class="key"><b>Lift it</b><span>so the engine knows it is the one</span></li>
-    <li data-step="stand" class="key"><b>Back on its stand, <span id="stand-s">5</span> s</b><span>still, until it says "Ready for a visitor"</span></li>
-  </ol>
-  <div id="headsets" class="hs-list"></div>
-  </section>
-
   <h2 id="tools">Tools</h2>
   <div class="row">
     <button id="reconnect" class="hs-only">Reconnect</button>
@@ -289,6 +278,14 @@
     </form>
     <p id="n-result" class="small" style="margin-bottom:0"></p>
     <p id="n-muted" class="small" style="margin-bottom:0"></p>
+  </div>
+  </section>
+
+  <section id="calib-section">
+  <h2 id="calibration">Calibration and setup</h2>
+  <div class="card">
+    <dl id="c-facts" class="facts"></dl>
+    <p class="small">Read only. The setup and room come from the config files (restart the engine to change them).</p>
   </div>
   </section>
 </main>
@@ -604,7 +601,7 @@ function sparkline(trace, swapAt) {
 
 function render(s) {
   managed = s.managed !== false;
-  $("hs-section").style.display = managed ? "" : "none";
+  $("hs-managed").style.display = managed ? "" : "none";
   for (const b of document.querySelectorAll(".hs-only")) b.style.display = managed ? "" : "none";
   if (!managed) return;
   hsPhase = s.phase;

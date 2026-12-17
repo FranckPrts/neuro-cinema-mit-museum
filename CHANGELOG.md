@@ -6,6 +6,16 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.24.2] - 2026-12-17
+Status page layout: the headsets come first. No OSC, config or API change.
+### Changed
+- Status page order: Headsets first (under the banner), then Engine, Tools,
+  Staff alerts, and Calibration and setup last. Calibrate now, Hand over,
+  Headset is on its stand and Re-centre moved from the Engine card to under the
+  headset rows (they stay shown without a managed headset).
+- The top bar keeps only the links to the other pages (OSC, EEG, Heart,
+  Diagram, Viewer); the links to sections of this page are gone.
+
 ## [0.24.1] - 2026-12-17
 Headset swaps: the lift and the wait on the stand now happen every time, and the
 status page walks staff through them. No OSC change. Config: three new keys with
