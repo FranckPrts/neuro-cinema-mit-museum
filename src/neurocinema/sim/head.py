@@ -107,8 +107,8 @@ class VirtualHead:
         if pitch is not None:
             self.target_pitch = pitch
 
-    # Head movements for tests and benches (the engine no longer reads
-    # gestures): a quick pitch dip, and a fast left-right oscillation.
+    # Head movements for tests and benches: a quick pitch dip (the engine
+    # reads no nods), and a fast left-right shake (re-centre, when switched on).
     def nod(self, t: float) -> None:
         self._gestures.append(("nod", t, 16.0))
 

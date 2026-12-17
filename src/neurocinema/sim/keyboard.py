@@ -25,6 +25,7 @@ simulator keys:
   k                  calibrate now (as TouchDesigner's /cmd/recalibrate)
   v                  hand over (as /cmd/handover: the session ends, in_hands)
   r                  zero yaw (as /cmd/reset)
+  h                  head shake (re-centres when shake re-centre is on)
   ?                  this help
   q                  quit
 """
@@ -88,7 +89,7 @@ simulated headsets: choose one on the status page, then press o to pick it up
 
 # Keys that need a connected headset to act on.
 HEAD_KEYS = frozenset(("left", "right", "up", "down", "a", "d", "w", "x", "1", "2", "3",
-                       "t", "b", "0", "o"))
+                       "t", "b", "0", "h", "o"))
 
 
 class SimKeyboard:
@@ -151,6 +152,11 @@ class SimKeyboard:
             h.look(pitch=-12)
         elif key == "0":
             h.look(yaw=0, pitch=0)
+        elif key == "h":
+            h.shake(now)
+            on = self.engine.shake_recentre
+            self._say("head shake" + ("" if on else " (shake re-centre is off: status page to switch it on)"))
+            return
         elif key == "o":
             h.set_worn(not h.worn, now)
             self._say("headset on" if h.worn else "headset off")

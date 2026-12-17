@@ -87,6 +87,7 @@ CATALOG: dict[str, list[tuple[str, list[str], str]]] = {
         ("/cmd/handover", [], "end the session: active -> in_hands"),
         ("/cmd/auto_calibrate", ["on"], "1 = calibrate on pickup, 0 = wait for /cmd/recalibrate"),
         ("/cmd/reset", [], "zero yaw"),
+        ("/cmd/shake_recentre", ["on"], "1 = a head shake re-centres yaw, 0 = off (default)"),
         ("/cmd/idle", [], "back to attract mode"),
         ("/cmd/phase", ["phase"], "choosing | watching"),
         ("/cmd/restart_stream", [], "reconnect the current headset"),

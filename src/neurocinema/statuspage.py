@@ -24,6 +24,7 @@
          idle            the headset is off (on its stand)
          reset           re-centre yaw (visitor faces the middle)
          auto_calibrate  {"args": [1]} calibrate on pickup, [0] wait for TouchDesigner
+         shake_recentre  {"args": [1]} a head shake re-centres yaw, [0] off (default)
     GET  /api/status   the headset manager's snapshot, or {"managed": false}
     POST /api/select   {"label": "B"}   use headset B (staff then lift it)
     POST /api/release  stop using the current headset

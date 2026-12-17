@@ -4,8 +4,9 @@ Layer A of the Neurocinema installation. A visitor wearing a Muse 2 faces one of
 three screens (one full-height target per screen: left, middle, right). The
 engine streams where they aim and how long they have faced a target;
 TouchDesigner decides what was chosen, and when to re-centre (`/nc/cmd/reset`)
-or calibrate for the next visitor (`/nc/cmd/recalibrate`). There are no head
-gestures (nod and shake were removed in 0.16.0). Splitting each screen into a
+or calibrate for the next visitor (`/nc/cmd/recalibrate`). There is no nod
+(removed in 0.16.0); a head shake can re-centre, off by default (0.24.0,
+[Shake re-centre](#shake-re-centre)). Splitting each screen into a
 **top** and **bottom** half (six targets) is parked, one setting away (see
 [Selection areas](#selection-areas)). The engine reads the headset's accelerometer + gyroscope and sends everything to
 TouchDesigner over OSC. It recovers from dropouts and crashes by
@@ -268,6 +269,9 @@ and shows on the OSC monitor under that address (the page names it on hover):
   work) calibrates by itself, as before `in_hands` existed. It lasts until the
   engine restarts; `interaction.auto_calibrate` sets the mode at startup. The
   page shows the current mode (it is not sent on OSC).
+- **Head shake re-centres: Off / On**: [Shake re-centre](#shake-re-centre).
+  Off by default and after a restart, unless `shake.recentre = true`. Next to
+  it: when the last shake was seen, or "re-centring when still".
 
 | Button | OSC command |
 |---|---|
@@ -276,6 +280,7 @@ and shows on the OSC monitor under that address (the page names it on hover):
 | Headset is on its stand | `/nc/cmd/idle` |
 | Re-centre | `/nc/cmd/reset` |
 | Calibration starts: when TouchDesigner says so / when picked up | `/nc/cmd/auto_calibrate 0` / `1` |
+| Head shake re-centres: Off / On | `/nc/cmd/shake_recentre 0` / `1` |
 
 The card's **Worn** line is `/nc/worn` with the evidence behind it: on a head,
 in hands, not worn or no data, the reason, what the pulse sensor says, how many
@@ -878,14 +883,30 @@ changing clears it.
   (`/nc/cmd/recalibrate`, `/nc/cmd/start`, Calibrate now) is never rejected
   that way: a very still head can be as quiet as a stand (headset E: 0.39 °/s
   worn against a 0.41 °/s line).
-- The engine does not select (since 0.16.0: no nods, no shakes, no
+- The engine does not select (since 0.16.0: no nods, no
   `/nc/state/selected`). TouchDesigner decides what was chosen from
   `/nc/state/target` and `/nc/progress/dwell`, which rises from 0 to 1 over
   `min_dwell_s` (1 s) of facing the same target and stays at 1 until the
   target changes.
-- Yaw is integrated from the gyro and drifts. Only `/nc/cmd/reset` (the visitor
+- Yaw is integrated from the gyro and drifts. `/nc/cmd/reset` (the visitor
   faces the middle screen) and a calibration zero it, so TouchDesigner (or
-  staff, with Re-centre) chooses when.
+  staff, with Re-centre) chooses when; with shake re-centre on, the visitor can
+  too.
+
+### Shake re-centre
+
+Off by default (0.24.0; shake detection was removed in 0.16.0 and only its
+re-centre came back). Switched by the status page's **Head shake re-centres**
+buttons or `/nc/cmd/shake_recentre 0|1` while running, by `shake.recentre` at
+startup. While `active`, a head shake (left-right-left: the yaw rate swings at
+least `min_lobes` = 3 times, each above `peak_dps`, more yaw than pitch) drops
+the target (`/nc/state/target -1`); once the head has been still for
+`settle_s` (0.3 s; `timeout_s`, 3 s, at the latest) yaw is zeroed exactly as by
+`/nc/cmd/reset`: `/nc/event reset`, and the target comes back. The state stays
+`active` (no `resetting`), nothing selects, and a nod does nothing. A shake fast
+enough to clip the gyro (245 °/s) still re-centres: the zeroing after it erases
+the yaw lost while clipped. In the simulator `h` shakes the head. Settings in
+`[shake]` (`config/installation.toml`).
 - Pitch is measured against gravity and does not drift. It only limits the
   targets (more than `max_pitch_deg`, 40°, above or below = no target),
   unless the top/bottom split is on (below).
@@ -985,7 +1006,7 @@ split (`.0` top, `.1` bottom): `"1"`, `"2.1"`. `"-1"` = none.
 | `/nc/progress/putdown` | 0.0 to 1.0 | 30 Hz, always: as still as the stand for `idle_still_s` → `idle`, from `active` or `in_hands` (drops to 0 when the headset moves) |
 | `/nc/phase` | `choosing` / `watching` | on change, and every second. Echoes `/nc/cmd/phase`; nothing in the engine depends on it since the camera relay was removed (0.22.0) |
 | `/nc/worn` | worn (int: `-1` no data, `0` on its stand, `1` on a head, `2` in hands), reason (string) | on change, every second, and on `/cmd/snapshot`. EEG and `/nc/heart` stream whatever it says (since v0.17.0): gate on 1 alone. When it goes to -1 the EEG signal sends 0.0 once. With `osc.mute_when_not_worn`: while 0 or -1, signal 0.0, bands 0 and heart `60 0 -1 0` once, then nothing. See [Not worn](#not-worn-nc-worn) |
-| `/nc/event` | name [args] | `engine_started <version>` (version string e.g. `0.12.3`, since 0.12.3; older engines send no arg), `engine_stopped`, `calibrated`, `calibration_slow`, `reset`, `setup <name>` (`nod`, `shake`, `selected`, `nod_ignored` were removed in 0.16.0) |
+| `/nc/event` | name [args] | `engine_started <version>` (version string e.g. `0.12.3`, since 0.12.3; older engines send no arg), `engine_stopped`, `calibrated`, `calibration_slow`, `reset` (also after a head shake, with shake re-centre on), `setup <name>` (`nod`, `shake`, `selected`, `nod_ignored` were removed in 0.16.0) |
 
 Removed in 0.22.0: `/nc/auto_calibrate` (the status page shows the calibration mode), and `/nc/setup`, `/nc/calib/imu`, `/nc/calib/room` (the status page's [Calibration and setup](#status-page-calibrate-put-down-re-centre) card, `"calibration"` in `GET /api/engine`).
 
@@ -997,6 +1018,7 @@ TouchDesigner → engine (default `127.0.0.1:7001`):
 | `/nc/cmd/handover` | end the visitor's session now (`active` → `in_hands`); ignored in other states |
 | `/nc/cmd/auto_calibrate` `0\|1` | calibration mode: 0 = wait for `/nc/cmd/recalibrate` (default), 1 = calibrate by itself on pickup (no TouchDesigner). Until the engine restarts |
 | `/nc/cmd/reset` | zero yaw now (the visitor faces the middle screen); from `idle` or `in_hands` only while a calibration is held |
+| `/nc/cmd/shake_recentre` `0\|1` | 1 = a head shake while `active` re-centres (as `/nc/cmd/reset`, after the head settles), 0 = off (default). Until the engine restarts; not echoed on OSC (status page). Since 0.24.0 |
 | `/nc/cmd/idle` | back to attract mode |
 | `/nc/cmd/phase` `choosing\|watching` | set the phase, echoed on `/nc/phase`; nothing in the engine depends on it since 0.22.0 |
 | `/nc/cmd/restart_stream` | reconnect the current headset |

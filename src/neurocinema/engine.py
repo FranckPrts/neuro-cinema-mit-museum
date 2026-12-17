@@ -5,6 +5,7 @@
 
     ACTIVE ──/cmd/recalibrate (or /cmd/start)──► CALIBRATING   (ends the visitor's session)
     ACTIVE ──/cmd/reset──► ACTIVE (yaw zeroed)
+    ACTIVE ──head shake, then still (shake_recentre on)──► ACTIVE (yaw zeroed)
     IN_HANDS ──on its stand for idle_still_s──► IDLE
     ACTIVE ──/cmd/handover──► IN_HANDS
     ACTIVE ──not worn (as still as the stand)──► IDLE
@@ -25,7 +26,13 @@ goes back to IDLE, so the stand pose is never taken for "straight ahead". A
 calibration someone asked for (/cmd/recalibrate, /cmd/start, the status page)
 is never rejected that way: a very still head can be as quiet as a stand.
 
-The engine does not select: there are no head gestures. In ACTIVE it streams
+Shake re-centre (`shake_recentre`; starts from `shake.recentre`, off by
+default, switched while running by /cmd/shake_recentre 0|1 or the status
+page): in ACTIVE a head shake drops the target and, once the head is still
+(`shake.settle_s`, or `shake.timeout_s` at the latest), zeroes yaw as
+/cmd/reset does (/event reset). It is not a state: the engine stays ACTIVE.
+
+The engine does not select: there is no nod. In ACTIVE it streams
 where the visitor is aiming (/aimTile, /aimUv, /state/target) and how long they
 have faced the target (/progress/dwell); TouchDesigner decides what was chosen.
 TouchDesigner also decides when a new visitor needs a calibration: a
@@ -51,6 +58,7 @@ import numpy as np
 
 from .config import Config, ConfigError, TargetsConfig, repo_path, room_path
 from .fusion import CalibrationError, Calibrator, NoiseFloor, make_fusion
+from .gestures import Gesture, OscillationDetector
 from .room import RoomError, load_room, wall_aim, wrap_deg
 from .samples import ImuSample
 from .standnoise import StandNoiseStore
@@ -142,6 +150,13 @@ class Engine:
         log.info("selection setup %s: %s", self.setup_name, self.setups[self.setup_name].describe())
         self.targets = TargetTracker(cfg.targets, self.setups[self.setup_name])
         self.calibrator = Calibrator(cfg.calibration.still_s)
+        self.shake = OscillationDetector("shake", cfg.shake)
+        # Shake re-centre switch, and the shake waiting for the head to settle
+        # (when it was seen; None = none), stillness since, last shake seen.
+        self.shake_recentre = cfg.shake.recentre
+        self._shake_at: float | None = None
+        self._shake_still_since: float | None = None
+        self._last_shake: float | None = None
         self.room = aim_room(cfg.targets)  # for /aimTile, /aimUv
         self.phase = Phase(cfg.interaction.start_phase)
         self.state = State.DISCONNECTED
@@ -220,8 +235,14 @@ class Engine:
             return
 
         if self.state == State.ACTIVE:
-            if self.targets.update(t, self.fusion.yaw_deg, self.fusion.pitch_deg):
-                self._target_pending = True
+            f = self.fusion
+            if self.shake_recentre and self._shake_at is None:
+                g = self.shake.update(t, f.yaw_rate, f.pitch_rate)
+                if g is not None:
+                    self._on_shake(g)
+            if self._shake_at is None:  # the target is held off until the re-centre
+                if self.targets.update(t, f.yaw_deg, f.pitch_deg):
+                    self._target_pending = True
 
     def tick(self, now: float) -> None:
         ic = self.cfg.interaction
@@ -234,6 +255,8 @@ class Engine:
                 self._calibration_slow_sent = True
                 self._event("calibration_slow")
 
+        if self.state == State.ACTIVE and self._shake_at is not None:
+            self._settle_shake(now)
         if self.state == State.ACTIVE:
             self._check_not_worn(now)
         elif self.state == State.IN_HANDS:
@@ -269,6 +292,7 @@ class Engine:
             log.info("headset %s -> %s", self.headset or "?", headset or "?")
         self.headset = headset
         self.fusion.reset(keep_idle_bias=same)
+        self.shake.reset()
         if self._resume_session:
             self._to_in_hands(now, "headset back during a session")
         else:
@@ -299,6 +323,12 @@ class Engine:
                 log.warning("ignoring /cmd/auto_calibrate %r (expected 0 or 1)", args)
                 return
             self.set_auto_calibrate(on, now)
+        elif name == "shake_recentre":
+            on = _flag(args[0]) if args else None
+            if on is None:
+                log.warning("ignoring /cmd/shake_recentre %r (expected 0 or 1)", args)
+                return
+            self.set_shake_recentre(on)
         elif name == "idle":
             if self.connected:
                 self._set_state(State.IDLE, now, "command idle")
@@ -329,6 +359,14 @@ class Engine:
             log.info("calibration mode -> %s", "auto (on pickup)" if on else "on command (TouchDesigner)")
             if on and self.state == State.IN_HANDS:
                 self._start_calibration(now, "auto_calibrate switched on", auto=True)
+
+    def set_shake_recentre(self, on: bool) -> None:
+        """Switch shake re-centre on or off (see the module docstring)."""
+        if on != self.shake_recentre:
+            self.shake_recentre = on
+            self.shake.reset()
+            self._shake_at = self._shake_still_since = None
+            log.info("shake re-centre -> %s", "on" if on else "off")
 
     def _command_setup(self, name: str) -> None:
         """/cmd/setup <name>: switch selection setup. No name: re-read the
@@ -402,6 +440,9 @@ class Engine:
         if new in (State.ACTIVE, State.IN_HANDS):
             self._idle_still_since = None
             self._idle_tilt_since = None
+        # A shake belongs to one stretch of ACTIVE: leaving it drops a pending re-centre.
+        self.shake.reset()
+        self._shake_at = self._shake_still_since = None
         self.out.send(f"{self.p}/state", new.value)
 
     def _finish_calibration(self, t: float) -> None:
@@ -439,7 +480,29 @@ class Engine:
         self._clear_target()
         log.info("yaw zeroed (%s)", why)
         self._event("reset")
+        self._shake_at = self._shake_still_since = None
+        self.shake.reset()
         self._set_state(State.ACTIVE, now, f"reset by {why}")
+
+    def _on_shake(self, g: Gesture) -> None:
+        """A head shake while tracking: drop the target and wait for the head
+        to settle before zeroing yaw (`_settle_shake`)."""
+        log.info("head shake (%d swings, peak %.0f deg/s): re-centre when still", g.lobes, g.peak_dps)
+        self._last_shake = g.t
+        self._shake_at = g.t
+        self._shake_still_since = None
+        self._clear_target()
+
+    def _settle_shake(self, now: float) -> None:
+        sc = self.cfg.shake
+        if self.fusion.stillness.is_still():
+            if self._shake_still_since is None:
+                self._shake_still_since = now
+        else:
+            self._shake_still_since = None
+        settled = self._shake_still_since is not None and now - self._shake_still_since >= sc.settle_s
+        if settled or now - self._shake_at >= sc.timeout_s:
+            self._apply_reset(now, "head shake")
 
     @property
     def awaiting_stand(self) -> bool:
@@ -658,6 +721,9 @@ class Engine:
             "connected": self.connected,
             "phase": self.phase.value,
             "auto_calibrate": self.auto_calibrate,
+            "shake_recentre": self.shake_recentre,
+            "shake_pending": self._shake_at is not None,
+            "shake_s_ago": None if self._last_shake is None else round(max(0.0, now - self._last_shake)),
             "setup": self.setup_name,
             "backend": self.cfg.imu.backend,
             "calibrated": f.calibrated,

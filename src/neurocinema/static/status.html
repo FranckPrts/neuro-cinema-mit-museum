@@ -176,12 +176,18 @@
       <button id="mode-td" title="sends /nc/cmd/auto_calibrate 0">When TouchDesigner says so</button>
       <button id="mode-auto" title="sends /nc/cmd/auto_calibrate 1">When the headset is picked up</button>
     </div>
+    <p class="small">Head shake re-centres: <span id="shake-last" class="small"></span></p>
+    <div class="mode" role="group" aria-label="Head shake re-centres">
+      <button id="shake-off" title="sends /nc/cmd/shake_recentre 0">Off</button>
+      <button id="shake-on" title="sends /nc/cmd/shake_recentre 1">On</button>
+    </div>
     <details class="help">
     <summary>What these buttons and modes do</summary>
     <p class="small">Each button sends the engine the same command TouchDesigner would: Calibrate now =
       <code>/nc/cmd/recalibrate</code>, Hand over = <code>/nc/cmd/handover</code>, Headset is on its stand =
       <code>/nc/cmd/idle</code>, Re-centre = <code>/nc/cmd/reset</code>, the two calibration modes =
-      <code>/nc/cmd/auto_calibrate 0</code> / <code>1</code>. They show on the <a href="/osc">OSC monitor</a>
+      <code>/nc/cmd/auto_calibrate 0</code> / <code>1</code>, head shake re-centres Off / On =
+      <code>/nc/cmd/shake_recentre 0</code> / <code>1</code>. They show on the <a href="/osc">OSC monitor</a>
       under those addresses.</p>
     <p class="small"><b>Calibration starts when TouchDesigner says so</b> (the museum): picking the headset up
       puts it in a visitor's hands, and calibration waits for <code>/nc/cmd/recalibrate</code> or Calibrate now.
@@ -196,6 +202,10 @@
       <b>Headset is on its stand:</b> when the engine has not noticed by itself; it then learns the gyro bias
       while the headset rests (leave it still at least 5 s, better 10).
       <b>Re-centre:</b> the visitor faces the middle screen; resets the left/right drift.</p>
+    <p class="small"><b>Head shake re-centres</b> (off by default): while tracking, a visitor shaking their
+      head (left-right-left) re-centres by themselves: the highlight drops during the shake, and once the head
+      is still again, facing the middle screen, yaw is zeroed as with Re-centre. Nothing else changes; a nod
+      does nothing. Back to Off when the engine restarts, unless <code>shake.recentre = true</code>.</p>
     </details>
   </div>
 
@@ -302,6 +312,8 @@ $("calibrate").onclick = () => post("/api/engine/recalibrate");
 $("handover").onclick = () => post("/api/engine/handover");
 $("mode-td").onclick = () => post("/api/engine/auto_calibrate", { args: [0] });
 $("mode-auto").onclick = () => post("/api/engine/auto_calibrate", { args: [1] });
+$("shake-off").onclick = () => post("/api/engine/shake_recentre", { args: [0] });
+$("shake-on").onclick = () => post("/api/engine/shake_recentre", { args: [1] });
 $("putdown").onclick = () => post("/api/engine/idle");
 $("recentre").onclick = () => post("/api/engine/reset");
 $("release").onclick = () => {
@@ -456,6 +468,12 @@ function renderEngine(e) {
   $("mode-auto").classList.toggle("on", !!e.auto_calibrate);
   $("mode-td").setAttribute("aria-pressed", String(!e.auto_calibrate));
   $("mode-auto").setAttribute("aria-pressed", String(!!e.auto_calibrate));
+  $("shake-off").classList.toggle("on", !e.shake_recentre);
+  $("shake-on").classList.toggle("on", !!e.shake_recentre);
+  $("shake-off").setAttribute("aria-pressed", String(!e.shake_recentre));
+  $("shake-on").setAttribute("aria-pressed", String(!!e.shake_recentre));
+  $("shake-last").textContent = e.shake_pending ? "shake seen, re-centring when still"
+    : e.shake_s_ago != null ? `last shake ${ago(e.shake_s_ago)}` : "";
   $("putdown").disabled = !e.connected || e.state === "idle";
   $("recentre").disabled = !tracking;
 

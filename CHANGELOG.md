@@ -6,6 +6,28 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.24.0] - 2026-12-17
+Head shake re-centres again, as an option, off by default. TouchDesigner: check
+the "Engine | OSC io" sheet and `docs/osc-contract.csv` (new row marked NEW).
+### Added
+- Shake re-centre: with it on, a head shake while `active` drops the target
+  and, once the head is still (`shake.settle_s`, 0.3 s; `shake.timeout_s`, 3 s,
+  at the latest), zeroes yaw as `/nc/cmd/reset` does. No state change (no
+  `resetting`), no nod, no selection: only the re-centre from 0.16.0 is back.
+  The shake detector (`gestures.py`) is restored as it was.
+- Status page: **Head shake re-centres: Off / On** switch in the Engine card,
+  with when the last shake was seen; `"shake_recentre"`, `"shake_pending"` and
+  `"shake_s_ago"` in `GET /api/engine`.
+- Simulator: `h` shakes the head again.
+### OSC / config
+- New command `/nc/cmd/shake_recentre 0|1` (also `POST /api/engine/shake_recentre`):
+  until the engine restarts; not echoed on OSC.
+- A shake's re-centre sends `/nc/event reset`, as `/nc/cmd/reset` does
+  (`/nc/event shake` stays removed).
+- Config: new `[shake]` section (`recentre = false` at startup, detector
+  thresholds, `settle_s`, `timeout_s`). `[gestures]` (nod) stays removed and
+  its error now points to `[shake]`.
+
 ## [0.23.1] - 2026-12-16
 ### Added
 - Room preset `jhu-room` (`config/rooms/jhu-room.toml`): 3.96 x 5.16 m, screens

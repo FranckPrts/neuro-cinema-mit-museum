@@ -360,6 +360,45 @@ class TargetsConfig:
 
 
 @dataclass
+class OscillationConfig:
+    """A head gesture: alternating lobes of angular velocity on one axis
+    (gestures.py)."""
+
+    enter_dps: float = 30.0
+    exit_dps: float = 12.0
+    peak_dps: float = 60.0
+    min_lobes: int = 2
+    max_gap_s: float = 0.35
+    max_lobe_s: float = 0.6
+    # Primary-axis motion must exceed the other axis by this factor.
+    dominance: float = 1.5
+    cooldown_s: float = 0.8
+    # Direction the first lobe must have: -1 negative, 1 positive, 0 either.
+    first_sign: int = 0
+
+
+@dataclass
+class ShakeConfig(OscillationConfig):
+    """Head shake = re-centre (as /cmd/reset), while tracking (ACTIVE).
+
+    Off by default; `recentre` is the setting at startup, and the status page
+    and /cmd/shake_recentre 0|1 switch it while running. A shake (yaw rate
+    swinging left/right `min_lobes` times) zeroes yaw once the head has been
+    still for `settle_s` (it faces the middle screen again), or after
+    `timeout_s` at the latest. No state change: the engine stays ACTIVE; the
+    target drops (-1) at the shake and comes back after the re-centre. There
+    is no nod: the engine does not select (TouchDesigner does)."""
+
+    enter_dps: float = 35.0
+    exit_dps: float = 15.0
+    peak_dps: float = 70.0
+    min_lobes: int = 3
+    recentre: bool = False
+    settle_s: float = 0.3
+    timeout_s: float = 3.0
+
+
+@dataclass
 class InteractionConfig:
     # /progress/dwell reaches 1.0 after facing the target this long.
     min_dwell_s: float = 1.0
@@ -447,6 +486,7 @@ class Config:
     calibration: CalibrationConfig = field(default_factory=CalibrationConfig)
     targets: TargetsConfig = field(default_factory=TargetsConfig)
     interaction: InteractionConfig = field(default_factory=InteractionConfig)
+    shake: ShakeConfig = field(default_factory=ShakeConfig)
     osc: OscConfig = field(default_factory=OscConfig)
     logging: LoggingConfig = field(default_factory=LoggingConfig)
 
@@ -528,6 +568,11 @@ class Config:
             raise ConfigError("interaction.start_phase must be 'choosing' or 'watching'")
         if self.interaction.min_dwell_s <= 0:
             raise ConfigError("interaction.min_dwell_s must be positive")
+        sh = self.shake
+        if sh.settle_s < 0 or sh.timeout_s <= 0:
+            raise ConfigError("shake.settle_s must be >= 0 and shake.timeout_s positive")
+        if sh.min_lobes < 2 or not 0 < sh.exit_dps <= sh.enter_dps <= sh.peak_dps:
+            raise ConfigError("shake: needs min_lobes >= 2 and 0 < exit_dps <= enter_dps <= peak_dps")
         for dest in self.osc.destinations:
             parse_host_port(dest)
         if not self.osc.prefix.startswith("/"):
@@ -587,15 +632,16 @@ _REMOVED_KEYS = {
             "headsets are set in [headsets] registry (source.kind = 'muse_direct')",
     "interaction.selected_hold_s": "the selected state is gone, and since 0.16.0 the engine "
                                    "does not select at all (TouchDesigner does)",
-    "gestures": "nod and shake were removed in 0.16.0: the engine does not select (TouchDesigner "
-                "does, from /state/target and /progress/dwell); /cmd/reset zeroes yaw",
+    "gestures": "nods were removed in 0.16.0: the engine does not select (TouchDesigner "
+                "does, from /state/target and /progress/dwell); a shake that re-centres is back "
+                "in 0.24.0 as the [shake] section (recentre = true)",
     "interaction.nod_cooldown_s": "nods were removed in 0.16.0 (the engine does not select)",
     "interaction.reanchor_gain": "selections were removed in 0.16.0, and with them the yaw pull "
                                  "towards the selected screen",
-    "interaction.reset_settle_s": "the resetting state (after a shake) was removed in 0.16.0; "
-                                  "/cmd/reset zeroes yaw at once",
-    "interaction.reset_timeout_s": "the resetting state (after a shake) was removed in 0.16.0; "
-                                   "/cmd/reset zeroes yaw at once",
+    "interaction.reset_settle_s": "the resetting state was removed in 0.16.0; a shake's settle "
+                                  "time is shake.settle_s (0.24.0)",
+    "interaction.reset_timeout_s": "the resetting state was removed in 0.16.0; a shake's settle "
+                                   "timeout is shake.timeout_s (0.24.0)",
     "camera": "the camera relay (/nc/cam/*, port 7004) was removed in 0.22.0; delete the [camera] section",
 }
 

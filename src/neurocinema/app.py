@@ -51,7 +51,7 @@ EEG_RATE_WINDOW_S = 2.0
 # Engine commands the status page may send (see Engine.command). Each button is
 # the OSC command of the same name, /<prefix>/cmd/<name> [args]: it goes through
 # the same handler, with the same arguments, as one from TouchDesigner.
-PAGE_COMMANDS = ("recalibrate", "handover", "idle", "reset", "auto_calibrate")
+PAGE_COMMANDS = ("recalibrate", "handover", "idle", "reset", "auto_calibrate", "shake_recentre")
 # Arguments a page command may carry: a few plain OSC values.
 PAGE_MAX_ARGS = 4
 

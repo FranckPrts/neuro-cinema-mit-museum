@@ -157,8 +157,8 @@ def test_targets_follow_the_room_screen_edges():
 
 @pytest.mark.parametrize("text, says", [
     ("[interaction]\nselected_hold_s = 2.0\n", "does not select"),
-    ("[gestures.nod]\npeak_dps = 40\n", "nod and shake were removed"),
-    ("[gestures.shake]\npeak_dps = 70\n", "nod and shake were removed"),
+    ("[gestures.nod]\npeak_dps = 40\n", "nods were removed"),
+    ("[gestures.shake]\npeak_dps = 70\n", r"\[shake\] section"),
     ("[interaction]\nnod_cooldown_s = 2.0\n", "nods were removed"),
     ("[interaction]\nreanchor_gain = 0.5\n", "yaw pull"),
     ("[interaction]\nreset_settle_s = 0.3\n", "resetting state"),
