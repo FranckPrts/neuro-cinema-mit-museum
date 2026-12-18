@@ -6,6 +6,19 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [Unreleased]
+The 3D viewer page moves from port 8080 to 8090: Windows can reserve 8080
+(Hyper-V/WSL/Docker port ranges), and the viewer then stopped with
+`WinError 10013`.
+### Changed
+- `viewer/nc_viewer.py` serves http://127.0.0.1:8090 by default; `--http-port`
+  still picks another. The status pages' "Viewer" links, `nc-start`,
+  `nc-cleanup` and the docs follow. The Windows-only `--http-port 8090` in the
+  VS Code viewer task is gone (it is the default now).
+### Fixed
+- A viewer port that can't be opened prints the reason and what to try
+  instead of a traceback.
+
 ## [0.25.0] - 2026-12-18
 Room files: each screen can have its own four gaps to its wall's edges, for
 projectors that can't be centred on their walls. Existing room files unchanged.

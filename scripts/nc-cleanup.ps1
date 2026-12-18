@@ -67,11 +67,11 @@ if ($found) {
 }
 
 # 7000 TouchDesigner, 7001 engine commands, 7002 monitor, 7003 viewer, 7004 camera -> engine, 7005 OSC recorder,
-# 8080 viewer page, 8081 status page.
+# 8081 status page, 8090 viewer page.
 $busy = @()
 $busy += @(Get-NetUDPEndpoint -LocalPort (7000..7005) -ErrorAction SilentlyContinue |
     ForEach-Object { [pscustomobject]@{ Pid = $_.OwningProcess; Addr = "UDP $($_.LocalAddress):$($_.LocalPort)" } })
-$busy += @(Get-NetTCPConnection -State Listen -LocalPort 8080, 8081 -ErrorAction SilentlyContinue |
+$busy += @(Get-NetTCPConnection -State Listen -LocalPort 8081, 8090 -ErrorAction SilentlyContinue |
     ForEach-Object { [pscustomobject]@{ Pid = $_.OwningProcess; Addr = "TCP $($_.LocalAddress):$($_.LocalPort)" } })
 if ($busy.Count -gt 0) {
     Write-Host 'ports still in use (e.g. TouchDesigner on 7000):'
@@ -80,5 +80,5 @@ if ($busy.Count -gt 0) {
         Write-Host ('  {0,-16} pid {1,-7} {2}' -f $name, $b.Pid, $b.Addr)
     }
 } else {
-    Write-Host 'ports 7000-7005, 8080, 8081 are free'
+    Write-Host 'ports 7000-7005, 8081, 8090 are free'
 }

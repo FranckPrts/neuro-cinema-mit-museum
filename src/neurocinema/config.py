@@ -212,7 +212,7 @@ class StatusPageConfig:
     # same network.
     enabled: bool = True
     host: str = "127.0.0.1"
-    port: int = 8081  # 8080 is the 3D viewer
+    port: int = 8081  # 8090 is the 3D viewer
 
 
 @dataclass

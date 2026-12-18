@@ -109,8 +109,6 @@
       "label": "Viewer (three.js)",
       "type": "shell",
       "command": "python viewer/nc_viewer.py --osc-port 7003",
-      // Windows often reserves 8080 (Hyper-V/WSL/Docker port ranges): WinError 10013. Page at http://127.0.0.1:8090.
-      "windows": { "command": "python viewer/nc_viewer.py --osc-port 7003 --http-port 8090" },
       "isBackground": true,
       "problemMatcher": []
     },

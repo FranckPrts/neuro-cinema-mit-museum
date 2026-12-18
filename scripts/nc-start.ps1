@@ -33,5 +33,5 @@ Start-Part 'viewer'  'python viewer/nc_viewer.py --osc-port 7003'
 
 Write-Host ''
 Write-Host 'Neurocinema is starting in three windows (engine, monitor, viewer).'
-Write-Host 'Status page: http://127.0.0.1:8081   Viewer: http://127.0.0.1:8080'
+Write-Host 'Status page: http://127.0.0.1:8081   Viewer: http://127.0.0.1:8090'
 Write-Host 'To stop: double-click "Stop Neurocinema.bat".'

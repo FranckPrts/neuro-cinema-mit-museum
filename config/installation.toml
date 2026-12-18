@@ -98,7 +98,7 @@ refractory_s = 0.25           # ignore this long after each candidate
 [status_page]
 enabled = true                # staff page: engine state, calibrate / put down / re-centre; headsets with muse_direct
 host = "127.0.0.1"            # "0.0.0.0" to reach it from a tablet on the same network
-port = 8081                   # 8080 is the 3D viewer (viewer/nc_viewer.py)
+port = 8081                   # 8090 is the 3D viewer (viewer/nc_viewer.py)
 
 [notify]
 # Phone / desktop alerts for staff through ntfy (https://ntfy.sh).

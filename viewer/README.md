@@ -12,7 +12,7 @@ are listed in the log card. Separate from `nc-monitor`, which is unchanged.
 
 ```bash
 nc-engine --sim                    # or nc-engine with the headset
-python viewer/nc_viewer.py         # opens http://127.0.0.1:8080
+python viewer/nc_viewer.py         # opens http://127.0.0.1:8090
 ```
 
 It listens on OSC port 7000, like `nc-monitor`, so only one of them (or

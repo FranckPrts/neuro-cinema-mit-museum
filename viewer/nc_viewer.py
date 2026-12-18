@@ -3,7 +3,7 @@
 Listens to the engine's OSC output (like nc-monitor) and relays it to a
 browser page over Server-Sent Events. Standard library + python-osc only.
 
-    python viewer/nc_viewer.py            # then open http://127.0.0.1:8080
+    python viewer/nc_viewer.py            # then open http://127.0.0.1:8090
 
 Port 7000 can only be bound by one program. To run alongside TouchDesigner
 or nc-monitor, add "127.0.0.1:7003" to osc.destinations and pass --osc-port 7003.
@@ -228,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--osc-host", default="127.0.0.1")
     p.add_argument("--osc-port", type=int, default=7000, help="port the engine sends to (default 7000)")
     p.add_argument("--prefix", default="/nc")
-    p.add_argument("--http-port", type=int, default=8080, help="port of the web page (default 8080)")
+    p.add_argument("--http-port", type=int, default=8090, help="port of the web page (default 8090)")
     p.add_argument("-c", "--config", type=Path, action="append",
                    help="TOML config file (repeatable; default config/installation.toml then config/local.toml)")
     p.add_argument("--room", type=Path, default=None,
@@ -264,7 +264,14 @@ def main(argv: list[str] | None = None) -> int:
         base = f"http://127.0.0.1:{cfg.status_page.port}"
         threading.Thread(target=poll_status_page, args=(hub, base), daemon=True).start()
 
-    http = ThreadingHTTPServer(("127.0.0.1", args.http_port), make_handler(hub, config_paths, room_file))
+    try:
+        http = ThreadingHTTPServer(("127.0.0.1", args.http_port), make_handler(hub, config_paths, room_file))
+    except OSError as e:
+        print(f"cannot serve the viewer page on 127.0.0.1:{args.http_port}: {e}\n"
+              "Another program may be using the port, or Windows may have reserved it "
+              "(Hyper-V/WSL/Docker; list: netsh interface ipv4 show excludedportrange protocol=tcp). "
+              "Pass another one with --http-port.", file=sys.stderr)
+        return 1
     http.daemon_threads = True
     url = f"http://127.0.0.1:{args.http_port}"
     print(f"nc-viewer v{__version__}: OSC in on {args.osc_host}:{args.osc_port}, viewer at {url} (Ctrl-C to stop)")

@@ -45,11 +45,11 @@ else
 fi
 
 # 7000 TouchDesigner, 7001 engine commands, 7002 monitor, 7003 viewer, 7004 camera -> engine, 7005 OSC recorder,
-# 8080 viewer page, 8081 status page.
-busy=$(lsof +c 0 -nP -iUDP:7000-7005 -iTCP:8080-8081 -sTCP:LISTEN 2>/dev/null | tail -n +2)
+# 8081 status page, 8090 viewer page.
+busy=$(lsof +c 0 -nP -iUDP:7000-7005 -iTCP:8081 -iTCP:8090 -sTCP:LISTEN 2>/dev/null | tail -n +2)
 if [ -n "$busy" ]; then
   echo "ports still in use (e.g. TouchDesigner on 7000):"
   echo "$busy" | awk '{printf "  %-16s pid %-7s %s\n", $1, $2, $9}'
 else
-  echo "ports 7000-7005, 8080, 8081 are free"
+  echo "ports 7000-7005, 8081, 8090 are free"
 fi

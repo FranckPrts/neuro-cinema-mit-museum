@@ -40,5 +40,5 @@ start_part viewer  "python viewer/nc_viewer.py --osc-port 7003"
 
 echo
 echo "Neurocinema is starting in three Terminal windows (engine, monitor, viewer)."
-echo "Status page: http://127.0.0.1:8081   Viewer: http://127.0.0.1:8080"
+echo "Status page: http://127.0.0.1:8081   Viewer: http://127.0.0.1:8090"
 echo "To stop: double-click \"Stop Neurocinema.command\"."

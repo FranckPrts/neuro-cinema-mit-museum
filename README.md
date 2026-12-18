@@ -142,7 +142,7 @@ and run `nc-monitor --port 7002`.
 
 ```bash
 nc-engine                     # headset -> /nc/... on 7000
-python viewer/nc_viewer.py    # receives it, http://127.0.0.1:8080
+python viewer/nc_viewer.py    # receives it, http://127.0.0.1:8090
 ```
 
 One OSC port can be received by one program, but any number can send to it.
