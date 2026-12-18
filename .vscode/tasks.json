@@ -44,8 +44,9 @@
       "command": "bash scripts/nc-setup-env.sh",
       "options": { "shell": { "executable": "/bin/bash", "args": ["-c"] } },
       "windows": {
-        "command": "${workspaceFolder}\\scripts\\nc-setup-env.ps1",
-        "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"] } }
+        // Relative path: a folder path with spaces makes VS Code quote it as & '...', which -File rejects.
+        "command": ".\\scripts\\nc-setup-env.ps1",
+        "options": { "cwd": "${workspaceFolder}", "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"] } }
       },
       "presentation": { "panel": "dedicated", "reveal": "always", "focus": true, "clear": true },
       "problemMatcher": []
@@ -56,8 +57,8 @@
       "command": "bash scripts/nc-setup-env.sh --fresh",
       "options": { "shell": { "executable": "/bin/bash", "args": ["-c"] } },
       "windows": {
-        "command": "${workspaceFolder}\\scripts\\nc-setup-env.ps1 --fresh",
-        "options": { "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"] } }
+        "command": ".\\scripts\\nc-setup-env.ps1 --fresh",
+        "options": { "cwd": "${workspaceFolder}", "shell": { "executable": "powershell.exe", "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"] } }
       },
       "presentation": { "panel": "dedicated", "reveal": "always", "focus": true, "clear": true },
       "problemMatcher": []
