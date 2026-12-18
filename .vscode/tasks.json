@@ -28,7 +28,8 @@
       "cwd": "${workspaceFolder}",
       "shell": {
         "executable": "powershell.exe",
-        "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}\\scripts\\nc-venv-shell.ps1", "-c"]
+        // Relative path (resolved from cwd above): a folder path with spaces breaks -File, as in the setup tasks.
+        "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\scripts\\nc-venv-shell.ps1", "-c"]
       }
     }
   },
