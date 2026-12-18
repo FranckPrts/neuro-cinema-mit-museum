@@ -6,6 +6,29 @@ OSC and config changes are listed under their own heading, so receivers
 (TouchDesigner) can scan for them. Versions up to 0.12.2 were numbered
 afterwards, from the git history.
 
+## [0.25.0] - 2026-12-18
+Room files: each screen can have its own four gaps to its wall's edges, for
+projectors that can't be centred on their walls. Existing room files unchanged.
+### Added
+- `neurocinema.room.screen_gaps` and `screen_rect`; the viewer's `screenGaps` /
+  `screenRect` in `gaze_projection.js`.
+- `python -m neurocinema.room` prints each screen's gaps.
+- JHU room file: measured size (150 x 240 in) and per-screen gaps.
+### Changed
+- Viewer (screens drawn, gaze hit, room check targets, gaze line) and camera
+  bench (top/bottom divider) use each screen's own rectangle.
+### OSC / config
+- Room files: new `[screens.left]`, `[screens.middle]`, `[screens.right]`, each
+  with `top_m`, `bottom_m`, `left_m`, `right_m` (metres; left and right as seen
+  facing that screen). Any gap left out is `screens.inset_m`. A gap that leaves
+  no screen, or an unknown gap key, stops the engine with an error.
+- Screen centres and column bounds come from each screen's own edges, so they
+  move in a room with off-centre gaps.
+- `/nc/aimTile`, `/nc/aimUv`: same addresses and ranges. In a room with
+  per-screen gaps, v is per screen (screens can differ in height) and u 0.5 is
+  not straight ahead when the side screens differ in width. Nothing changes
+  for rooms without them.
+
 ## [0.24.2] - 2026-12-17
 Status page layout: the headsets come first. No OSC, config or API change.
 ### Changed

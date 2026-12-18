@@ -217,8 +217,14 @@ and still play.
 4. Pick the room: `[targets] room` in `config/local.toml`, `"onx"` (20 ft
    square test room, the default) or `"mit-museum"` (250 x 234 in). Each is a
    file in `config/rooms/` (room size, where the visitor stands, eye height,
-   which walls have screens); measure and fill in the UNCONFIRMED values, or
-   add a file for a new room. The engine works out the screens' yaws and edges
+   which walls have screens, the gaps between each screen and its wall's
+   edges); measure and fill in the UNCONFIRMED values, or add a file for a new
+   room. The "Measuring a new room" guide walks through the tape measurements
+   and writes the file. Screens are centred on their walls (one gap,
+   `screens.inset_m`, on every edge) unless `[screens.left]`,
+   `[screens.middle]` or `[screens.right]` give that screen its own
+   `top_m`, `bottom_m`, `left_m`, `right_m` (left and right as seen facing
+   it); any gap left out is `inset_m`. The engine works out the screens' yaws and edges
    from it (`[targets] from_room = true`), and the viewer reads
    the same config, so both use the same room. It is read at startup:
    restart them to change rooms. `python -m neurocinema.room [name]` prints the
@@ -1050,13 +1056,15 @@ always belongs to a wall.
   end, 1 = the right screen's right end. It does not restart from one screen
   to the next. Each screen takes its share by width (MIT Museum: left
   0–0.326, front 0.326–0.674, right 0.674–1; the front screen is wider). The
-  3.7 cm corner gaps between screens are left out: u holds at the join while
-  the gaze crosses one.
+  corner gaps between screens (MIT Museum 3.7 cm each side; per screen when the
+  room file gives its own gaps) are left out: u holds at the join while the
+  gaze crosses one. With off-centre screens, straight ahead is no longer u 0.5.
 - Past the strip's ends u carries on in metres along the walls and round the
   back wall, below 0 on the left side and above 1 on the right, flipping
   between the two straight behind the visitor (yaw 180°).
-- **v**: metres above the screen's bottom edge ÷ screen height (the screens
-  share a height). It runs 0 to 1 across the screen and carries on linearly
+- **v**: metres above the screen's bottom edge ÷ screen height, each screen's
+  own (they differ when the room file gives screens their own top and bottom
+  gaps). It runs 0 to 1 across the screen and carries on linearly
   past its edges: v = 1.5 is half a screen height above the top. v is clamped
   to -2..3 (it grows without bound as the pitch nears ±90°).
 - **tile** (`/aimTile`) is 0..2 while the gaze is on that wall's screen. Above

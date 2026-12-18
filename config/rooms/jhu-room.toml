@@ -2,15 +2,35 @@
 # Metres. Picked with [targets] room = "jhu-room".
 
 [room]
-width_m = 3.9624          # A: 156 in
-depth_m = 5.1562          # B: 203 in
+width_m = 3.81            # A: 150 in
+depth_m = 6.096           # B: 240 in
 ceiling_m = 3.048         # C: 120 in
 eye_height_m = 1.6002     # E: 63 in
 visitor_inset_m = 0.6096  # D: 24 in
 
 [screens]
 walls = ["front", "left", "right"]
-inset_m = 0.0366          # F: 1.44 in
+inset_m = 0.0366          # any gap not given below (all are given here)
+
+# Gaps G, picture edge to wall edge, as you face that screen.
+# Left screen: left_m is by the back wall. Right screen: right_m is.
+[screens.left]
+top_m = 0.1128            # G: 4.44 in
+bottom_m = 0.1128         # G: 4.44 in
+left_m = 2.5512           # G: 100.44 in
+right_m = 0.1128          # G: 4.44 in
+
+[screens.middle]
+top_m = 0.0366            # G: 1.44 in
+bottom_m = 0.2906         # G: 11.44 in
+left_m = 0.0366           # G: 1.44 in
+right_m = 0.2906          # G: 11.44 in
+
+[screens.right]
+top_m = 0.2906            # G: 11.44 in
+bottom_m = 0.2906         # G: 11.44 in
+left_m = 0.2906           # G: 11.44 in
+right_m = 0.2906          # G: 11.44 in
 
 [gaze]
 cone_deg = 5.0

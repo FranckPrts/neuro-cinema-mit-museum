@@ -27,9 +27,8 @@ class PanelMapper:
 
     def midline_height(self, wall: str) -> float:
         """Height (m) of the top/bottom divider on a wall screen."""
-        w = rg.walls(self.cfg)[wall]
-        inset = self.cfg["screens"]["inset_m"]
-        return inset + self.split * (w["height"] - 2 * inset)
+        _, bottom, _, height = rg.screen_rect(self.cfg, wall)
+        return bottom + self.split * height
 
     def midline_pitch(self, wall: str, point) -> float:
         """Pitch from the eye to the divider, straight above or below a point on that wall."""

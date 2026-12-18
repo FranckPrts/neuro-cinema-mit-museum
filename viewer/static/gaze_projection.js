@@ -15,6 +15,20 @@ import * as THREE from "three";
 
 const D2R = Math.PI / 180;
 
+// Gaps (m) around the screen on a wall, as seen facing it; as room.screen_gaps:
+// the screen's [screens.left|middle|right] table, else screens.inset_m.
+const SCREEN_OF_WALL = { left: "left", front: "middle", right: "right" };
+export function screenGaps(screens, wall) {
+  const own = screens[SCREEN_OF_WALL[wall]] || {};
+  const g = (k) => own[k] ?? screens.inset_m;
+  return { top: g("top_m"), bottom: g("bottom_m"), left: g("left_m"), right: g("right_m") };
+}
+// The screen in its wall's frame, as room.screen_rect: u0, v0 (m) and size.
+export function screenRect(screens, wall, wallWidth, wallHeight) {
+  const g = screenGaps(screens, wall);
+  return { u0: g.left, v0: g.bottom, width: wallWidth - g.left - g.right, height: wallHeight - g.top - g.bottom };
+}
+
 // Shared uniforms (same objects in every material, so one update drives all).
 function makeUniforms(roomOrigin, eye, coneDeg) {
   return {
@@ -180,7 +194,7 @@ export class GazeProjection {
       left: { origin: V(-hw, 0, back), u: V(0, 0, -1), normal: V(1, 0, 0), width: R.depth_m },
     };
     this.height = H;
-    this.inset = S.inset_m;
+    this.screensConf = S;
     this.screenWalls = new Set(S.walls);
 
     const bare = (alpha) => new THREE.ShaderMaterial({
@@ -198,14 +212,14 @@ export class GazeProjection {
     // Screens.
     this.screens = {};
     for (const name of S.walls) {
-      const w = this.walls[name], i = S.inset_m;
-      const sw = w.width - 2 * i, sh = H - 2 * i;
+      const w = this.walls[name], r = screenRect(S, name, w.width, H);
+      const sw = r.width, sh = r.height;
       const tex = testPattern(name, sw, sh);
       const mat = new THREE.ShaderMaterial({
         uniforms: { ...this.uniforms, uTex: { value: tex } },
         vertexShader: VERT, fragmentShader: SCREEN_FRAG, side: THREE.FrontSide,
       });
-      const o = w.origin.clone().addScaledVector(w.u, i).add(V(0, i, 0));
+      const o = w.origin.clone().addScaledVector(w.u, r.u0).add(V(0, r.v0, 0));
       const mesh = new THREE.Mesh(quad(o, w.u, up, sw, sh, 0.004), mat);
       this.group.add(mesh);
       this.screens[name] = { mesh, mat, pattern: tex, width: sw, height: sh };
@@ -254,11 +268,11 @@ export class GazeProjection {
       pitch: Math.atan2(p.y - e.y, Math.hypot(p.x - e.x, p.z - e.z)) / D2R };
     const w = this.walls[best.name];
     if (w) {
-      const i = this.inset, s = this.screens[best.name];
+      const r = screenRect(this.screensConf, best.name, w.width, this.height), s = this.screens[best.name];
       out.u = p.clone().sub(w.origin).dot(w.u);
       out.v = p.y;
-      out.su = (out.u - i) / (w.width - 2 * i);
-      out.sv = (out.v - i) / (this.height - 2 * i);
+      out.su = (out.u - r.u0) / r.width;
+      out.sv = (out.v - r.v0) / r.height;
       out.onScreen = !!s && out.su >= 0 && out.su <= 1 && out.sv >= 0 && out.sv <= 1;
     }
     return out;

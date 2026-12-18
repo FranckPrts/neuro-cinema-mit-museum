@@ -46,6 +46,11 @@ MAX_DT_S = 0.25
 GYRO_CLIP_DPS = 244.5
 # Clipped samples closer together than this are one burst (one log line).
 _CLIP_BURST_GAP_S = 0.5
+# Accelerometer declip (ImuConfig.declip_accel): acc y baseline follows the
+# head while gyro z is below this; estimates are capped at _DECLIP_MAX_DPS.
+_DECLIP_BASE_BELOW_DPS = 60.0
+_DECLIP_BASE_TAU_S = 1.0
+_DECLIP_MAX_DPS = 1000.0
 
 
 class CalibrationError(RuntimeError):
@@ -258,6 +263,8 @@ class Fusion:
         # Gyro samples at full scale since the engine started (not reset).
         self.clipped_samples = 0
         self._clip_burst: list[float] = []  # [first t, last t, count] of the current burst
+        # Clipped samples filled in from the accelerometer (declip_accel).
+        self.declipped_samples = 0
         self._forget_idle_bias()
         self.reset()
 
@@ -281,6 +288,8 @@ class Fusion:
         self.last_gyro: np.ndarray | None = None  # raw, deg/s
         self._t_gyro: float | None = None
         self._t_acc: float | None = None
+        self._last_acc: np.ndarray | None = None
+        self._acc_y_base: float | None = None
         self.stillness.clear()
         self.spread.clear()
 
@@ -300,6 +309,8 @@ class Fusion:
         self._t_gyro = t
         self.last_gyro = w
         self._count_clipping(t, w)
+        if self.cfg.declip_accel:
+            w = self._declip(w)
         self.stillness.add_gyro(t, w)
         self.spread.add(t, w)
         self._track_gyro(w, dt)
@@ -341,6 +352,14 @@ class Fusion:
             return
         dt = None if self._t_acc is None else t - self._t_acc
         self._t_acc = t
+        self._last_acc = a
+        if self.cfg.declip_accel:
+            g = self.last_gyro
+            if self._acc_y_base is None:
+                self._acc_y_base = float(a[1])
+            elif g is not None and abs(float(g[2])) < _DECLIP_BASE_BELOW_DPS and dt is not None:
+                k = dt / (_DECLIP_BASE_TAU_S + dt)
+                self._acc_y_base += k * (float(a[1]) - self._acc_y_base)
         norm = _norm(a)
         self.stillness.add_acc(t, norm)
         if norm < 0.3:
@@ -360,6 +379,23 @@ class Fusion:
                      "yaw may have slipped until the next /cmd/reset or calibration",
                      burst[2], burst[1] - burst[0])
             self._clip_burst = []
+
+    def _declip(self, w: np.ndarray) -> np.ndarray:
+        """EXPERIMENTAL: replace a clipped gyro z with the rate implied by the
+        centripetal acceleration on accelerometer y (latest acc sample)."""
+        z = float(w[2])
+        if abs(z) < GYRO_CLIP_DPS or self._last_acc is None or self._acc_y_base is None:
+            return w
+        dev = float(self._last_acc[1]) - self._acc_y_base
+        if dev <= 0:
+            return w
+        est = min(math.degrees(math.sqrt(dev / self.cfg.declip_k_g)), _DECLIP_MAX_DPS)
+        if est <= abs(z):
+            return w
+        self.declipped_samples += 1
+        w = w.copy()
+        w[2] = math.copysign(est, z)
+        return w
 
     # --- how "up" is tracked (the part a backend replaces) -------------------
 

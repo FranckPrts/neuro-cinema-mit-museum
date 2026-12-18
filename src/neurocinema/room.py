@@ -11,6 +11,11 @@ x = visitor's right, -z = straight ahead (yaw 0). Engine convention:
 
 Each wall has a 2D frame as seen from inside the room, facing it:
 u runs left to right from the wall's bottom-left corner, v runs up from the floor.
+
+Each screen sits inside its wall with four gaps (top, bottom, left, right as
+seen facing it), from [screens.left], [screens.middle] and [screens.right];
+a gap a file leaves out is screens.inset_m (the same on every edge, so the
+screen is centred on its wall).
 """
 
 from __future__ import annotations
@@ -31,7 +36,12 @@ DEFAULTS: dict = {
     },
     "screens": {
         "walls": ["front", "left", "right"],  # unconfirmed
-        "inset_m": 1.44 * 0.0254,
+        "inset_m": 1.44 * 0.0254,     # every gap not given per screen below
+        # Per-screen gaps (m) from the projection's edge to the wall's edge, as
+        # seen facing that screen: top_m, bottom_m, left_m, right_m.
+        "left": {},
+        "middle": {},
+        "right": {},
     },
     "gaze": {"cone_deg": 5.0},
     # Selection setup this room starts with when [targets] setup is empty:
@@ -41,6 +51,8 @@ DEFAULTS: dict = {
 }
 
 WALL_NAMES = ("front", "right", "back", "left")
+SCREEN_OF_WALL = {"left": "left", "front": "middle", "right": "right"}
+GAP_KEYS = ("top_m", "bottom_m", "left_m", "right_m")
 
 
 class RoomError(ValueError):
@@ -64,6 +76,16 @@ def load_room(path: Path | None) -> dict:
             if key not in cfg[section]:
                 raise RoomError(f"{path}: unknown key '{section}.{key}'")
             default = cfg[section][key]
+            if isinstance(default, dict):  # [screens.left] etc.: a screen's gaps
+                if not isinstance(value, dict):
+                    raise RoomError(f"{path}: [{section}.{key}] must be a table of {', '.join(GAP_KEYS)}")
+                for gap, g in value.items():
+                    if gap not in GAP_KEYS:
+                        raise RoomError(f"{path}: unknown key '{section}.{key}.{gap}' (known: {', '.join(GAP_KEYS)})")
+                    if not isinstance(g, (int, float)) or isinstance(g, bool) or g < 0:
+                        raise RoomError(f"{path}: {section}.{key}.{gap} must be a non-negative number")
+                cfg[section][key] = {gap: float(g) for gap, g in value.items()}
+                continue
             if isinstance(default, str):
                 if not isinstance(value, str):
                     raise RoomError(f"{path}: {section}.{key} must be a string")
@@ -74,6 +96,11 @@ def load_room(path: Path | None) -> dict:
                 raise RoomError(f"{path}: {section}.{key} must be a non-negative number")
             cfg[section][key] = (value if isinstance(default, str)
                                  else list(value) if isinstance(default, list) else float(value))
+    for wall, screen in SCREEN_OF_WALL.items():
+        g, w = screen_gaps(cfg, wall), walls(cfg)[wall]
+        if g["left_m"] + g["right_m"] >= w["width"] or g["top_m"] + g["bottom_m"] >= w["height"]:
+            raise RoomError(f"{path}: the {screen} screen's gaps leave no screen "
+                            f"(left + right must be under {w['width']:.3f} m, top + bottom under {w['height']:.3f} m)")
     return cfg
 
 
@@ -87,6 +114,24 @@ def walls(cfg: dict) -> dict[str, dict]:
         "back": {"origin": (hw, 0.0, back), "u": (-1.0, 0.0, 0.0), "normal": (0.0, 0.0, -1.0), "width": r["width_m"], "height": h},
         "left": {"origin": (-hw, 0.0, back), "u": (0.0, 0.0, -1.0), "normal": (1.0, 0.0, 0.0), "width": r["depth_m"], "height": h},
     }
+
+
+def screen_gaps(cfg: dict, wall: str) -> dict[str, float]:
+    """Gaps (m) around the screen on `wall`, as seen facing it: top_m, bottom_m, left_m, right_m.
+
+    From the screen's [screens.<left|middle|right>] table; any gap it leaves
+    out (and every gap of the bare back wall) is screens.inset_m.
+    """
+    s = cfg["screens"]
+    own = s.get(SCREEN_OF_WALL.get(wall, ""), {}) or {}
+    return {k: float(own.get(k, s["inset_m"])) for k in GAP_KEYS}
+
+
+def screen_rect(cfg: dict, wall: str) -> tuple[float, float, float, float]:
+    """The screen on `wall` in the wall's frame: (u0, v0, width, height), metres."""
+    g, w = screen_gaps(cfg, wall), walls(cfg)[wall]
+    return (g["left_m"], g["bottom_m"], w["width"] - g["left_m"] - g["right_m"],
+            w["height"] - g["top_m"] - g["bottom_m"])
 
 
 def gaze_dir(yaw_deg: float, pitch_deg: float) -> tuple[float, float, float]:
@@ -124,9 +169,8 @@ def hit(cfg: dict, yaw_deg: float, pitch_deg: float = 0.0) -> dict:
     w = walls(cfg)[name]
     u = sum((a - o) * k for a, o, k in zip(p, w["origin"], w["u"]))
     v = p[1]
-    i = s["inset_m"]
-    sw, sh = w["width"] - 2 * i, w["height"] - 2 * i
-    out.update(u=u, v=v, su=(u - i) / sw, sv=(v - i) / sh)
+    u0, v0, sw, sh = screen_rect(cfg, name)
+    out.update(u=u, v=v, su=(u - u0) / sw, sv=(v - v0) / sh)
     out["on_screen"] = name in s["walls"] and 0 <= out["su"] <= 1 and 0 <= out["sv"] <= 1
     return out
 
@@ -159,7 +203,7 @@ class WallAim:
     next; past the strip's ends it carries on along the walls (back wall
     included), flipping from > 1 to < 0 behind the visitor (yaw 180).
     v: metres above the screen's bottom edge / screen height, clamped to
-    AIM_V_RANGE (same on every screen: they share a height).
+    AIM_V_RANGE (each screen's own bottom and height, from its gaps).
     Neither is linear in degrees.
     tile: WALL_INDEX of the wall when the gaze is on its screen, else -1 (above
     or below a screen, in a corner gap, on the back wall).
@@ -176,8 +220,7 @@ STRIP_WALLS = ("left", "front", "right")  # the screens, left to right: /nc/aimU
 
 def strip_widths(cfg: dict) -> tuple[float, float, float]:
     """Screen widths (m) on the left, front and right walls, in strip order."""
-    i, w = cfg["screens"]["inset_m"], walls(cfg)
-    return tuple(w[name]["width"] - 2 * i for name in STRIP_WALLS)
+    return tuple(screen_rect(cfg, name)[2] for name in STRIP_WALLS)
 
 
 def strip_u(cfg: dict, wall: str, wall_u_m: float) -> float:
@@ -190,21 +233,20 @@ def strip_u(cfg: dict, wall: str, wall_u_m: float) -> float:
     in metres along the walls and around the back wall, meeting at its middle
     (behind the visitor): < 0 on the left side, > 1 on the right.
     """
-    i = cfg["screens"]["inset_m"]
     left, front, right = strip_widths(cfg)
     total = left + front + right
     if wall == "left":      # runs back -> front: towards the strip's start, u < 0
-        s = min(wall_u_m - i, left)
+        s = min(wall_u_m - screen_gaps(cfg, "left")["left_m"], left)
     elif wall == "front":
-        s = left + min(max(wall_u_m - i, 0.0), front)
+        s = left + min(max(wall_u_m - screen_gaps(cfg, "front")["left_m"], 0.0), front)
     elif wall == "right":   # runs front -> back: past the strip's end, u > 1
-        s = left + front + max(wall_u_m - i, 0.0)
+        s = left + front + max(wall_u_m - screen_gaps(cfg, "right")["left_m"], 0.0)
     else:                   # back: runs from the right corner to the left one
         back = walls(cfg)["back"]["width"]
         if wall_u_m <= back / 2:
-            s = total + i + wall_u_m
+            s = total + screen_gaps(cfg, "right")["right_m"] + wall_u_m
         else:
-            s = -i - (back - wall_u_m)
+            s = -screen_gaps(cfg, "left")["left_m"] - (back - wall_u_m)
     return s / total
 
 
@@ -212,10 +254,10 @@ def wall_aim(cfg: dict, yaw_deg: float, pitch_deg: float = 0.0) -> WallAim:
     """The wall the gaze faces, and where on the screens (see WallAim)."""
     h = hit(cfg, wrap_deg(yaw_deg), 0.0)  # level ray: always meets a wall, at horizontal distance d
     wall, d = h["surface"], h["distance"]
-    w, i = walls(cfg)[wall], cfg["screens"]["inset_m"]
+    _, v0, _, sh = screen_rect(cfg, wall)
     pitch = max(-_MAX_PITCH_DEG, min(_MAX_PITCH_DEG, pitch_deg))
     y = cfg["room"]["eye_height_m"] + d * math.tan(math.radians(pitch))
-    v = max(AIM_V_RANGE[0], min(AIM_V_RANGE[1], (y - i) / (w["height"] - 2 * i)))
+    v = max(AIM_V_RANGE[0], min(AIM_V_RANGE[1], (y - v0) / sh))
     on = wall in cfg["screens"]["walls"] and wall != "back" and 0.0 <= h["su"] <= 1.0 and 0.0 <= v <= 1.0
     return WallAim(wall, WALL_INDEX[wall] if on else -1, strip_u(cfg, wall, h["u"]), v)
 
@@ -239,12 +281,12 @@ def _yaw_of(x: float, z: float) -> float:
 def _screen_span(cfg: dict, wall: str) -> tuple[float, float, float]:
     """Yaw of a wall screen's start, centre and end (along the wall's u axis)."""
     w = walls(cfg)[wall]
-    i = cfg["screens"]["inset_m"]
+    u0, _, sw, _ = screen_rect(cfg, wall)
     ox, _, oz = w["origin"]
     ux, _, uz = w["u"]
     def at(u: float) -> float:
         return _yaw_of(ox + u * ux, oz + u * uz)
-    return at(i), at(w["width"] / 2), at(w["width"] - i)
+    return at(u0), at(u0 + sw / 2), at(u0 + sw)
 
 
 def screen_layout(cfg: dict) -> ScreenLayout:
@@ -285,6 +327,8 @@ if __name__ == "__main__":  # quick table: python -m neurocinema.room [room name
     print("room", path)
     cfg = load_room(path)
     lay = screen_layout(cfg)
+    for wall, screen in SCREEN_OF_WALL.items():
+        print(f"{screen:6s} gaps", {k: round(v, 4) for k, v in screen_gaps(cfg, wall).items()})
     print("centres", {k: round(v, 1) for k, v in lay.centre.items()}, "bounds", [round(b, 1) for b in lay.bounds])
     for yaw in (-90, -60, -29.64, -29.5, 0, 29.5, 29.64, 60, 90, 150, 180):
         h = hit(cfg, yaw)

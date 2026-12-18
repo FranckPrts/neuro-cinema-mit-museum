@@ -292,6 +292,12 @@ class ImuConfig:
     vqf_rest_th_gyr_dps: float = 4.0
     vqf_rest_th_acc_ms2: float = 1.0
     vqf_rest_min_s: float = 1.0
+    # EXPERIMENTAL (2026-12-17): while gyro z is clipped at 245 deg/s, estimate
+    # the real yaw rate from the centripetal acceleration on accelerometer y
+    # (dev_y = declip_k_g * w^2, w in rad/s; 0.0099 = lever arm ~10 cm, fitted
+    # on headset F). Off by default.
+    declip_accel: bool = False
+    declip_k_g: float = 0.0099
     # Muse gyros: up to ~6.5 deg/s on one axis measured on headset C (2026-11-09);
     # the sensor's own spec allows +/-10 deg/s.
     vqf_bias_clip_dps: float = 10.0

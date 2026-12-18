@@ -135,8 +135,21 @@ room for the viewer only.
 | `room.eye_height_m` | 1.6 | **unconfirmed** |
 | `room.visitor_inset_m` | 0.6096 (2 ft) | from the back wall, centred left/right |
 | `screens.walls` | front, left, right | **unconfirmed**; back wall bare |
-| `screens.inset_m` | 0.0366 (1.44 in) | from every wall edge |
+| `screens.inset_m` | 0.0366 (1.44 in) | from every wall edge, for any gap not given per screen |
+| `screens.<left\|middle\|right>.top_m`, `.bottom_m`, `.left_m`, `.right_m` | `inset_m` | that screen's own gaps to the ceiling, floor and corners, left and right as seen facing it (left screen: `left_m` is the back-wall side; right screen: `right_m` is) |
 | `gaze.cone_deg` | 5 | cone half-angle |
+
+Per-screen gaps are for projectors that can't sit centred on their walls. For
+example, a middle screen higher up the wall:
+
+```toml
+[screens.middle]
+top_m = 0.3048       # 12 in
+bottom_m = 0.1016    # 4 in (left_m, right_m left out: inset_m)
+```
+
+The engine's screen centres and edges, `/nc/aimTile`, `/nc/aimUv`, the drawn
+screens and the room check all follow each screen's own rectangle.
 
 Room frame: metres, y up, origin on the floor under the visitor's eyes, x to
 the visitor's right, -z straight ahead (yaw 0). With the defaults the front wall

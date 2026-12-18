@@ -197,7 +197,7 @@
 <script type="module">
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { GazeProjection } from "./gaze_projection.js";
+import { GazeProjection, screenRect } from "./gaze_projection.js";
 
 const conf = await (await fetch("/config.json")).json();
 const cfg = conf.targets;
@@ -504,15 +504,15 @@ const WALLS = (() => {
     left: { o: [-hw, hd], u: [0, -1], w: ROOM_D },
   };
 })();
-const INSET = conf.room.screens.inset_m;
 const STRIP = ["left", "front", "right"];  // room.STRIP_WALLS
+const stripRect = (n) => screenRect(conf.room.screens, n, WALLS[n].w, CEILING);
 function gazeLinePosition(index, u) {
   const w = WALLS[WALL_NAMES[index]];
   if (!w || index >= STRIP.length) return null;
-  const widths = STRIP.map(n => WALLS[n].w - 2 * INSET);
+  const widths = STRIP.map(n => stripRect(n).width);
   const before = widths.slice(0, index).reduce((a, b) => a + b, 0);
   const along = Math.min(Math.max(u * widths.reduce((a, b) => a + b, 0) - before, 0), widths[index]);
-  const s = INSET + along;
+  const s = stripRect(STRIP[index]).u0 + along;
   // 1 cm in front of the wall, so it is not hidden in the wall's plane.
   const inward = [-w.u[1], w.u[0]];  // the wall's normal, into the room
   return new THREE.Vector3(w.o[0] + w.u[0] * s + inward[0] * 0.01, CEILING / 2,
@@ -704,12 +704,13 @@ function onCalibRoom({ from_room: fromRoom, centres = [], bounds = [] }) {
 // to show drift over the check.
 const CHECK_ORDER = ["middle/top", "middle/bottom", "left/top", "left/bottom", "right/top", "right/bottom", "middle/top"];
 const MOVE_S = 2.0, HOLD_S = 2.5;
-const SCREEN_INSET = conf.room.screens.inset_m;
+const WALL_OF_SCREEN = { left: "left", middle: "front", right: "right" };
 function trueDirection(key) {
   const [col, row] = key.split("/");
   const yaw = screenCentres[col];
   const dist = wallRange(yaw);
-  const h0 = SCREEN_INSET, h1 = CEILING - SCREEN_INSET;   // screen bottom and top
+  const wall = WALL_OF_SCREEN[col], r = screenRect(conf.room.screens, wall, WALLS[wall].w, CEILING);
+  const h0 = r.v0, h1 = r.v0 + r.height;   // screen bottom and top
   const mid = (h0 + h1) / 2;
   const height = row === "top" ? (mid + h1) / 2 : (h0 + mid) / 2;  // centre of that half
   return { yaw, pitch: Math.atan2(height - EYE, dist) / D2R };

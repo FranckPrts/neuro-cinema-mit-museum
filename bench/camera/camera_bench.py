@@ -143,10 +143,10 @@ def draw_side(img, cfg, mapper, aim_yaw_pitch, highlight, raw_pitch=None, size=2
     cv2.line(img, px(0, ceil), px(dist, ceil), (60, 60, 60), 1)  # ceiling
     screen = {"front": "middle", "left": "left", "right": "right"}.get(wall)
     if screen and wall in cfg["screens"]["walls"]:
-        inset = cfg["screens"]["inset_m"]
+        _, bottom, _, height = rg.screen_rect(cfg, wall)
         mid = mapper.midline_height(wall)
         col = COLOURS[screen]
-        for row, lo, hi in (("bottom", inset, mid), ("top", mid, ceil - inset)):
+        for row, lo, hi in (("bottom", bottom, mid), ("top", mid, bottom + height)):
             on = highlight == f"{screen}/{row}"
             cv2.line(img, px(dist, lo), px(dist, hi), col, 7 if on else 2)
             cv2.putText(img, row, (px(dist, (lo + hi) / 2)[0] - 46, px(dist, (lo + hi) / 2)[1] + 5),
